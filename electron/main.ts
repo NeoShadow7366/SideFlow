@@ -42,6 +42,7 @@ import {
   splitCliArgs,
   verifyReleaseManifest,
 } from './updateVerifier';
+import { writePngDataUrlToClipboard } from './clipboardImage';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -2493,7 +2494,9 @@ function createWindow(): void {
         ?.requestingUrl;
       const originOk = !reqUrl || isTrustedAppUrl(reqUrl);
       if (
-        (permission === 'media' || permission === 'display-capture') &&
+        (permission === 'media' ||
+          permission === 'display-capture' ||
+          permission === 'clipboard-sanitized-write') &&
         isMainFrame &&
         originOk &&
         mainWindow &&
@@ -4103,22 +4106,13 @@ app.whenReady().then(() => {
   ipcMain.handle(
     'clipboard-write-png-data-url',
     async (event, dataUrl: unknown) => {
-      if (
-        !isMainSender(event) ||
-        typeof dataUrl !== 'string' ||
-        !dataUrl.startsWith('data:image/png;base64,') ||
-        dataUrl.length > 40 * 1024 * 1024
-      ) {
+      if (!isMainSender(event)) {
         return false;
       }
-      try {
-        const img = nativeImage.createFromDataURL(dataUrl);
-        if (img.isEmpty()) return false;
-        clipboard.writeImage(img);
-        return true;
-      } catch {
-        return false;
-      }
+      return writePngDataUrlToClipboard(dataUrl, {
+        nativeImage,
+        clipboard,
+      });
     }
   );
 

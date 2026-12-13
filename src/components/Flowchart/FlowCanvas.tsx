@@ -987,6 +987,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     return () => window.removeEventListener('mousedown', onMouseDownWindow);
   }, [isHealthPopoverOpen]);
   const nodeElementRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const isCopyingPngRef = useRef<boolean>(false);
   const draggingWaypointRef = useRef<{ edgeIdx: number } | null>(null);
   const [dragWaypoint, setDragWaypoint] = useState<{
     edgeIdx: number;
@@ -2263,29 +2264,52 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     }
   };
 
-  const handleCopyPNG = async () => {
-    const { blob, dataUrl } = await renderFlowchartToPngData(flowData, 2);
+  const pngDataUrlToBlob = (dataUrl: string): Blob | null => {
+    const prefix = 'data:image/png;base64,';
+    if (!dataUrl.startsWith(prefix) || typeof Blob === 'undefined') return null;
     try {
+      const binStr = atob(dataUrl.slice(prefix.length));
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i += 1) {
+        bytes[i] = binStr.charCodeAt(i);
+      }
+      return new Blob([bytes], { type: 'image/png' });
+    } catch {
+      return null;
+    }
+  };
+
+  const handleCopyPNG = async () => {
+    if (isCopyingPngRef.current) return;
+    isCopyingPngRef.current = true;
+    try {
+      const { blob, dataUrl } = await renderFlowchartToPngData(flowData, 2);
+
       if (window.sideflow?.writeClipboardImage && dataUrl) {
-        const copied = await window.sideflow.writeClipboardImage(dataUrl);
-        if (copied) {
-          onNotify(
-            'Copied Flowchart PNG',
-            'check',
-            'High-DPI diagram copied to clipboard'
-          );
-          return;
+        try {
+          const copied = await window.sideflow.writeClipboardImage(dataUrl);
+          if (copied) {
+            onNotify(
+              'Copied Flowchart PNG',
+              'check',
+              'High-DPI diagram copied to clipboard'
+            );
+            return;
+          }
+        } catch {
+          // Fall through to Web Clipboard API fallback
         }
       }
 
+      const pngBlob = blob || (dataUrl ? pngDataUrlToBlob(dataUrl) : null);
       const ClipboardItemCtor = (
         window as unknown as {
           ClipboardItem?: new (items: Record<string, Blob>) => ClipboardItem;
         }
       ).ClipboardItem;
-      if (blob && ClipboardItemCtor && navigator.clipboard?.write) {
+      if (pngBlob && ClipboardItemCtor && navigator.clipboard?.write) {
         await navigator.clipboard.write([
-          new ClipboardItemCtor({ 'image/png': blob }),
+          new ClipboardItemCtor({ 'image/png': pngBlob }),
         ]);
         onNotify(
           'Copied Flowchart PNG',
@@ -2320,6 +2344,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         'Use Download SVG to save diagram file',
         { variant: 'warning' }
       );
+    } finally {
+      isCopyingPngRef.current = false;
     }
   };
 

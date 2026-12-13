@@ -2601,6 +2601,7 @@ export function generateStandaloneSVG(flowData: FlowchartState): string {
 
   const escapeXml = (unsafe: string) =>
     unsafe
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
@@ -3124,6 +3125,19 @@ export function alignOrDistributeNodes(
   };
 }
 
+function buildSvgDataUrl(svgString: string): string {
+  try {
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgString)}`;
+  } catch {
+    // Strip unpaired UTF-16 surrogates so encodeURIComponent never throws
+    const sanitized = svgString.replace(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:[^\uD800-\uDBFF]|^)[\uDC00-\uDFFF]/g,
+      (m) => (m.length === 2 ? m[0] : '')
+    );
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sanitized)}`;
+  }
+}
+
 /**
  * Renders a FlowchartState into a standalone SVG and high-DPI PNG Data URL / Blob for clipboard or download.
  */
@@ -3132,9 +3146,7 @@ export async function renderFlowchartToPngData(
   scale = 2
 ): Promise<{ blob: Blob | null; dataUrl: string; svgString: string }> {
   const svgString = generateStandaloneSVG(state);
-  const svgDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
-    svgString
-  )}`;
+  const getSvgDataUrl = () => buildSvgDataUrl(svgString);
 
   const widthMatch = svgString.match(/width="(\d+)"/);
   const heightMatch = svgString.match(/height="(\d+)"/);
@@ -3150,21 +3162,40 @@ export async function renderFlowchartToPngData(
       typeof Blob !== 'undefined'
         ? new Blob([svgString], { type: 'image/png' })
         : null;
-    return { blob: fallbackBlob, dataUrl: svgDataUrl, svgString };
+    return { blob: fallbackBlob, dataUrl: getSvgDataUrl(), svgString };
   }
 
   return new Promise((resolve) => {
     let settled = false;
+    let blobObjectUrl: string | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanupObjectUrl = () => {
+      if (blobObjectUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        try {
+          URL.revokeObjectURL(blobObjectUrl);
+        } catch {
+          // ignore
+        }
+        blobObjectUrl = null;
+      }
+    };
+
     const finish = (blob: Blob | null, dataUrl: string) => {
       if (settled) return;
       settled = true;
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      cleanupObjectUrl();
       resolve({ blob, dataUrl, svgString });
     };
 
-    // Safety timeout for non-headless environments where Image.onload stalls
-    const timer = setTimeout(() => {
+    // Safety timeout for non-headless environments where Image.onload or canvas.toBlob stalls
+    timer = setTimeout(() => {
       finish(null, '');
-    }, 1500);
+    }, 5000);
 
     try {
       const safeScale = Math.max(
@@ -3180,14 +3211,14 @@ export async function renderFlowchartToPngData(
       canvas.height = Math.max(1, Math.round(height * safeScale));
       const ctx = canvas.getContext('2d');
       if (!ctx) {
-        clearTimeout(timer);
         finish(null, '');
         return;
       }
 
       const img = new Image();
+      let triedDataUrlFallback = false;
+
       img.onload = () => {
-        clearTimeout(timer);
         try {
           ctx.scale(safeScale, safeScale);
           ctx.fillStyle = '#020617';
@@ -3205,13 +3236,31 @@ export async function renderFlowchartToPngData(
           finish(null, '');
         }
       };
+
       img.onerror = () => {
-        clearTimeout(timer);
+        if (!triedDataUrlFallback && blobObjectUrl) {
+          triedDataUrlFallback = true;
+          cleanupObjectUrl();
+          img.src = getSvgDataUrl();
+          return;
+        }
         finish(null, '');
       };
-      img.src = svgDataUrl;
+
+      if (
+        typeof URL !== 'undefined' &&
+        typeof URL.createObjectURL === 'function' &&
+        typeof Blob !== 'undefined'
+      ) {
+        blobObjectUrl = URL.createObjectURL(
+          new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' })
+        );
+        img.src = blobObjectUrl;
+      } else {
+        triedDataUrlFallback = true;
+        img.src = getSvgDataUrl();
+      }
     } catch {
-      clearTimeout(timer);
       finish(null, '');
     }
   });

@@ -1,0 +1,283 @@
+import * as crypto from 'node:crypto';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { execFile } from 'node:child_process';
+import { resolveWinSystem32Binary } from './updateVerifier';
+
+const PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
+const MAX_PNG_DATA_URL_LENGTH = 40 * 1024 * 1024;
+const PNG_SIGNATURE = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+]);
+const CLIPBOARD_RETRY_DELAYS_MS = [0, 40, 100, 200];
+
+export interface ClipboardNativeImageLike {
+  isEmpty(): boolean;
+  getSize(): { width: number; height: number };
+  toBitmap(): Buffer;
+}
+
+export interface NativeImageFactoryLike {
+  createFromBuffer(buffer: Buffer): ClipboardNativeImageLike;
+  createFromDataURL(dataUrl: string): ClipboardNativeImageLike;
+}
+
+export interface ClipboardApiLike {
+  writeImage(image: ClipboardNativeImageLike): void;
+  readImage(): ClipboardNativeImageLike;
+  clear?(): void;
+}
+
+export interface BitmapSampleSignature {
+  width: number;
+  height: number;
+  sig: string;
+}
+
+export interface WritePngClipboardDeps {
+  nativeImage: NativeImageFactoryLike;
+  clipboard: ClipboardApiLike;
+  platform?: NodeJS.Platform;
+  sleep?: (ms: number) => Promise<void>;
+  windowsFallback?: (pngBuffer: Buffer) => Promise<boolean>;
+}
+
+const defaultSleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Validates and decodes a `data:image/png;base64,...` payload into raw PNG bytes,
+ * checking the 8-byte PNG signature and rejecting malformed or oversized inputs.
+ */
+export function decodePngDataUrl(dataUrl: unknown): Buffer | null {
+  if (
+    typeof dataUrl !== 'string' ||
+    !dataUrl.startsWith(PNG_DATA_URL_PREFIX) ||
+    dataUrl.length <= PNG_DATA_URL_PREFIX.length ||
+    dataUrl.length > MAX_PNG_DATA_URL_LENGTH
+  ) {
+    return null;
+  }
+
+  const base64Payload = dataUrl.slice(PNG_DATA_URL_PREFIX.length).trim();
+  if (!base64Payload) return null;
+
+  let pngBuffer: Buffer;
+  try {
+    pngBuffer = Buffer.from(base64Payload, 'base64');
+  } catch {
+    return null;
+  }
+
+  if (pngBuffer.length < 24) return null;
+  if (!pngBuffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
+    return null;
+  }
+  return pngBuffer;
+}
+
+/**
+ * Computes a deterministic, lightweight RGB sample signature across up to 64
+ * evenly-spaced pixels so clipboard read-back matches across Windows DIB/PNG
+ * format conversions regardless of alpha channel normalization.
+ */
+export function computeBitmapSampleSignature(
+  img: ClipboardNativeImageLike | null | undefined
+): BitmapSampleSignature | null {
+  if (!img) return null;
+  try {
+    if (img.isEmpty()) return null;
+    const size = img.getSize();
+    if (!size || size.width <= 0 || size.height <= 0) return null;
+    const bmp = img.toBitmap();
+    const totalPixels = size.width * size.height;
+    if (!bmp || bmp.length < totalPixels * 4) return null;
+
+    const step = Math.max(1, Math.floor(totalPixels / 64));
+    const samples: string[] = [];
+    for (let p = 0; p < totalPixels; p += step) {
+      const offset = p * 4;
+      samples.push(`${bmp[offset]},${bmp[offset + 1]},${bmp[offset + 2]}`);
+    }
+    return {
+      width: size.width,
+      height: size.height,
+      sig: samples.join('|'),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reads back the current OS clipboard image and verifies its dimensions and
+ * sampled RGB signature match the expected image.
+ */
+export function verifyClipboardMatchesImage(
+  clip: ClipboardApiLike,
+  expectedSig: BitmapSampleSignature | null
+): boolean {
+  if (!expectedSig) return false;
+  try {
+    const readBack = clip.readImage();
+    const actualSig = computeBitmapSampleSignature(readBack);
+    if (!actualSig) return false;
+    return (
+      actualSig.width === expectedSig.width &&
+      actualSig.height === expectedSig.height &&
+      actualSig.sig === expectedSig.sig
+    );
+  } catch {
+    return false;
+  }
+}
+
+const WINDOWS_STA_CLIPBOARD_PS_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  'Add-Type -AssemblyName System.Windows.Forms',
+  'Add-Type -AssemblyName System.Drawing',
+  '$p = $env:SIDEFLOW_CLIP_PNG_PATH',
+  "if (-not $p -or -not (Test-Path -LiteralPath $p)) { throw 'Missing PNG file' }",
+  '$bytes = [System.IO.File]::ReadAllBytes($p)',
+  '$pngStream = $null',
+  '$bmpStream = $null',
+  '$bmp = $null',
+  'try {',
+  '  $pngStream = New-Object System.IO.MemoryStream(,$bytes)',
+  '  $bmpStream = New-Object System.IO.MemoryStream(,$bytes)',
+  '  $bmp = New-Object System.Drawing.Bitmap($bmpStream)',
+  '  $dataObj = New-Object System.Windows.Forms.DataObject',
+  '  $dataObj.SetData([System.Windows.Forms.DataFormats]::Bitmap, $true, $bmp)',
+  "  $dataObj.SetData('PNG', $false, $pngStream)",
+  '  [System.Windows.Forms.Clipboard]::SetDataObject($dataObj, $true, 6, 50)',
+  '} finally {',
+  '  if ($bmp -ne $null) { $bmp.Dispose() }',
+  '  if ($bmpStream -ne $null) { $bmpStream.Dispose() }',
+  '  if ($pngStream -ne $null) { $pngStream.Dispose() }',
+  '}',
+].join('\n');
+
+/**
+ * Windows STA fallback using System.Windows.Forms.Clipboard.SetDataObject with
+ * both Bitmap and PNG formats and built-in retry/flush semantics when Chromium's
+ * clipboard.writeImage fails under Win32 OpenClipboard contention.
+ */
+export async function writePngViaWindowsStaFallback(
+  pngBuffer: Buffer
+): Promise<boolean> {
+  if (process.platform !== 'win32' || !pngBuffer || pngBuffer.length < 24) {
+    return false;
+  }
+
+  const tmpName = `sideflow-clip-${process.pid}-${crypto.randomBytes(8).toString('hex')}.png`;
+  const tmpPath = path.join(os.tmpdir(), tmpName);
+
+  try {
+    await fs.promises.writeFile(tmpPath, pngBuffer);
+    const psBin = resolveWinSystem32Binary(
+      'WindowsPowerShell\\v1.0\\powershell.exe'
+    );
+    const encodedScript = Buffer.from(
+      WINDOWS_STA_CLIPBOARD_PS_SCRIPT,
+      'utf16le'
+    ).toString('base64');
+
+    const ok = await new Promise<boolean>((resolve) => {
+      execFile(
+        psBin,
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-STA',
+          '-EncodedCommand',
+          encodedScript,
+        ],
+        {
+          env: { ...process.env, SIDEFLOW_CLIP_PNG_PATH: tmpPath },
+          windowsHide: true,
+          timeout: 5000,
+        },
+        (err) => {
+          resolve(!err);
+        }
+      );
+    });
+    return ok;
+  } catch {
+    return false;
+  } finally {
+    await fs.promises.unlink(tmpPath).catch(() => {});
+  }
+}
+
+/**
+ * Writes a PNG data URL to the OS clipboard, verifying read-back after each
+ * attempt, retrying with clipboard.clear() on transient Win32 lock failures,
+ * and falling back to Windows STA SetDataObject when needed. Fails closed.
+ */
+export async function writePngDataUrlToClipboard(
+  dataUrl: unknown,
+  deps: WritePngClipboardDeps
+): Promise<boolean> {
+  const pngBuffer = decodePngDataUrl(dataUrl);
+  if (!pngBuffer) return false;
+
+  const {
+    nativeImage,
+    clipboard,
+    platform = process.platform,
+    sleep = defaultSleep,
+    windowsFallback = writePngViaWindowsStaFallback,
+  } = deps;
+
+  let img: ClipboardNativeImageLike;
+  try {
+    img = nativeImage.createFromBuffer(pngBuffer);
+    if (img.isEmpty() && typeof dataUrl === 'string') {
+      img = nativeImage.createFromDataURL(dataUrl);
+    }
+  } catch {
+    return false;
+  }
+
+  const expectedSig = computeBitmapSampleSignature(img);
+  if (!expectedSig) return false;
+
+  for (let attempt = 0; attempt < CLIPBOARD_RETRY_DELAYS_MS.length; attempt += 1) {
+    const delayMs = CLIPBOARD_RETRY_DELAYS_MS[attempt];
+    if (attempt > 0) {
+      if (delayMs > 0) {
+        await sleep(delayMs);
+      }
+      try {
+        clipboard.clear?.();
+      } catch {
+        // Ignore clear errors before retrying writeImage
+      }
+    }
+
+    try {
+      clipboard.writeImage(img);
+    } catch {
+      // Fall through to verification / retry
+    }
+
+    if (verifyClipboardMatchesImage(clipboard, expectedSig)) {
+      return true;
+    }
+  }
+
+  if (platform === 'win32') {
+    try {
+      const fallbackOk = await windowsFallback(pngBuffer);
+      if (fallbackOk && verifyClipboardMatchesImage(clipboard, expectedSig)) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+
+  return false;
+}
