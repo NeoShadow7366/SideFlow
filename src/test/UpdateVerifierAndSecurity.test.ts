@@ -3,6 +3,7 @@ import * as crypto from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   computeSha512Base64,
+  DEFAULT_UPDATE_PUBLIC_KEY_PEM,
   isAllowedShellUri,
   isUncPath,
   parseLatestYmlEntry,
@@ -86,6 +87,38 @@ describe('Phase 2 Security & Supply-Chain Update Verification Suite', () => {
     });
     expect(missingSigRes.valid).toBe(false);
     expect(missingSigRes.error).toMatch(/Missing Ed25519 manifest signature/i);
+  });
+
+  it('pins a valid Ed25519 DEFAULT_UPDATE_PUBLIC_KEY_PEM and fails closed by default when latest.yml.sig is missing', () => {
+    expect(DEFAULT_UPDATE_PUBLIC_KEY_PEM.trim().length).toBeGreaterThan(0);
+    const parsedKey = crypto.createPublicKey(DEFAULT_UPDATE_PUBLIC_KEY_PEM);
+    expect(parsedKey.asymmetricKeyType).toBe('ed25519');
+
+    const setupSha512 = computeSha512Base64(Buffer.from('SideFlow-Setup-v1.10.0'));
+    const ymlText = [
+      'version: 1.10.0',
+      'path: SideFlow-Setup-1.10.0.exe',
+      `sha512: ${setupSha512}`,
+    ].join('\n');
+
+    const defaultMissingSig = verifyReleaseManifest({
+      ymlText,
+      signatureBase64: '',
+    });
+    expect(defaultMissingSig.valid).toBe(false);
+    expect(defaultMissingSig.signatureVerified).toBe(false);
+    expect(defaultMissingSig.error).toMatch(
+      /Missing Ed25519 manifest signature/i
+    );
+
+    const explicitShaOnlyFallback = verifyReleaseManifest({
+      ymlText,
+      signatureBase64: '',
+      publicKeyPem: '',
+    });
+    expect(explicitShaOnlyFallback.valid).toBe(true);
+    expect(explicitShaOnlyFallback.signatureVerified).toBe(false);
+    expect(explicitShaOnlyFallback.sha512Base64).toBe(setupSha512);
   });
 
   it('blocks SMB/UNC paths and remote file:// hosts to prevent NTLMv2 hash leaks', () => {

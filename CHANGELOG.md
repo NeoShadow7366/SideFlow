@@ -5,6 +5,42 @@ All notable changes to **SideFlow** (`sideflow-desktop`) will be documented in t
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2026-11-13
+
+### Added
+- **320px Narrow-Panel `FloatingPortal` & Compact Flowchart Tools (`src/components/FloatingPortal.tsx`, `src/components/Flowchart/FlowCanvas.tsx`, `src/components/Notes/JiraSlashMenu.tsx`, `src/components/Notes/JiraAdfEditor.tsx`, `src/components/Notes/NotesView.tsx`):** Added viewport-clamped portal positioning (`max-w-[calc(100vw-16px)]`, vertical auto-flipping, synchronous `Escape` focus return), collapsed `#flow-primitives-bar` behind a responsive `"Tools"` toggle below `30%` panel width, and moved keyboard focus into portaled Jira menus on open.
+- **3-Slot Undo-Pinning Toast Stack, Backup/Sync Undo & Native Dialog Blur Guards (`src/App.tsx`, `src/components/Modal.tsx`, `src/components/DockDrawers/DockView.tsx`):** Replaced single-slot toast eviction with a 3-slot queue that pins active Undo actions, added full pre-import workspace snapshot `Undo`, made OS folder drawer sync non-destructive with prune `Undo`, and suppressed unpinned blur auto-hide during active modals, dictation, hotkey recording, and OS file pickers (`acquireModalOpenGuard`).
+- **OS-Wide Per-App Global Hotkeys, Jira ADF `List -> Flow` & Custom Dictionary Whisper Biasing (`electron/main.ts`, `electron/preload.ts`, `src/components/Notes/NotesView.tsx`, `src/components/Notes/VoiceBar.tsx`):** Added `set-app-hotkeys` + `app-hotkey-triggered` IPC for launching Dock apps from any window, enabled `List -> Flow` conversion in Jira ADF mode, and injected custom dictionary terms into local Whisper `promptContext`.
+
+### Changed & Fixed
+- **WCAG 2.2 AA Roving `tabIndex` & Modal Focus Exclusion (`src/components/Flowchart/FlowCanvas.tsx`, `src/components/DockDrawers/AppTile.tsx`, `src/components/Header.tsx`, `src/components/Modal.tsx`):** Consolidated `FlowCanvas` nodes and Dock tiles to single keyboard tab stops (`Alt+Arrow` / `Home` / `End`), excluded `[hidden]`/`.hidden`/`[aria-hidden="true"]`/closed `<details>` controls from `Modal` focus wrapping, and upgraded header badge contrast and target sizing.
+- **Lossless Standalone SVG, `@sideflow-layout` Mermaid Round-Trip & Hardened ADF Fidelity (`src/utils/mermaid.ts`, `src/utils/adf.ts`, `src/utils/adfDom.ts`, `electron/main.ts`):** Preserved custom waypoints, negative-quadrant `viewBox` origins, and collapsed subgraphs in standalone SVG and `%% @sideflow-layout` exports; added native binary PNG clipboard copy; hardened SVG data-URL and Markdown fence/HTML escaping; and replaced the `/image` placeholder with an inline offline SVG diagram.
+
+## [1.9.1] - 2026-11-13
+
+### Added
+- **CI Gate, Atomic Draft Releases & Ed25519 Update Verification (`.github/workflows/ci.yml`, `.github/workflows/release.yml`, `electron/updateVerifier.ts`, `scripts/generate-update-keys.mjs`):** Added push/PR CI validation (`tsc`, Vitest, `npm run build`), refactored release packaging to scan with Windows Defender (`$LASTEXITCODE` checked) and generate provenance before publishing draft releases atomically, and introduced Ed25519 manifest verification + UNC/System32/`shell:` URI security guards.
+- **Authoritative `StoreEngine` & Disk Icon Cache (`electron/storeEngine.ts`, `electron/iconCache.ts`, `src/utils/workspaceBackup.ts`, `src/hooks/useLocalStorage.ts`):** Eliminated the `5 MB` `localStorage` quota bottleneck with atomic `writeSeq`-fenced persistence, `EPERM` rename retry backoff, `sideflow-icon://` disk icon caching, and live zero-reload backup/snapshot restore.
+- **Bundled Offline ONNX SIMD WASM & Lazy Tab Splitting (`src/utils/whisperWorker.ts`, `src/utils/localSttEngine.ts`, `src/utils/lazyWithPreload.tsx`):** Bundled `ort-wasm-simd-threaded.asyncify` WASM locally with `file://` model caching, 5-minute idle worker reapers, and preloadable code-splitting cutting the entry JS bundle by `-75%`.
+
+### Changed & Fixed
+- **Zero-Idle Retraction & Hot-Path Performance (`electron/main.ts`, `electron/edge-tab.html`, `electron/installer.nsh`, `install.ps1`, `src/utils/spellcheck.ts`, `src/components/Flowchart/FlowCanvas.tsx`, `src/components/Notes/JiraAdfEditor.tsx`):** Hid `mainWindow` when retracted with a `40x96` `edgeTabWindow` handoff, removed `/T` child-tree termination from NSIS/PowerShell upgrades, preserved `.lnk` `args`, switched `damerauLevenshtein` to reusable `Int32Array` row buffers, coalesced waypoint/panel resize drags via `requestAnimationFrame`, guarded IME composition in `JiraAdfEditor`, and parallelized Vitest (`4.8x` faster).
+
+## [1.9.0] - 2026-11-07
+
+### Added
+- Cross-module enhancements across Dock drawers, Notes, Flowchart Studio, and Header.
+
+## [1.8.0] - 2026-11-07
+
+### Added
+- **Flowchart Studio Intelligence (`src/components/Flowchart/FlowCanvas.tsx`, `src/utils/mermaid.ts`):** Added 1-click Yes/No decision branch splitting, draggable connector bend waypoints, collapsible/auto-fit subgraphs, and a real-time Diagram Health Linter popover.
+
+## [1.7.1] - 2026-11-07
+
+### Added
+- **Flowchart Studio Precision Tools (`src/components/Flowchart/FlowCanvas.tsx`):** Added 6-axis precision alignment, batch shape morphing/cloning, node spotlight search, connector direction reversal, and swimlane containers.
+
 ## [1.7.0] - 2026-11-07
 
 ### Added

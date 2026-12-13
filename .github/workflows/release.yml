@@ -29,14 +29,14 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v4
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v7
         with:
-          node-version: 20
+          node-version: 24
           cache: 'npm'
 
       - name: Install Dependencies
@@ -119,10 +119,14 @@ jobs:
           if ($env:UPDATE_SIGNING_PRIVATE_KEY -and (Test-Path $latestYml)) {
             Write-Host "Signing release/latest.yml with Ed25519 private key..."
             node scripts/generate-update-keys.mjs --sign $latestYml
+            $latestYmlSig = "$latestYml.sig"
+            if (-not (Test-Path $latestYmlSig)) {
+              throw "Expected Ed25519 signature file $latestYmlSig was not created."
+            }
           }
 
       - name: Attest Build Provenance (SLSA Cryptographic Attestation)
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: 'release/*.exe'
 
@@ -148,6 +152,7 @@ jobs:
 
           ### 🔒 Supply-Chain & Cryptographic Verification
           - **Windows Defender Antivirus Scan**: Passed (``0`` threats detected prior to publication)
+          - **Ed25519 Release Manifest Signature**: Signed ``latest.yml.sig`` verified by SideFlow in-app updater
           - **Verify GitHub Build Provenance Attestation**:
             ``````powershell
             gh attestation verify "SideFlow-Setup-$ver.exe" --repo NeoShadow7366/SideFlow

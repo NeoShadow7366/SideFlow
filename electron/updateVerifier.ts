@@ -7,7 +7,12 @@ import * as path from 'node:path';
  * Can also be overridden at runtime via `process.env.SIDEFLOW_UPDATE_PUBLIC_KEY_PEM`
  * for automated tests or enterprise self-hosted update mirrors.
  */
-export const DEFAULT_UPDATE_PUBLIC_KEY_PEM = '';
+export const DEFAULT_UPDATE_PUBLIC_KEY_PEM = [
+  '-----BEGIN PUBLIC KEY-----',
+  'MCowBQYDK2VwAyEAlMwDSLLGPUgmc6ebSOt3OsFeN7rV2ehF3HibzKWJ2gU=',
+  '-----END PUBLIC KEY-----',
+  '',
+].join('\n');
 
 export interface ParsedLatestYmlEntry {
   version?: string;
