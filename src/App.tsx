@@ -25,6 +25,8 @@ import {
   AppGlobalHotkeyBinding,
   AppItem,
   AppUpdateState,
+  ClipboardHistoryEntry,
+  ClipboardHistorySettings,
   DockHoverEffect,
   DockIconSize,
   FlowchartState,
@@ -75,6 +77,14 @@ import {
   preloadAllLazyChunks,
 } from './utils/lazyWithPreload';
 import { normalizeWorkspaceBackupPayload } from './utils/workspaceBackup';
+import {
+  DEFAULT_CLIPBOARD_HISTORY_SETTINGS,
+  clearUnpinnedClipboardEntries,
+  pruneExpiredClipboardEntries,
+  removeClipboardEntry,
+  togglePinClipboardEntry,
+  upsertClipboardEntry,
+} from './utils/clipboardHistory';
 import { Header } from './components/Header';
 import { DockView } from './components/DockDrawers/DockView';
 import { DynamicIcon } from './components/DynamicIcon';
@@ -222,6 +232,22 @@ export const App: React.FC = () => {
     useState<boolean>(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
   const [isRecordingAppHotkey, setIsRecordingAppHotkey] = useState<boolean>(false);
+  const [clipboardHistory, setClipboardHistory] = useLocalStorage<
+    ClipboardHistoryEntry[]
+  >('sideflow_clipboard_history', []);
+  const [clipboardSettings, setClipboardSettings] =
+    useLocalStorage<ClipboardHistorySettings>(
+      'sideflow_clipboard_settings',
+      DEFAULT_CLIPBOARD_HISTORY_SETTINGS
+    );
+  const clipboardSettingsRef = useRef<ClipboardHistorySettings>({
+    ...DEFAULT_CLIPBOARD_HISTORY_SETTINGS,
+    ...clipboardSettings,
+  });
+  clipboardSettingsRef.current = {
+    ...DEFAULT_CLIPBOARD_HISTORY_SETTINGS,
+    ...clipboardSettings,
+  };
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [clockTime, setClockTime] = useState<string>(() =>
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -682,6 +708,40 @@ export const App: React.FC = () => {
       () => {}
     );
   }, [drawers, isRecordingHotkey, isRecordingAppHotkey]);
+
+  // Prune expired unpinned clipboard history on startup and subscribe to opt-in Electron capture
+  useEffect(() => {
+    setClipboardHistory((prev) => {
+      const pruned = pruneExpiredClipboardEntries(
+        prev,
+        clipboardSettingsRef.current.retentionHours
+      );
+      return pruned.length === prev.length ? prev : pruned;
+    });
+  }, [setClipboardHistory]);
+
+  useEffect(() => {
+    if (!window.sideflow?.setClipboardMonitor) return;
+    void Promise.resolve(
+      window.sideflow.setClipboardMonitor({
+        enabled: Boolean(clipboardSettings?.enabled),
+        paused: Boolean(clipboardSettings?.paused),
+      })
+    ).catch(() => {});
+  }, [clipboardSettings?.enabled, clipboardSettings?.paused]);
+
+  useEffect(() => {
+    const unsubClipboard = window.sideflow?.onClipboardTextCaptured?.(
+      ({ text, capturedAt }) => {
+        const cfg = clipboardSettingsRef.current;
+        if (!cfg.enabled || cfg.paused) return;
+        setClipboardHistory((prev) =>
+          upsertClipboardEntry(prev, text, cfg, capturedAt)
+        );
+      }
+    );
+    return () => unsubClipboard?.();
+  }, [setClipboardHistory]);
 
   // Keep companion edge-tab windows synced with handle visibility, dictation state, and shortcut label
   useEffect(() => {
@@ -1599,6 +1659,8 @@ export const App: React.FC = () => {
     setDockIconSize('normal');
     setIsDockLocked(false);
     setIsRecordingHotkey(false);
+    setClipboardHistory([]);
+    setClipboardSettings(DEFAULT_CLIPBOARD_HISTORY_SETTINGS);
     window.sideflow?.setPanelEdge?.('right');
     window.sideflow?.setPanelWidthPercent?.(DEFAULT_PANEL_WIDTH_PERCENT);
     void window.sideflow?.setMonitorSettings?.(defaultMonitorSettings);
@@ -1609,6 +1671,122 @@ export const App: React.FC = () => {
   const savedDiagramCount = Array.isArray(savedFlowDiagrams)
     ? savedFlowDiagrams.length
     : 2;
+
+  const handleCopyClipboardEntry = useCallback(
+    async (entry: ClipboardHistoryEntry) => {
+      let copied = false;
+      if (window.sideflow?.writeClipboardText) {
+        try {
+          copied = Boolean(await window.sideflow.writeClipboardText(entry.text));
+        } catch {
+          copied = false;
+        }
+      }
+      if (!copied && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(entry.text);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+      setClipboardHistory((prev) =>
+        upsertClipboardEntry(prev, entry.text, clipboardSettingsRef.current)
+      );
+      if (copied || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+        const preview = entry.text.replace(/\s+/g, ' ').trim();
+        notify(
+          'Copied Snippet',
+          'check',
+          preview.length > 48 ? `${preview.slice(0, 48)}...` : preview
+        );
+      } else {
+        notify('Clipboard Write Blocked', 'zap', 'Unable to write snippet to clipboard', {
+          variant: 'warning',
+        });
+      }
+    },
+    [notify, setClipboardHistory]
+  );
+
+  const handleTogglePinClipboardEntry = useCallback(
+    (id: string) => {
+      let nextPinnedState = false;
+      setClipboardHistory((prev) => {
+        const target = prev.find((e) => e.id === id);
+        nextPinnedState = !target?.pinned;
+        return togglePinClipboardEntry(prev, id);
+      });
+      notify(
+        nextPinnedState ? 'Pinned Snippet' : 'Unpinned Snippet',
+        'check',
+        nextPinnedState
+          ? 'Protected from auto-expiry and item limit'
+          : 'Returned to chronological clipboard queue'
+      );
+    },
+    [notify, setClipboardHistory]
+  );
+
+  const handleRemoveClipboardEntry = useCallback(
+    (id: string) => {
+      const removed = clipboardHistory.find((e) => e.id === id);
+      const snapshot = clipboardHistory;
+      setClipboardHistory((prev) => removeClipboardEntry(prev, id));
+      if (removed) {
+        notify('Removed Clipboard Snippet', 'check', 'Deleted from local history', {
+          variant: 'info',
+          undoLabel: 'Undo',
+          onUndo: () => setClipboardHistory(snapshot),
+        });
+      }
+    },
+    [clipboardHistory, notify, setClipboardHistory]
+  );
+
+  const handleClearUnpinnedClipboardHistory = useCallback(() => {
+    const snapshot = clipboardHistory;
+    const unpinnedCount = snapshot.filter((e) => !e.pinned).length;
+    if (unpinnedCount === 0) return;
+    setClipboardHistory((prev) => clearUnpinnedClipboardEntries(prev));
+    notify(
+      'Cleared Clipboard History',
+      'check',
+      `Removed ${unpinnedCount} unpinned snippet(s)`,
+      {
+        variant: 'info',
+        undoLabel: 'Undo',
+        onUndo: () => setClipboardHistory(snapshot),
+      }
+    );
+  }, [clipboardHistory, notify, setClipboardHistory]);
+
+  const handleSaveClipboardEntryAsNote = useCallback(
+    (entry: ClipboardHistoryEntry) => {
+      const firstLine =
+        entry.text
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .find(Boolean) || 'Clipped Snippet';
+      const title =
+        firstLine.length > 48 ? `${firstLine.slice(0, 48)}...` : firstLine;
+      const newNote: NoteItem = {
+        id: `note-${Date.now()}`,
+        title,
+        body: entry.text,
+        format: 'markdown',
+        updatedAt: Date.now(),
+      };
+      setNotes((prev) => [newNote, ...prev]);
+      setActiveNoteId(newNote.id);
+      setActiveTab('notes');
+      window.requestAnimationFrame(() => {
+        document.getElementById('tab-btn-notes')?.focus();
+      });
+      notify('Saved Snippet as Note', 'check', title);
+    },
+    [notify, setActiveNoteId, setNotes]
+  );
 
   const totalAppCount = drawers.reduce((sum, d) => sum + d.apps.length, 0);
 
@@ -2599,6 +2777,17 @@ export const App: React.FC = () => {
               onExportBackup={handleExportBackup}
               onImportBackup={handleImportBackup}
               onResetAllData={handleResetAllData}
+              clipboardSettings={clipboardSettingsRef.current}
+              clipboardEntryCount={clipboardHistory.length}
+              onChangeClipboardSettings={(next) => {
+                setClipboardSettings(next);
+                setClipboardHistory((prev) =>
+                  pruneExpiredClipboardEntries(prev, next.retentionHours)
+                );
+              }}
+              onClearUnpinnedClipboardHistory={
+                handleClearUnpinnedClipboardHistory
+              }
             />
           </div>
         )}
@@ -2824,6 +3013,47 @@ export const App: React.FC = () => {
           onCheckForUpdates={handleCheckForUpdates}
           onOpenOnboardingWizard={() => setIsOnboardingModalOpen(true)}
           onClosePanel={() => togglePanel(false)}
+          clipboardEntries={clipboardHistory}
+          clipboardSettings={clipboardSettingsRef.current}
+          onCopyClipboardEntry={handleCopyClipboardEntry}
+          onTogglePinClipboardEntry={handleTogglePinClipboardEntry}
+          onRemoveClipboardEntry={handleRemoveClipboardEntry}
+          onSaveClipboardEntryAsNote={handleSaveClipboardEntryAsNote}
+          onToggleClipboardMonitorEnabled={() => {
+            const nextEnabled = !clipboardSettingsRef.current.enabled;
+            setClipboardSettings((prev) => ({
+              ...DEFAULT_CLIPBOARD_HISTORY_SETTINGS,
+              ...prev,
+              enabled: nextEnabled,
+              paused: false,
+            }));
+            notify(
+              nextEnabled
+                ? 'Clipboard History Enabled'
+                : 'Clipboard History Disabled',
+              'check',
+              nextEnabled
+                ? 'Recent copied snippets appear in Ctrl+K'
+                : 'Monitoring stopped'
+            );
+          }}
+          onToggleClipboardMonitorPaused={() => {
+            const nextPaused = !clipboardSettingsRef.current.paused;
+            setClipboardSettings((prev) => ({
+              ...DEFAULT_CLIPBOARD_HISTORY_SETTINGS,
+              ...prev,
+              paused: nextPaused,
+            }));
+            notify(
+              nextPaused
+                ? 'Clipboard Capture Paused'
+                : 'Clipboard Capture Resumed',
+              'check',
+              nextPaused
+                ? 'Pinned & existing snippets remain searchable'
+                : 'Monitoring resumed'
+            );
+          }}
         />
       )}
 

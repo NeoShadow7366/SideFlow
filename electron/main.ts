@@ -43,6 +43,7 @@ import {
   verifyReleaseManifest,
 } from './updateVerifier';
 import { writePngDataUrlToClipboard } from './clipboardImage';
+import { FolderWatcherManager } from './folderWatcher';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -55,6 +56,14 @@ protocol.registerSchemesAsPrivileged([
     },
   },
 ]);
+
+const folderWatcherManager = new FolderWatcherManager({
+  onFolderChanged: (folderPath: string) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('folder-drawer-changed', { folderPath });
+    }
+  },
+});
 
 const GITHUB_OWNER = 'NeoShadow7366';
 const GITHUB_REPO = 'SideFlow';
@@ -89,11 +98,69 @@ interface MainDisplayStatePayload {
 const EDGE_TAB_WIN_WIDTH = 40;
 const EDGE_TAB_WIN_HEIGHT = 96;
 const RETRACT_HIDE_DELAY_MS = 260;
+const MAX_CLIPBOARD_CAPTURE_CHARS = 16_384;
+const MAX_CLIPBOARD_IPC_WRITE_CHARS = 262_144;
 
 let mainWindow: BrowserWindow | null = null;
 const edgeTabWindows = new Map<number, BrowserWindow>();
 let retractedHideTimer: ReturnType<typeof setTimeout> | null = null;
+let clipboardMonitorEnabled = false;
+let clipboardMonitorPaused = false;
+let clipboardMonitorTimer: NodeJS.Timeout | null = null;
+let lastCapturedClipboardText = '';
 let tray: Tray | null = null;
+
+function stopClipboardMonitor(): void {
+  if (clipboardMonitorTimer) {
+    clearInterval(clipboardMonitorTimer);
+    clipboardMonitorTimer = null;
+  }
+}
+
+function syncClipboardMonitorState(enabled: boolean, paused: boolean): boolean {
+  clipboardMonitorEnabled = enabled;
+  clipboardMonitorPaused = paused;
+  if (!enabled || paused) {
+    stopClipboardMonitor();
+    return false;
+  }
+  if (!clipboardMonitorTimer) {
+    try {
+      lastCapturedClipboardText = clipboard.readText() || '';
+    } catch {
+      lastCapturedClipboardText = '';
+    }
+    clipboardMonitorTimer = setInterval(() => {
+      if (
+        !clipboardMonitorEnabled ||
+        clipboardMonitorPaused ||
+        !mainWindow ||
+        mainWindow.isDestroyed()
+      ) {
+        return;
+      }
+      try {
+        const currentText = clipboard.readText();
+        if (
+          !currentText ||
+          !currentText.trim() ||
+          currentText === lastCapturedClipboardText ||
+          currentText.length > MAX_CLIPBOARD_CAPTURE_CHARS
+        ) {
+          return;
+        }
+        lastCapturedClipboardText = currentText;
+        mainWindow.webContents.send('clipboard-text-captured', {
+          text: currentText,
+          capturedAt: Date.now(),
+        });
+      } catch {
+        // ignore transient clipboard read locks on Windows
+      }
+    }, 1000);
+  }
+  return Boolean(clipboardMonitorTimer);
+}
 let isPanelVisible = true;
 let currentAccelerator = 'Alt+Space';
 let currentPanelEdge: 'left' | 'right' = 'right';
@@ -2985,6 +3052,17 @@ app.whenReady().then(() => {
     }
   });
 
+  ipcMain.handle('set-watched-folders', (event, rawPaths: unknown) => {
+    if (!isMainSender(event) || !Array.isArray(rawPaths)) {
+      return { watchedCount: folderWatcherManager.getWatchedCount() };
+    }
+    const cleanPaths = rawPaths.filter(
+      (p): p is string => typeof p === 'string' && p.trim().length > 0
+    );
+    const watchedCount = folderWatcherManager.setWatchedPaths(cleanPaths);
+    return { watchedCount };
+  });
+
   const getWindowsShortcutSearchDirs = (): string[] => {
     const dirs: string[] = [];
     if (process.env.APPDATA) {
@@ -4116,6 +4194,38 @@ app.whenReady().then(() => {
     }
   );
 
+  ipcMain.handle('clipboard-write-text', async (event, rawText: unknown) => {
+    if (
+      !isMainSender(event) ||
+      typeof rawText !== 'string' ||
+      rawText.length > MAX_CLIPBOARD_IPC_WRITE_CHARS
+    ) {
+      return false;
+    }
+    try {
+      // Pre-seed lastCapturedClipboardText to prevent self-capture loops in monitor
+      lastCapturedClipboardText = rawText;
+      clipboard.writeText(rawText);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  ipcMain.handle(
+    'set-clipboard-monitor',
+    async (event, rawConfig: unknown) => {
+      if (!isMainSender(event) || !rawConfig || typeof rawConfig !== 'object') {
+        return { active: Boolean(clipboardMonitorTimer) };
+      }
+      const cfg = rawConfig as { enabled?: unknown; paused?: unknown };
+      const enabled = cfg.enabled === true;
+      const paused = cfg.paused === true;
+      const active = syncClipboardMonitorState(enabled, paused);
+      return { active };
+    }
+  );
+
   ipcMain.handle('set-app-hotkeys', async (event, rawBindings: unknown) => {
     if (!isMainSender(event) || !Array.isArray(rawBindings)) {
       return { registeredCount: 0 };
@@ -4235,6 +4345,8 @@ app.whenReady().then(() => {
 
 app.on('will-quit', () => {
   clearRetractedHideTimer();
+  stopClipboardMonitor();
+  folderWatcherManager.dispose();
   flushLocalStoreSync();
   globalShortcut.unregisterAll();
   destroyAllEdgeTabWindows();

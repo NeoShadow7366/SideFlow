@@ -18,11 +18,16 @@ import {
   LayoutGrid,
   CornerDownLeft,
   Sparkles,
+  Clipboard,
+  Bookmark,
+  Trash2,
 } from 'lucide-react';
 import {
   AccentColor,
   AppDrawer,
   AppItem,
+  ClipboardHistoryEntry,
+  ClipboardHistorySettings,
   FlowchartState,
   FlowDiagramItem,
   NoteItem,
@@ -36,9 +41,15 @@ import { getMermaidTemplatePreset } from '../utils/mermaid';
 import { DynamicIcon } from './DynamicIcon';
 import { Modal } from './Modal';
 
-export type CommandCategory = 'all' | 'apps' | 'flows' | 'notes' | 'actions';
+export type CommandCategory =
+  | 'all'
+  | 'apps'
+  | 'flows'
+  | 'notes'
+  | 'clipboard'
+  | 'actions';
 
-type CommandSection = 'apps' | 'flows' | 'notes' | 'actions';
+type CommandSection = 'apps' | 'flows' | 'notes' | 'clipboard' | 'actions';
 
 interface CommandItem {
   id: string;
@@ -46,6 +57,7 @@ interface CommandItem {
   title: string;
   subtitle: string;
   rawBodyForSnippet?: string;
+  clipboardEntry?: ClipboardHistoryEntry;
   keywords: string;
   badge?: string;
   shortcutHint?: string;
@@ -82,6 +94,25 @@ export interface CommandPaletteProps {
   onCheckForUpdates: () => void;
   onOpenOnboardingWizard?: () => void;
   onClosePanel: () => void;
+  clipboardEntries?: ClipboardHistoryEntry[];
+  clipboardSettings?: ClipboardHistorySettings;
+  onCopyClipboardEntry?: (entry: ClipboardHistoryEntry) => void;
+  onTogglePinClipboardEntry?: (id: string) => void;
+  onRemoveClipboardEntry?: (id: string) => void;
+  onSaveClipboardEntryAsNote?: (entry: ClipboardHistoryEntry) => void;
+  onToggleClipboardMonitorEnabled?: () => void;
+  onToggleClipboardMonitorPaused?: () => void;
+}
+
+function formatClipboardAgeLabel(capturedAt: number): string {
+  const diffMs = Math.max(0, Date.now() - capturedAt);
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
 }
 
 const ACCENT_ICON_BADGE: Record<AccentColor, string> = {
@@ -97,10 +128,17 @@ const SECTION_LABELS: Record<CommandSection, string> = {
   apps: 'Applications',
   flows: 'Flowchart Studio',
   notes: 'Notes & Scratchpad',
+  clipboard: 'Clipboard & Snippets',
   actions: 'Workspace & Settings',
 };
 
-const SECTION_ORDER: CommandSection[] = ['apps', 'flows', 'notes', 'actions'];
+const SECTION_ORDER: CommandSection[] = [
+  'apps',
+  'flows',
+  'notes',
+  'clipboard',
+  'actions',
+];
 
 export function isSafeCustomIconUrl(url?: string): boolean {
   if (!url || typeof url !== 'string') return false;
@@ -300,6 +338,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onCheckForUpdates,
   onOpenOnboardingWizard,
   onClosePanel,
+  clipboardEntries = [],
+  clipboardSettings,
+  onCopyClipboardEntry,
+  onTogglePinClipboardEntry,
+  onRemoveClipboardEntry,
+  onSaveClipboardEntryAsNote,
+  onToggleClipboardMonitorEnabled,
+  onToggleClipboardMonitorPaused,
 }) => {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<CommandCategory>('all');
@@ -646,6 +692,41 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             },
           ]
         : []),
+      ...((onToggleClipboardMonitorEnabled || onToggleClipboardMonitorPaused)
+        ? [
+            {
+              id: 'action-toggle-clipboard-history',
+              section: 'actions' as CommandSection,
+              title: !clipboardSettings?.enabled
+                ? 'Enable Local Clipboard History'
+                : clipboardSettings.paused
+                  ? 'Resume Clipboard Capture'
+                  : 'Pause Clipboard Capture',
+              subtitle: !clipboardSettings?.enabled
+                ? 'Opt in to capture recent copied snippets & pinned items in Ctrl+K'
+                : 'Pause or resume local clipboard capture without clearing pinned snippets',
+              keywords:
+                'clipboard history snippets copy paste pause resume enable',
+              badge: clipboardSettings?.enabled
+                ? clipboardSettings.paused
+                  ? 'Paused'
+                  : 'Active'
+                : 'Opt-In',
+              accent: 'cyan' as AccentColor,
+              renderIcon: () => (
+                <Clipboard className="w-4 h-4" aria-hidden="true" />
+              ),
+              onSelect: () => {
+                onClose();
+                if (!clipboardSettings?.enabled) {
+                  onToggleClipboardMonitorEnabled?.();
+                } else {
+                  onToggleClipboardMonitorPaused?.();
+                }
+              },
+            },
+          ]
+        : []),
       {
         id: 'action-hide-panel',
         section: 'actions',
@@ -661,6 +742,36 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         },
       }
     );
+
+    if (clipboardEntries && clipboardEntries.length > 0) {
+      for (const entry of clipboardEntries) {
+        const previewLine = entry.text.replace(/\s+/g, ' ').trim();
+        const title =
+          previewLine.length > 64 ? `${previewLine.slice(0, 64)}…` : previewLine;
+        items.push({
+          id: `clip-${entry.id}`,
+          section: 'clipboard',
+          title,
+          subtitle: `${entry.text.length} chars • ${formatClipboardAgeLabel(
+            entry.capturedAt
+          )}`,
+          clipboardEntry: entry,
+          keywords: `clipboard snippet copy paste ${
+            entry.pinned ? 'pinned ' : ''
+          }${previewLine.slice(0, 120)}`,
+          badge: entry.pinned ? 'Pinned' : undefined,
+          shortcutHint: 'Enter Copy',
+          accent: entry.pinned ? 'amber' : 'cyan',
+          renderIcon: () => (
+            <Clipboard className="w-4 h-4" aria-hidden="true" />
+          ),
+          onSelect: () => {
+            onClose();
+            onCopyClipboardEntry?.(entry);
+          },
+        });
+      }
+    }
 
     return items;
   }, [
@@ -690,7 +801,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onCheckForUpdates,
     onOpenOnboardingWizard,
     onClosePanel,
+    clipboardEntries,
+    clipboardSettings,
+    onCopyClipboardEntry,
+    onToggleClipboardMonitorEnabled,
+    onToggleClipboardMonitorPaused,
   ]);
+
+  const showClipboardTab = Boolean(
+    clipboardSettings?.enabled ||
+      (clipboardEntries && clipboardEntries.length > 0)
+  );
+  const effectiveCategory: CommandCategory =
+    category === 'clipboard' && !showClipboardTab ? 'all' : category;
 
   const { orderedItems, groupedSections, categoryCounts } = useMemo(() => {
     const counts: Record<CommandCategory, number> = {
@@ -698,6 +821,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       apps: 0,
       flows: 0,
       notes: 0,
+      clipboard: 0,
       actions: 0,
     };
 
@@ -725,7 +849,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }
 
     const filtered = scoredAll.filter(
-      ({ item }) => category === 'all' || item.section === category
+      ({ item }) =>
+        effectiveCategory === 'all' || item.section === effectiveCategory
     );
 
     if (hasQuery) {
@@ -767,7 +892,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       groupedSections: Array.from(sectionsMap.entries()),
       categoryCounts: counts,
     };
-  }, [allItems, query, category]);
+  }, [allItems, query, effectiveCategory]);
 
   const safeActiveIndex =
     orderedItems.length === 0
@@ -807,6 +932,21 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         if (orderedItems.length > 0) {
           setActiveIndex(orderedItems.length - 1);
         }
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === 'p' &&
+        activeItem?.clipboardEntry
+      ) {
+        e.preventDefault();
+        onTogglePinClipboardEntry?.(activeItem.clipboardEntry.id);
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === 's' &&
+        activeItem?.clipboardEntry
+      ) {
+        e.preventDefault();
+        onClose();
+        onSaveClipboardEntryAsNote?.(activeItem.clipboardEntry);
       } else if (e.key === 'Enter') {
         if (activeItem) {
           e.preventDefault();
@@ -814,7 +954,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         }
       }
     },
-    [orderedItems.length, activeItem]
+    [
+      orderedItems.length,
+      activeItem,
+      onClose,
+      onSaveClipboardEntryAsNote,
+      onTogglePinClipboardEntry,
+    ]
   );
 
   const filterTabs: Array<{ id: CommandCategory; label: string }> = [
@@ -822,6 +968,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     { id: 'apps', label: 'Apps' },
     { id: 'flows', label: 'Flows' },
     { id: 'notes', label: 'Notes' },
+    ...(showClipboardTab
+      ? [{ id: 'clipboard' as CommandCategory, label: 'Clipboard' }]
+      : []),
     { id: 'actions', label: 'Commands' },
   ];
 
@@ -1115,28 +1264,84 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           </div>
         </div>
 
-        {/* Footer Keyboard Legend */}
+        {/* Footer Keyboard Legend & Active Clipboard Actions */}
         <div className="px-4 py-2 border-t border-slate-800/90 bg-slate-950/80 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
-          <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1">
-              <kbd className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-slate-300">
-                ↑↓
-              </kbd>
-              <span>Navigate</span>
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <kbd className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-slate-300">
-                ↵
-              </kbd>
-              <span>Run / Open</span>
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <kbd className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-slate-300">
-                Esc
-              </kbd>
-              <span>Close</span>
-            </span>
-          </div>
+          {activeItem?.clipboardEntry ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onTogglePinClipboardEntry && (
+                <button
+                  type="button"
+                  data-testid="cmd-clipboard-pin-btn"
+                  title="Pin or unpin snippet (Ctrl+P)"
+                  onClick={() => {
+                    onTogglePinClipboardEntry(activeItem.clipboardEntry!.id);
+                    inputRef.current?.focus();
+                  }}
+                  className={`min-h-[24px] px-2 py-0.5 rounded-lg border text-[10px] font-medium inline-flex items-center gap-1 transition ${
+                    activeItem.clipboardEntry.pinned
+                      ? 'bg-amber-500/20 border-amber-500/40 text-amber-200'
+                      : 'bg-slate-900 border-slate-700 text-slate-200 hover:border-amber-400/50'
+                  }`}
+                >
+                  <Bookmark className="w-3 h-3" aria-hidden="true" />
+                  <span>
+                    {activeItem.clipboardEntry.pinned ? 'Unpin' : 'Pin'}
+                  </span>
+                </button>
+              )}
+              {onSaveClipboardEntryAsNote && (
+                <button
+                  type="button"
+                  data-testid="cmd-clipboard-save-note-btn"
+                  title="Save snippet as Scratchpad Note (Ctrl+S)"
+                  onClick={() => {
+                    onClose();
+                    onSaveClipboardEntryAsNote(activeItem.clipboardEntry!);
+                  }}
+                  className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-indigo-600/30 border border-slate-700 hover:border-indigo-500/40 text-[10px] font-medium text-indigo-200 inline-flex items-center gap-1 transition"
+                >
+                  <FileText className="w-3 h-3" aria-hidden="true" />
+                  <span>Save as Note</span>
+                </button>
+              )}
+              {onRemoveClipboardEntry && (
+                <button
+                  type="button"
+                  data-testid="cmd-clipboard-delete-btn"
+                  title="Remove snippet from clipboard history"
+                  onClick={() => {
+                    onRemoveClipboardEntry(activeItem.clipboardEntry!.id);
+                    inputRef.current?.focus();
+                  }}
+                  className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-rose-950/60 border border-slate-700 hover:border-rose-500/40 text-[10px] font-medium text-slate-300 hover:text-rose-200 inline-flex items-center gap-1 transition"
+                >
+                  <Trash2 className="w-3 h-3" aria-hidden="true" />
+                  <span>Delete</span>
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-3">
+              <span className="inline-flex items-center gap-1">
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-slate-300">
+                  ↑↓
+                </kbd>
+                <span>Navigate</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-slate-300">
+                  ↵
+                </kbd>
+                <span>Run / Open</span>
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 font-mono text-slate-300">
+                  Esc
+                </kbd>
+                <span>Close</span>
+              </span>
+            </div>
+          )}
           <span className="hidden sm:inline font-mono text-slate-300">
             Ctrl+K Palette
           </span>

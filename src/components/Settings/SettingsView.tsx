@@ -18,9 +18,12 @@ import {
   History,
   Mic,
   WifiOff,
+  Clipboard,
+  Trash2,
 } from 'lucide-react';
 import {
   AppUpdateState,
+  ClipboardHistorySettings,
   DockHoverEffect,
   DockIconSize,
   MonitorDisplayInfo,
@@ -46,6 +49,7 @@ import {
 } from '../../utils/defaults';
 import { replaceSharedStoreSnapshot } from '../../hooks/useLocalStorage';
 import { MAX_BACKUP_FILE_BYTES } from '../../utils/workspaceBackup';
+import { DEFAULT_CLIPBOARD_HISTORY_SETTINGS } from '../../utils/clipboardHistory';
 import { Modal } from '../Modal';
 
 type SettingsCategory = 'all' | 'shortcuts' | 'monitors' | 'dock' | 'system';
@@ -110,6 +114,10 @@ interface SettingsViewProps {
   onExportBackup?: () => void;
   onImportBackup?: (rawJson: string) => void;
   onResetAllData?: () => void;
+  clipboardSettings?: ClipboardHistorySettings;
+  clipboardEntryCount?: number;
+  onChangeClipboardSettings?: (next: ClipboardHistorySettings) => void;
+  onClearUnpinnedClipboardHistory?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -153,6 +161,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onExportBackup,
   onImportBackup,
   onResetAllData,
+  clipboardSettings = DEFAULT_CLIPBOARD_HISTORY_SETTINGS,
+  clipboardEntryCount = 0,
+  onChangeClipboardSettings,
+  onClearUnpinnedClipboardHistory,
 }) => {
   const backupFileInputRef = useRef<HTMLInputElement>(null);
   const monitorRadioRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -1489,6 +1501,98 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
             <span aria-hidden="true" className={PILL_SWITCH_TRACK_CLASS} />
           </label>
+
+          {/* Opt-in Local Clipboard History & Pinned Snippets */}
+          <div className="pt-2 border-t border-slate-800/80 space-y-2.5">
+            <label className="flex items-center justify-between gap-3 cursor-pointer">
+              <div className="flex items-center gap-2 min-w-0">
+                <Clipboard
+                  className="w-3.5 h-3.5 text-cyan-400 shrink-0"
+                  aria-hidden="true"
+                />
+                <div>
+                  <div className="text-xs font-medium text-slate-200">
+                    Local Clipboard History &amp; Pinned Snippets (Ctrl+K)
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Opt-in local text history ({clipboardEntryCount} saved • skips PEM keys &amp; API tokens)
+                  </div>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                id="setting-clipboard-history-enabled"
+                data-testid="setting-clipboard-history-enabled"
+                checked={Boolean(clipboardSettings.enabled)}
+                onChange={(e) =>
+                  onChangeClipboardSettings?.({
+                    ...clipboardSettings,
+                    enabled: e.target.checked,
+                    paused: e.target.checked ? false : clipboardSettings.paused,
+                  })
+                }
+                className="sr-only peer"
+              />
+              <span aria-hidden="true" className={PILL_SWITCH_TRACK_CLASS} />
+            </label>
+
+            {clipboardSettings.enabled && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pl-5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    data-testid="clipboard-pause-toggle-btn"
+                    onClick={() =>
+                      onChangeClipboardSettings?.({
+                        ...clipboardSettings,
+                        paused: !clipboardSettings.paused,
+                      })
+                    }
+                    className={`min-h-[26px] px-2.5 py-1 rounded-lg border text-[11px] font-medium transition ${
+                      clipboardSettings.paused
+                        ? 'bg-amber-500/20 border-amber-500/40 text-amber-200'
+                        : 'bg-slate-900 border-slate-700 text-slate-200 hover:border-cyan-500/40'
+                    }`}
+                  >
+                    {clipboardSettings.paused ? 'Resume Capture' : 'Pause Capture'}
+                  </button>
+
+                  <label className="flex items-center gap-1.5 text-[11px] text-slate-300">
+                    <span>Auto-expire:</span>
+                    <select
+                      aria-label="Clipboard History Retention"
+                      data-testid="clipboard-retention-select"
+                      value={String(clipboardSettings.retentionHours)}
+                      onChange={(e) =>
+                        onChangeClipboardSettings?.({
+                          ...clipboardSettings,
+                          retentionHours: Number(e.target.value),
+                        })
+                      }
+                      className="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white"
+                    >
+                      <option value="1">1 hour</option>
+                      <option value="24">24 hours</option>
+                      <option value="168">7 days</option>
+                      <option value="0">Never</option>
+                    </select>
+                  </label>
+                </div>
+
+                {onClearUnpinnedClipboardHistory && (
+                  <button
+                    type="button"
+                    data-testid="clipboard-clear-unpinned-btn"
+                    onClick={onClearUnpinnedClipboardHistory}
+                    className="min-h-[26px] px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-rose-950/60 border border-slate-700 hover:border-rose-500/40 text-[11px] text-slate-300 hover:text-rose-200 inline-flex items-center gap-1 transition"
+                  >
+                    <Trash2 className="w-3 h-3" aria-hidden="true" />
+                    <span>Clear Unpinned</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
