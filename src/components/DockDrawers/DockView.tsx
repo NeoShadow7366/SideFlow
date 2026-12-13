@@ -75,6 +75,8 @@ export const DockView: React.FC<DockViewProps> = ({
   onRecordingAppHotkeyChange,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+  const drawersRef = useRef<AppDrawer[]>(drawers);
+  drawersRef.current = drawers;
   const [activeFilter, setActiveFilter] = useState<string>('all');
   const [onlyRunningFilter, setOnlyRunningFilter] = useState<boolean>(false);
   const [internalLocked, setInternalLocked] = useState(false);
@@ -401,8 +403,12 @@ export const DockView: React.FC<DockViewProps> = ({
     }
   };
 
-  const handleSyncFolder = async (drawerId: string) => {
-    const target = drawers.find((d) => d.id === drawerId);
+  const handleSyncFolder = async (
+    drawerId: string,
+    options?: { silent?: boolean }
+  ) => {
+    const isSilent = Boolean(options?.silent);
+    const target = drawersRef.current.find((d) => d.id === drawerId);
     if (!target || !target.folderPath) return;
     const previousApps = target.apps.map((a) => ({ ...a }));
     const folderApps = await buildFolderDrawerApps(target.folderPath);
@@ -434,34 +440,92 @@ export const DockView: React.FC<DockViewProps> = ({
       };
     });
 
+    if (isSilent) {
+      const prevSig = previousApps
+        .map((a) => `${a.cmd.trim().toLowerCase()}|${a.name}`)
+        .join('\n');
+      const nextSig = mergedApps
+        .map((a) => `${a.cmd.trim().toLowerCase()}|${a.name}`)
+        .join('\n');
+      if (prevSig === nextSig) {
+        return;
+      }
+    }
+
     const prunedCount = previousApps.filter(
       (a) => !scannedCmdSet.has(a.cmd.trim().toLowerCase())
     ).length;
 
     onChangeDrawers((prev) =>
       prev.map((d) =>
-        d.id === drawerId ? { ...d, collapsed: false, apps: mergedApps } : d
+        d.id === drawerId
+          ? {
+              ...d,
+              ...(isSilent ? {} : { collapsed: false }),
+              apps: mergedApps,
+            }
+          : d
       )
     );
-    onNotify(
-      `Synced Folder "${target.title}"`,
-      'folder-open',
-      `${mergedApps.length} items from ${target.folderPath}`,
-      prunedCount > 0
-        ? {
-            durationMs: 6000,
-            undoLabel: 'Undo',
-            onUndo: () => {
-              onChangeDrawers((prev) =>
-                prev.map((d) =>
-                  d.id === drawerId ? { ...d, apps: previousApps } : d
-                )
-              );
-            },
-          }
-        : undefined
-    );
+    if (!isSilent) {
+      onNotify(
+        `Synced Folder "${target.title}"`,
+        'folder-open',
+        `${mergedApps.length} items from ${target.folderPath}`,
+        prunedCount > 0
+          ? {
+              durationMs: 6000,
+              undoLabel: 'Undo',
+              onUndo: () => {
+                onChangeDrawers((prev) =>
+                  prev.map((d) =>
+                    d.id === drawerId ? { ...d, apps: previousApps } : d
+                  )
+                );
+              },
+            }
+          : undefined
+      );
+    }
   };
+
+  const handleSyncFolderRef = useRef(handleSyncFolder);
+  handleSyncFolderRef.current = handleSyncFolder;
+
+  const watchedFolderPaths = drawers
+    .map((d) => d.folderPath?.trim() || '')
+    .filter(Boolean);
+  const watchedFoldersSignature = watchedFolderPaths.join('\n');
+
+  useEffect(() => {
+    if (!window.sideflow?.setWatchedFolders) return;
+    const paths = watchedFoldersSignature
+      ? watchedFoldersSignature.split('\n')
+      : [];
+    void Promise.resolve(window.sideflow.setWatchedFolders(paths)).catch(
+      () => {}
+    );
+  }, [watchedFoldersSignature]);
+
+  useEffect(() => {
+    const unsub = window.sideflow?.onFolderDrawerChanged?.(({ folderPath }) => {
+      const normalizedChanged = (folderPath || '')
+        .trim()
+        .replace(/[\\/]+$/, '')
+        .toLowerCase();
+      if (!normalizedChanged) return;
+      for (const drawer of drawersRef.current) {
+        const normalizedDrawerPath = (drawer.folderPath || '')
+          .trim()
+          .replace(/[\\/]+$/, '')
+          .toLowerCase();
+        if (normalizedDrawerPath === normalizedChanged) {
+          void handleSyncFolderRef.current(drawer.id, { silent: true });
+        }
+      }
+    });
+    return () => unsub?.();
+  }, []);
 
   const handleReorderDrawer = (sourceDrawerId: string, targetDrawerId: string) => {
     if (isLocked || sourceDrawerId === targetDrawerId) return;
