@@ -31,14 +31,14 @@ const positional = args.filter((a) => !a.startsWith('--'));
 const bumpType = (positional[0] || 'patch').toLowerCase();
 
 function run(cmd, options = {}) {
-  const { silent = false, allowFail = false } = options;
+  const { silent = false, allowFail = false, trim = true } = options;
   try {
     const out = execSync(cmd, {
       cwd: ROOT_DIR,
       stdio: silent ? 'pipe' : 'inherit',
       encoding: 'utf-8',
     });
-    return typeof out === 'string' ? out.trim() : '';
+    return typeof out === 'string' ? (trim ? out.trim() : out) : '';
   } catch (err) {
     if (allowFail) return '';
     throw err;
@@ -127,7 +127,10 @@ function main() {
   }
 
   // 4. Verify working tree cleanliness so arbitrary untracked/secret files are never staged via git add -A
-  const dirtyStatus = run('git status --porcelain', { silent: true });
+  const dirtyStatus = run('git status --porcelain', {
+    silent: true,
+    trim: false,
+  }).trimEnd();
   if (dirtyStatus) {
     const allowedReleaseFiles = new Set([
       'package.json',

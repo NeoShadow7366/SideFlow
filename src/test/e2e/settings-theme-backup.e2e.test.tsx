@@ -232,14 +232,12 @@ describe('E2E Workflow 5: Settings, Multi-Monitor, Theme Presets, Backup, Snapsh
     // -----------------------------------------------------------------------
     // 4. Theme Preset Switching (Dark -> Light -> High-Contrast) + Contrast & CSS Parity + Selectable Copy
     // -----------------------------------------------------------------------
-    const indexCss = fs.readFileSync(
-      path.join(WORKSPACE_ROOT, 'src/index.css'),
-      'utf8'
-    );
-    const edgeTabHtml = fs.readFileSync(
-      path.join(WORKSPACE_ROOT, 'electron/edge-tab.html'),
-      'utf8'
-    );
+    const indexCss = fs
+      .readFileSync(path.join(WORKSPACE_ROOT, 'src/index.css'), 'utf8')
+      .replace(/\r\n/g, '\n');
+    const edgeTabHtml = fs
+      .readFileSync(path.join(WORKSPACE_ROOT, 'electron/edge-tab.html'), 'utf8')
+      .replace(/\r\n/g, '\n');
 
     for (const preset of [
       'light',

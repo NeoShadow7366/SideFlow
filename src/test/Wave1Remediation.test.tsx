@@ -34,7 +34,9 @@ const SOURCE_DOCS_DIR =
   'C:\\Users\\H6\\.gemini\\antigravity\\scratch\\teamwork\\3032f1f4-b626-4091-9ecf-72146c6c621e\\.agents\\teamwork\\teamwork_orchestrator_1';
 
 function readWorkspaceFile(relPath: string): string {
-  return fs.readFileSync(path.join(WORKSPACE_ROOT, relPath), 'utf8');
+  return fs
+    .readFileSync(path.join(WORKSPACE_ROOT, relPath), 'utf8')
+    .replace(/\r\n/g, '\n');
 }
 
 function sha256File(filePath: string): string {

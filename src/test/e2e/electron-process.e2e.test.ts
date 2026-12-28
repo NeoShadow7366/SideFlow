@@ -620,10 +620,9 @@ app.whenReady().then(async () => {
     expect(result.clickedDisplayIds).toEqual([1]);
 
     // Verify edge-tab.html @media (forced-colors: active) covers :active and .dictating:active with :root[data-theme] specificity
-    const edgeHtmlSource = fs.readFileSync(
-      path.join(REPO_ROOT, 'electron', 'edge-tab.html'),
-      'utf-8'
-    );
+    const edgeHtmlSource = fs
+      .readFileSync(path.join(REPO_ROOT, 'electron', 'edge-tab.html'), 'utf-8')
+      .replace(/\r\n/g, '\n');
     const forcedColorsMatch = edgeHtmlSource.match(
       /@media\s*\(forced-colors:\s*active\)\s*\{([\s\S]*)\}\s*<\/style>/
     );
@@ -731,10 +730,9 @@ app.whenReady().then(async () => {
     expect(minimalRestore.store?.sideflow_edge_handle).toBeUndefined();
     expect(minimalRestore.store?.sideflow_monitor_settings).toBeUndefined();
 
-    const mainTsSource = fs.readFileSync(
-      path.join(REPO_ROOT, 'electron', 'main.ts'),
-      'utf-8'
-    );
+    const mainTsSource = fs
+      .readFileSync(path.join(REPO_ROOT, 'electron', 'main.ts'), 'utf-8')
+      .replace(/\r\n/g, '\n');
     const restoreHandlerMatch = mainTsSource.match(
       /ipcMain\.handle\(\s*'restore-store-backup'[\s\S]*?return res;\s*\}\s*\);/
     );

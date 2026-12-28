@@ -49,7 +49,9 @@ import { AdfDocNode, AppDrawer, NoteItem } from '../types/sideflow';
 const WORKSPACE_ROOT = path.resolve(__dirname, '../..');
 
 function readWorkspaceFile(relPath: string): string {
-  return fs.readFileSync(path.join(WORKSPACE_ROOT, relPath), 'utf8');
+  return fs
+    .readFileSync(path.join(WORKSPACE_ROOT, relPath), 'utf8')
+    .replace(/\r\n/g, '\n');
 }
 
 function extractCssRuleBody(css: string, selectorRegex: RegExp): string {
