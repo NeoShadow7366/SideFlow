@@ -144,7 +144,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               <h2 className="text-sm font-bold text-white">
                 Welcome to SideFlow
               </h2>
-              <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-[10px] font-mono text-indigo-300">
+              <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/30 text-[11px] font-mono text-indigo-300">
                 Step {step} of 3
               </span>
             </div>
@@ -224,7 +224,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                     <div className="font-mono text-xs font-semibold">
                       {preset.config.label}
                     </div>
-                    <div className="text-[10px] text-indigo-300/90 mt-0.5">
+                    <div className="text-[11px] text-indigo-300/90 mt-0.5">
                       {preset.badge}
                     </div>
                   </button>
@@ -322,7 +322,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 />
                 <div className="text-left">
                   <div className="font-semibold">Left Screen Edge</div>
-                  <div className="text-[10px] text-slate-400">
+                  <div className="text-[11px] text-slate-400">
                     Slide out from left bezel
                   </div>
                 </div>
@@ -345,7 +345,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 />
                 <div className="text-left">
                   <div className="font-semibold">Right Screen Edge</div>
-                  <div className="text-[10px] text-slate-400">
+                  <div className="text-[11px] text-slate-400">
                     Slide out from right bezel
                   </div>
                 </div>
@@ -371,7 +371,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   />
                   <span>Primary Monitor Only</span>
                 </div>
-                <div className="text-[10px] text-slate-400 mt-0.5">
+                <div className="text-[11px] text-slate-400 mt-0.5">
                   Always dock on main display
                 </div>
               </button>
@@ -394,7 +394,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   />
                   <span>All Monitors (Follow Mouse)</span>
                 </div>
-                <div className="text-[10px] text-slate-400 mt-0.5">
+                <div className="text-[11px] text-slate-400 mt-0.5">
                   Open on active cursor screen
                 </div>
               </button>
@@ -480,7 +480,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 <Grid className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Dock Drawers</span>
               </div>
-              <p className="text-[10px] text-slate-400 leading-relaxed">
+              <p className="text-[11px] text-slate-400 leading-relaxed">
                 Drag &amp; drop apps, scripts, folders, or URLs onto drawers for
                 1-click launch.
               </p>
@@ -490,7 +490,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Flow Studio</span>
               </div>
-              <p className="text-[10px] text-slate-400 leading-relaxed">
+              <p className="text-[11px] text-slate-400 leading-relaxed">
                 Sketch diagrams with 14 vector shapes, Quick Shape Palette &amp;
                 Mermaid sync.
               </p>
@@ -500,7 +500,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 <Mic className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Voice Notes</span>
               </div>
-              <p className="text-[10px] text-slate-400 leading-relaxed">
+              <p className="text-[11px] text-slate-400 leading-relaxed">
                 Author Markdown &amp; Jira Cloud ADF notes with live speech
                 dictation.
               </p>

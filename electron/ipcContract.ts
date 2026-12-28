@@ -8,6 +8,8 @@ export type TabId = 'drawers' | 'flowchart' | 'notes' | 'settings';
 
 export type PanelEdge = 'left' | 'right';
 
+export type ThemePreset = 'dark' | 'light' | 'high-contrast';
+
 export type MonitorMode = 'primary' | 'single' | 'all' | 'custom';
 
 export interface MonitorDisplayInfo {
@@ -185,6 +187,7 @@ export interface SideFlowElectronBridge {
     showEdgeHandle: boolean;
     isDictating: boolean;
     shortcutLabel: string;
+    theme?: ThemePreset;
   }) => void;
   onDisplayStateChanged?: (
     callback: (state: DisplayStatePayload) => void
@@ -200,6 +203,7 @@ export interface SideFlowElectronBridge {
       shortcutLabel: string;
       displayName?: string;
       isOpenElsewhere?: boolean;
+      theme?: ThemePreset;
     }) => void
   ) => () => void;
   openFileDialog: () => Promise<string[]>;

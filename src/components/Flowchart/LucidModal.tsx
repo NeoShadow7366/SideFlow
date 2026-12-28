@@ -345,7 +345,7 @@ export const LucidModal: React.FC<LucidModalProps> = ({
               Skipped {parseWarnings.length} unrecognized line
               {parseWarnings.length === 1 ? '' : 's'}:
             </div>
-            <ul className="list-disc list-inside space-y-0.5 font-mono text-[10px]">
+            <ul className="list-disc list-inside space-y-0.5 font-mono text-[11px]">
               {parseWarnings.slice(0, 5).map((w) => (
                 <li key={`${w.lineNumber}-${w.lineText}`}>
                   Line {w.lineNumber}: {w.reason} ({w.lineText.slice(0, 48)})
@@ -361,7 +361,7 @@ export const LucidModal: React.FC<LucidModalProps> = ({
             data-testid="lucid-live-svg-preview"
             className="rounded-xl bg-slate-950 border border-slate-800 overflow-hidden"
           >
-            <div className="px-2.5 py-1 bg-slate-900/80 border-b border-slate-800 flex items-center justify-between text-[10px] text-slate-300">
+            <div className="px-2.5 py-1 bg-slate-900/80 border-b border-slate-800 flex items-center justify-between text-[11px] text-slate-300">
               <span className="flex items-center gap-1 font-medium text-indigo-300">
                 <Eye className="w-3 h-3" aria-hidden="true" />
                 <span>Live Diagram Preview</span>
@@ -394,13 +394,13 @@ export const LucidModal: React.FC<LucidModalProps> = ({
                   width="28"
                   height="28"
                   rx="6"
-                  fill="#451a03"
-                  stroke="#fbbf24"
+                  fill="var(--sf-flow-fill-amber, #451a03)"
+                  stroke="var(--sf-flow-stroke-amber, #fbbf24)"
                   strokeWidth="2"
                 />
                 <path
                   d="M 16 9 V 18 M 16 22 V 23.5"
-                  stroke="#fbbf24"
+                  stroke="var(--sf-flow-stroke-amber, #fbbf24)"
                   strokeWidth="2.5"
                   strokeLinecap="round"
                 />

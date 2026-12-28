@@ -435,7 +435,7 @@ export const JiraSlashMenu: React.FC<JiraSlashMenuProps> = ({
           aria-label="Jira Quick Insert Slash Commands"
           className="w-full rounded-xl bg-slate-900/98 border border-sky-500/40 shadow-2xl overflow-hidden"
         >
-          <div className="px-2.5 py-1.5 bg-slate-950/90 border-b border-slate-800 flex items-center justify-between text-[10px]">
+          <div className="px-2.5 py-1.5 bg-slate-950/90 border-b border-slate-800 flex items-center justify-between text-[11px]">
             <span className="font-semibold text-sky-300">
               Quick Insert {query ? `"/${query}"` : '("/")'}
             </span>
@@ -485,13 +485,13 @@ export const JiraSlashMenu: React.FC<JiraSlashMenuProps> = ({
                         <div className="text-[11px] font-semibold text-white truncate">
                           {cmd.title}
                         </div>
-                        <div className="text-[10px] text-slate-400 truncate">
+                        <div className="text-[11px] text-slate-400 truncate">
                           {cmd.description}
                         </div>
                       </div>
                     </div>
                     {cmd.shortcut && (
-                      <span className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 font-mono text-[9px] text-slate-400 shrink-0">
+                      <span className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-400 shrink-0">
                         {cmd.shortcut}
                       </span>
                     )}
@@ -543,7 +543,7 @@ export const StatusEditorPopover: React.FC<StatusEditorPopoverProps> = ({
       className="p-2.5 rounded-xl bg-slate-900 border border-sky-500/40 shadow-2xl flex flex-col gap-2 w-full max-w-[16rem] z-30"
     >
       <div className="flex items-center justify-between">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
           Status Lozenge
         </span>
         <button
@@ -590,7 +590,7 @@ export const StatusEditorPopover: React.FC<StatusEditorPopoverProps> = ({
             type="button"
             onClick={onRemove}
             aria-label="Remove status lozenge"
-            className="min-h-[24px] px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[10px] flex items-center gap-1"
+            className="min-h-[24px] px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[11px] flex items-center gap-1"
           >
             <Trash2 className="w-3 h-3" /> Remove
           </button>
@@ -653,7 +653,7 @@ export const LinkEditorPopover: React.FC<LinkEditorPopoverProps> = ({
       className="p-2.5 rounded-xl bg-slate-900 border border-sky-500/40 shadow-2xl flex flex-col gap-2 w-full max-w-[18rem] z-30"
     >
       <div className="flex items-center justify-between">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-sky-300 flex items-center gap-1">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-sky-300 flex items-center gap-1">
           <ExternalLink className="w-3 h-3" /> Jira Link / Smart Card
         </span>
         <button
@@ -688,7 +688,7 @@ export const LinkEditorPopover: React.FC<LinkEditorPopoverProps> = ({
       )}
 
       <div
-        className="grid grid-cols-3 gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-500/80 text-[10px]"
+        className="grid grid-cols-3 gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-500/80 text-[11px]"
         role="group"
         aria-label="Jira Link Display Style"
       >
@@ -765,7 +765,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
       className="p-2.5 rounded-xl bg-slate-900 border border-slate-500/80 shadow-2xl flex flex-col gap-2 w-[15.5rem] max-w-[calc(100vw-16px)] z-30"
     >
       <div className="flex items-center justify-between">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-300">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
           Text Color
         </span>
         <button
@@ -799,7 +799,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
         })}
       </div>
 
-      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-300 pt-1">
+      <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 pt-1">
         Highlight Background
       </span>
       <div className="grid grid-cols-6 gap-1">
@@ -832,7 +832,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                     y1="22"
                     x2="22"
                     y2="2"
-                    stroke="#94a3b8"
+                    stroke="var(--sf-text-muted, #94a3b8)"
                     strokeWidth="2"
                   />
                 </svg>
@@ -862,7 +862,7 @@ export const EmojiPickerPopover: React.FC<EmojiPickerPopoverProps> = ({
       className="p-2 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl w-full max-w-[15rem] z-30"
     >
       <div className="flex items-center justify-between mb-1.5">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-300">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
           Jira Emoji
         </span>
         <button

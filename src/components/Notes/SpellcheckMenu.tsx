@@ -167,7 +167,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
     >
       {showMisspellingSection && target.word && (
         <>
-          <div className="px-3 py-1 flex items-center justify-between gap-2 text-[10px] text-slate-400 border-b border-slate-800/80 mb-1">
+          <div className="px-3 py-1 flex items-center justify-between gap-2 text-[11px] text-slate-400 border-b border-slate-800/80 mb-1">
             <span className="font-semibold uppercase tracking-wider text-rose-400 flex items-center gap-1">
               <SpellCheck className="w-3 h-3" aria-hidden="true" />
               Spelling
@@ -193,7 +193,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
                   className="w-full px-3 py-1.5 text-left font-bold text-white hover:bg-indigo-600/30 hover:text-indigo-200 flex items-center justify-between gap-2 transition"
                 >
                   <span className="truncate">{suggestion}</span>
-                  <span className="text-[9px] font-normal text-indigo-300/80 uppercase tracking-wider">
+                  <span className="text-[11px] font-normal text-indigo-300/80 uppercase tracking-wider">
                     Replace
                   </span>
                 </button>
@@ -214,7 +214,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
                   <span className="truncate">
                     Change All to &ldquo;{topSuggestion}&rdquo;
                   </span>
-                  <span className="px-1.5 py-0.2 rounded bg-indigo-500/20 text-[9px] font-mono">
+                  <span className="px-1.5 py-0.2 rounded bg-indigo-500/20 text-[11px] font-mono">
                     {target.occurrenceCount}×
                   </span>
                 </button>
@@ -282,7 +282,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
           <Scissors className="w-3.5 h-3.5 text-slate-400" />
           Cut
         </span>
-        <span className="text-[10px] font-mono text-slate-400">Ctrl+X</span>
+        <span className="text-[11px] font-mono text-slate-400">Ctrl+X</span>
       </button>
 
       <button
@@ -301,7 +301,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
           <Copy className="w-3.5 h-3.5 text-slate-400" />
           Copy
         </span>
-        <span className="text-[10px] font-mono text-slate-400">Ctrl+C</span>
+        <span className="text-[11px] font-mono text-slate-400">Ctrl+C</span>
       </button>
 
       <button
@@ -319,7 +319,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
           <ClipboardPaste className="w-3.5 h-3.5 text-slate-400" />
           Paste
         </span>
-        <span className="text-[10px] font-mono text-slate-400">Ctrl+V</span>
+        <span className="text-[11px] font-mono text-slate-400">Ctrl+V</span>
       </button>
 
       <button
@@ -334,7 +334,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
           <CheckSquare className="w-3.5 h-3.5 text-slate-400" />
           Select All
         </span>
-        <span className="text-[10px] font-mono text-slate-400">Ctrl+A</span>
+        <span className="text-[11px] font-mono text-slate-400">Ctrl+A</span>
       </button>
 
       <div className="my-1 border-t border-slate-800/90" />
@@ -366,7 +366,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
           data-testid="context-menu-open-proofing"
           onMouseDown={(e) => e.preventDefault()}
           onClick={onOpenProofingPanel}
-          className="min-w-[24px] min-h-[24px] px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-indigo-600/30 text-[10px] font-semibold text-indigo-300 hover:text-white inline-flex items-center justify-center transition"
+          className="min-w-[24px] min-h-[24px] px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-indigo-600/30 text-[11px] font-semibold text-indigo-300 hover:text-white inline-flex items-center justify-center transition"
         >
           Proofing…
         </button>
@@ -474,7 +474,7 @@ export const SpellcheckProofingPopover: React.FC<
               {spellCheckEnabled && (
                 <span
                   data-testid="proofing-issue-count-badge"
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-semibold ${
+                  className={`px-1.5 py-0.2 rounded-full text-[11px] font-semibold ${
                     misspellings.length === 0
                       ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                       : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
@@ -488,7 +488,7 @@ export const SpellcheckProofingPopover: React.FC<
                 </span>
               )}
             </div>
-            <p className="text-[10px] text-slate-400">
+            <p className="text-[11px] text-slate-400">
               Right-click any underlined word for quick suggestions or review
               all below
             </p>
@@ -657,12 +657,12 @@ export const SpellcheckProofingPopover: React.FC<
                         {item.word}
                       </span>
                       {item.locationLabel && (
-                        <span className="text-[10px] text-sky-300 font-medium">
+                        <span className="text-[11px] text-sky-300 font-medium">
                           {item.locationLabel}
                         </span>
                       )}
                       {item.contextSnippet && (
-                        <span className="text-[10px] text-slate-400 truncate max-w-[190px] italic">
+                        <span className="text-[11px] text-slate-400 truncate max-w-[190px] italic">
                           &ldquo;{item.contextSnippet}&rdquo;
                         </span>
                       )}
@@ -674,7 +674,7 @@ export const SpellcheckProofingPopover: React.FC<
                         data-testid={`proofing-ignore-${item.word}`}
                         onClick={() => onIgnoreWord(item.word)}
                         title="Ignore this word for the current session"
-                        className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-300 hover:text-white inline-flex items-center justify-center transition"
+                        className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 hover:text-white inline-flex items-center justify-center transition"
                       >
                         Ignore
                       </button>
@@ -683,7 +683,7 @@ export const SpellcheckProofingPopover: React.FC<
                         data-testid={`proofing-add-dict-${item.word}`}
                         onClick={() => onAddWordToDictionary(item.word)}
                         title="Add word to persistent Custom Dictionary"
-                        className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[10px] text-emerald-300 font-medium inline-flex items-center justify-center gap-1 transition"
+                        className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] text-emerald-300 font-medium inline-flex items-center justify-center gap-1 transition"
                       >
                         <Plus className="w-2.5 h-2.5" /> Dict
                       </button>
@@ -692,7 +692,7 @@ export const SpellcheckProofingPopover: React.FC<
 
                   {item.suggestions.length > 0 ? (
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[10px] text-slate-400 mr-0.5">
+                      <span className="text-[11px] text-slate-400 mr-0.5">
                         Suggestions:
                       </span>
                       {item.suggestions.map((sug) => (
@@ -716,14 +716,14 @@ export const SpellcheckProofingPopover: React.FC<
                               item.suggestions[0]
                             )
                           }
-                          className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-indigo-500/30 text-[10px] text-indigo-300 font-medium inline-flex items-center justify-center transition"
+                          className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-indigo-500/30 text-[11px] text-indigo-300 font-medium inline-flex items-center justify-center transition"
                         >
                           Change All ({count})
                         </button>
                       )}
                     </div>
                   ) : (
-                    <span className="text-[10px] italic text-slate-400">
+                    <span className="text-[11px] italic text-slate-400">
                       No close dictionary matches — add to dictionary or edit
                       manually
                     </span>

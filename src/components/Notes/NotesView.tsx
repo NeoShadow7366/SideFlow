@@ -2528,7 +2528,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           <span
             key={key}
             data-testid="note-timestamp-badge"
-            className="inline-flex items-center px-1.5 py-0.5 mr-1 rounded-md bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 font-mono text-[10px] font-semibold"
+            className="inline-flex items-center px-1.5 py-0.5 mr-1 rounded-md bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 font-mono text-[11px] font-semibold"
           >
             {part}
           </span>
@@ -2576,7 +2576,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
             data-testid="note-mermaid-diagram"
             className="my-2 rounded-xl border border-indigo-500/30 bg-slate-950/90 overflow-hidden shadow-lg"
           >
-            <div className="px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-2 text-[10px]">
+            <div className="px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-2 text-[11px]">
               <span className="font-mono text-emerald-300 flex items-center gap-1.5">
                 <GitBranch
                   className="w-3 h-3 text-indigo-400"
@@ -2633,7 +2633,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
             key={`code-block-${startIdx}`}
             className="my-2 rounded-xl border border-slate-800 bg-slate-950/95 overflow-hidden"
           >
-            <div className="px-3 py-1 bg-slate-900/90 border-b border-slate-800 text-[10px] font-mono text-slate-400 uppercase">
+            <div className="px-3 py-1 bg-slate-900/90 border-b border-slate-800 text-[11px] font-mono text-slate-400 uppercase">
               {langLabel}
             </div>
             <pre className="p-3 text-[11px] font-mono text-emerald-300 overflow-x-auto leading-relaxed">
@@ -2845,7 +2845,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       setSearchQuery('');
                       setSelectedTagFilter(null);
                     }}
-                    className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-semibold transition"
+                    className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold transition"
                   >
                     Clear filters
                   </button>
@@ -2886,7 +2886,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   <span className="truncate">{n.title || 'Untitled'}</span>
                   {n.format === 'adf' && (
                     <span
-                      className={`px-1 py-0.2 rounded text-[8px] font-bold uppercase tracking-wider shrink-0 ${
+                      className={`px-1 py-0.2 rounded text-[11px] font-bold uppercase tracking-wider shrink-0 ${
                         isActive
                           ? 'bg-black/25 text-white'
                           : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
@@ -2949,7 +2949,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 data-testid="active-tag-filter-pill"
                 onClick={() => setSelectedTagFilter(null)}
                 title={`Filtering notes by #${selectedTagFilter} (Click to clear)`}
-                className="min-w-[24px] min-h-[24px] px-2 py-1 rounded-xl bg-indigo-600/25 border border-indigo-400/50 text-[10px] font-medium text-indigo-200 flex items-center gap-1 shrink-0"
+                className="min-w-[24px] min-h-[24px] px-2 py-1 rounded-xl bg-indigo-600/25 border border-indigo-400/50 text-[11px] font-medium text-indigo-200 flex items-center gap-1 shrink-0"
               >
                 <span>#{selectedTagFilter}</span>
                 <X className="w-2.5 h-2.5" aria-hidden="true" />
@@ -3062,7 +3062,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       <span className="text-xs font-semibold text-white truncate">
                         {entry.note.title || 'Untitled'}
                       </span>
-                      <span className="px-1 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-800 text-slate-300 shrink-0">
+                      <span className="px-1 py-0.5 rounded text-[11px] font-bold uppercase bg-slate-800 text-slate-300 shrink-0">
                         {entry.note.format === 'adf' ? 'ADF' : 'MD'}
                       </span>
                     </div>
@@ -3117,7 +3117,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 type="button"
                 aria-label="Collapse Note Switcher"
                 onClick={() => setIsNoteSwitcherOpen(false)}
-                className="min-w-[24px] min-h-[24px] text-[10px] text-slate-300 hover:text-white px-2 py-0.5 rounded bg-slate-900 border border-slate-500/80"
+                className="min-w-[24px] min-h-[24px] text-[11px] text-slate-300 hover:text-white px-2 py-0.5 rounded bg-slate-900 border border-slate-500/80"
               >
                 Collapse
               </button>
@@ -3193,7 +3193,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                           {n.title || 'Untitled'}
                         </span>
                         <span
-                          className={`px-1 py-0.2 rounded text-[9px] font-bold uppercase shrink-0 ${
+                          className={`px-1 py-0.2 rounded text-[11px] font-bold uppercase shrink-0 ${
                             n.format === 'adf'
                               ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
                               : 'bg-slate-800 text-slate-400'
@@ -3224,7 +3224,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       {snippet}
                     </p>
 
-                    <div className="flex items-center justify-between text-[10px] text-slate-400 pt-0.5 border-t border-slate-800/60">
+                    <div className="flex items-center justify-between text-[11px] text-slate-400 pt-0.5 border-t border-slate-800/60">
                       <span>{noteWords} words</span>
                       {(n.tags || []).length > 0 && (
                         <span className="text-indigo-300 truncate max-w-[110px]">
@@ -3356,7 +3356,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 onClick={handleCopyAdfJson}
                 aria-label="Copy ADF JSON"
                 title="Copy Canonical Jira ADF v1 JSON Payload"
-                className="min-h-[28px] px-1.5 rounded-lg text-[10px] font-mono font-semibold text-sky-300 hover:text-white hover:bg-sky-600/25 border border-sky-500/30 flex items-center gap-1 transition"
+                className="min-h-[28px] px-1.5 rounded-lg text-[11px] font-mono font-semibold text-sky-300 hover:text-white hover:bg-sky-600/25 border border-sky-500/30 flex items-center gap-1 transition"
               >
                 <Braces className="w-3 h-3" aria-hidden="true" />
                 <span className="cq-show-440">JSON</span>
@@ -3441,7 +3441,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               data-testid="note-format-toggle"
               role="group"
               aria-label="Note Formatting Engine"
-              className="inline-flex items-center gap-1 bg-slate-950 rounded-lg p-0.5 border border-slate-500/80 text-[10px] font-semibold shrink-0"
+              className="inline-flex items-center gap-1 bg-slate-950 rounded-lg p-0.5 border border-slate-500/80 text-[11px] font-semibold shrink-0"
             >
               <button
                 type="button"
@@ -3551,7 +3551,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
                   {taskStats.total > 0 && (
-                    <div className="inline-flex items-center gap-1.5 ml-1 px-1.5 py-0.5 rounded-lg bg-slate-950/90 border border-slate-800 text-[10px]">
+                    <div className="inline-flex items-center gap-1.5 ml-1 px-1.5 py-0.5 rounded-lg bg-slate-950/90 border border-slate-800 text-[11px]">
                       <span
                         data-testid="md-task-progress-badge"
                         className="font-mono text-indigo-300"
@@ -3583,7 +3583,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 onClick={handleConvertNoteToFlow}
                 aria-label="Convert List to Flowchart"
                 title="Convert note bullets, numbered steps, or checklist items into an interactive Flowchart on the Flow tab"
-                className="min-h-[24px] px-2 py-0.5 rounded-lg bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-500/30 text-[10px] font-medium text-emerald-300 hover:text-white flex items-center gap-1 transition ml-0.5"
+                className="min-h-[24px] px-2 py-0.5 rounded-lg bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-500/30 text-[11px] font-medium text-emerald-300 hover:text-white flex items-center gap-1 transition ml-0.5"
               >
                 <GitBranch className="w-3 h-3" aria-hidden="true" />
                 <span>List → Flow</span>
@@ -3600,7 +3600,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 return (
                   <span
                     key={tag}
-                    className={`inline-flex items-center gap-1 pl-1.5 pr-0.5 py-0.5 rounded-md border text-[10px] transition ${
+                    className={`inline-flex items-center gap-1 pl-1.5 pr-0.5 py-0.5 rounded-md border text-[11px] transition ${
                       isTagFiltered
                         ? 'bg-indigo-600/35 text-white border-indigo-400'
                         : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
@@ -3667,7 +3667,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     }}
                     placeholder="tag..."
                     autoFocus
-                    className="w-16 min-h-[24px] px-1.5 py-0.5 rounded bg-slate-900 border border-indigo-500/50 text-[10px] text-white focus:outline-none"
+                    className="w-16 min-h-[24px] px-1.5 py-0.5 rounded bg-slate-900 border border-indigo-500/50 text-[11px] text-white focus:outline-none"
                   />
                 </form>
               ) : (
@@ -3680,7 +3680,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   }}
                   aria-label="Add Tag"
                   title="Add Category Tag"
-                  className="min-h-[24px] px-2 py-0.5 rounded-md text-[10px] text-slate-300 hover:text-white hover:bg-slate-800 flex items-center gap-1"
+                  className="min-h-[24px] px-2 py-0.5 rounded-md text-[11px] text-slate-300 hover:text-white hover:bg-slate-800 flex items-center gap-1"
                 >
                   <Tag className="w-2.5 h-2.5" aria-hidden="true" /> Tag
                 </button>
@@ -3708,7 +3708,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       }`
                 }`}
                 onClick={() => setIsProofingOpen((prev) => !prev)}
-                className={`min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md border text-[10px] font-medium flex items-center gap-1.5 transition ${
+                className={`min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md border text-[11px] font-medium flex items-center gap-1.5 transition ${
                   isProofingOpen
                     ? 'bg-indigo-600/25 border-indigo-500/60 text-indigo-200'
                     : spellCheckEnabled && activeMisspellings.length > 0
@@ -3732,7 +3732,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 {spellCheckEnabled && activeMisspellings.length > 0 && (
                   <span
                     data-testid="spellcheck-issue-count-badge"
-                    className="px-1.5 py-0.5 rounded-full bg-rose-700 text-white font-mono text-[9px] font-bold leading-none"
+                    className="px-1.5 py-0.5 rounded-full bg-rose-700 text-white font-mono text-[11px] font-bold leading-none"
                   >
                     {activeMisspellings.length}
                   </span>
@@ -3779,7 +3779,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
           {/* View Mode Switcher: Edit / Split / Preview (MD) OR Visual / Split / ADF JSON (Jira ADF) */}
           <div
-            className="flex items-center gap-1 bg-slate-950 rounded-lg p-0.5 border border-slate-500/80 text-[10px]"
+            className="flex items-center gap-1 bg-slate-950 rounded-lg p-0.5 border border-slate-500/80 text-[11px]"
             role="group"
             aria-label="Note Editor View Mode"
           >
@@ -3937,7 +3937,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   } overflow-y-auto bg-slate-950/30`}
                 >
                   {viewMode === 'split' && (
-                    <div className="mb-2 pb-1 border-b border-slate-800/80 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-indigo-400">
+                    <div className="mb-2 pb-1 border-b border-slate-800/80 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-indigo-400">
                       <span>Live Markdown Preview</span>
                       <span className="text-slate-400 font-normal normal-case">
                         Rendered Output
@@ -3993,7 +3993,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     viewMode === 'split' ? 'cq-split-pane' : 'w-full h-full'
                   } flex flex-col min-h-0 overflow-hidden bg-slate-950/80`}
                 >
-                  <div className="px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-2 text-[10px]">
+                  <div className="px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-2 text-[11px]">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <Braces className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                       <span className="font-semibold text-sky-300 truncate">
@@ -4121,7 +4121,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     }`}
                   />
                   <span
-                    className={`text-[10px] font-mono font-semibold uppercase tracking-wider truncate ${
+                    className={`text-[11px] font-mono font-semibold uppercase tracking-wider truncate ${
                       liveInterim.isDialogue &&
                       liveInterim.speakerRole === 'external'
                         ? 'text-cyan-300'
@@ -4162,7 +4162,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
             </span>
             <span
               data-testid="note-active-format-indicator"
-              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+              className={`px-1.5 py-0.5 rounded text-[11px] font-semibold ${
                 currentFormat === 'adf'
                   ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30'
                   : 'bg-slate-900 text-slate-400 border border-slate-800'
@@ -4173,7 +4173,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
             {taskStats.total > 0 && (
               <span
                 data-testid="note-task-progress"
-                className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-[10px] font-medium"
+                className="px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-[11px] font-medium"
               >
                 {taskStats.completed}/{taskStats.total} tasks
               </span>

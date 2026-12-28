@@ -32,7 +32,11 @@ import {
   SystemMetrics,
 } from '../../types/sideflow';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
-import { DynamicIcon } from '../DynamicIcon';
+import {
+  DYNAMIC_ICON_CATALOG,
+  DYNAMIC_ICON_KEYS,
+  DynamicIcon,
+} from '../DynamicIcon';
 import { Modal, acquireModalOpenGuard } from '../Modal';
 import { colorMap } from './AppTile';
 import { DrawerCard } from './DrawerCard';
@@ -2241,7 +2245,7 @@ export const DockView: React.FC<DockViewProps> = ({
             </div>
           </div>
           {appHotkey.trim() && (
-            <span className="px-2 py-0.5 rounded bg-slate-900 border border-indigo-500/40 text-[10px] font-mono text-indigo-300 shrink-0">
+            <span className="px-2 py-0.5 rounded bg-slate-900 border border-indigo-500/40 text-[11px] font-mono text-indigo-300 shrink-0">
               {appHotkey.trim()}
             </span>
           )}
@@ -2392,32 +2396,43 @@ export const DockView: React.FC<DockViewProps> = ({
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <div>
+            <div className="min-w-0">
               <label
                 htmlFor="new-app-icon"
                 className="text-xs text-slate-300 block mb-1"
               >
                 Icon Style
               </label>
-              <select
-                id="new-app-icon"
-                value={appIcon}
-                onChange={(e) => setAppIcon(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-500/80 rounded-xl px-3 py-2 text-xs text-white"
-              >
-                <option value="terminal">Terminal / Code</option>
-                <option value="globe">Browser / Web</option>
-                <option value="music">Media / Audio</option>
-                <option value="message-square">Chat / Social</option>
-                <option value="figma">Design / Creative</option>
-                <option value="database">Database / Tool</option>
-                <option value="cpu">System Utility</option>
-                <option value="git-branch">Git / Version Control</option>
-                <option value="share-2">Diagram / Share</option>
-                <option value="file-text">Document / Note</option>
-              </select>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span
+                  aria-hidden="true"
+                  className="w-8 h-8 rounded-xl bg-slate-950 border border-slate-500/80 flex items-center justify-center shrink-0 text-indigo-300"
+                >
+                  <DynamicIcon
+                    name={appIcon || 'terminal'}
+                    className="w-4 h-4 shrink-0"
+                    aria-hidden="true"
+                  />
+                </span>
+                <select
+                  id="new-app-icon"
+                  value={appIcon}
+                  onChange={(e) => setAppIcon(e.target.value)}
+                  className="flex-1 min-w-0 bg-slate-950 border border-slate-500/80 rounded-xl px-2.5 py-2 text-xs text-white"
+                >
+                  {appIcon.trim() &&
+                    !(DYNAMIC_ICON_KEYS as readonly string[]).includes(appIcon) && (
+                      <option value={appIcon}>Custom ({appIcon})</option>
+                    )}
+                  {DYNAMIC_ICON_CATALOG.map((entry) => (
+                    <option key={entry.key} value={entry.key}>
+                      {entry.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
-            <div>
+            <div className="min-w-0">
               <label
                 htmlFor="new-app-color"
                 className="text-xs text-slate-300 block mb-1"

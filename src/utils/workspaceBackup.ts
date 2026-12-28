@@ -11,6 +11,7 @@ import type {
   NoteItem,
   PanelEdge,
   ShortcutConfig,
+  ThemePreset,
 } from '../types/sideflow';
 import {
   adfToMarkdown,
@@ -45,6 +46,7 @@ export interface NormalizedWorkspaceBackup {
   spellcheckEnabled?: boolean;
   customDictionary?: string[];
   sttSettings?: Record<string, unknown>;
+  themePreset?: ThemePreset;
 }
 
 function isClientUncPath(rawInput: string): boolean {
@@ -499,6 +501,16 @@ export function normalizeWorkspaceBackupPayloadWithStats(
     !Array.isArray(rawSttSettings)
   ) {
     out.sttSettings = rawSttSettings as Record<string, unknown>;
+    restoredAny = true;
+  }
+
+  const rawThemePreset = pickKey(obj, 'themePreset', 'sideflow_theme_preset');
+  if (
+    rawThemePreset === 'dark' ||
+    rawThemePreset === 'light' ||
+    rawThemePreset === 'high-contrast'
+  ) {
+    out.themePreset = rawThemePreset;
     restoredAny = true;
   }
 

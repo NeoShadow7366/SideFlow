@@ -2929,12 +2929,12 @@ export function generateStandaloneSVG(flowData: FlowchartState): string {
         ? (() => {
             const pillW = Math.max(
               28,
-              Math.round(displayLabel.length * 6.4 + 14)
+              Math.round(displayLabel.length * 6.8 + 14)
             );
-            const pillH = 18;
+            const pillH = 19;
             const pillX = Math.round(midX - pillW / 2);
-            const pillY = Math.round(midY - 19);
-            return `<rect x="${pillX}" y="${pillY}" width="${pillW}" height="${pillH}" rx="6" fill="#0f172a" fill-opacity="0.92" stroke="#64748b" stroke-width="1" /><text x="${midX}" y="${midY - 6}" fill="#c7d2fe" font-family="Inter, sans-serif" font-size="10" text-anchor="middle">${escapeXml(displayLabel)}</text>`;
+            const pillY = Math.round(midY - 20);
+            return `<rect x="${pillX}" y="${pillY}" width="${pillW}" height="${pillH}" rx="6" fill="#0f172a" fill-opacity="0.92" stroke="#64748b" stroke-width="1" /><text x="${midX}" y="${midY - 6}" fill="#c7d2fe" font-family="Inter, sans-serif" font-size="11" text-anchor="middle">${escapeXml(displayLabel)}</text>`;
           })()
         : '';
 
@@ -2948,7 +2948,7 @@ export function generateStandaloneSVG(flowData: FlowchartState): string {
       const members = node.members || [];
       const hasCompartment = Boolean(node.stereotype) || members.length > 0;
       const h = hasCompartment
-        ? Math.max(52, 34 + members.length * 14 + (node.stereotype ? 14 : 0))
+        ? Math.max(54, (node.stereotype ? 34 : 25) + 6 + members.length * 15)
         : 52;
       let fill = '#082f49';
       let stroke = '#38bdf8';
@@ -3046,20 +3046,23 @@ export function generateStandaloneSVG(flowData: FlowchartState): string {
       }
 
       if (hasCompartment) {
-        const titleY = node.stereotype ? 26 : 18;
-        const dividerY = node.stereotype ? 32 : 24;
+        const titleY = node.stereotype ? 27 : 19;
+        const dividerY = node.stereotype ? 34 : 25;
+        const rawStereo = node.stereotype || '';
+        const displayStereo =
+          rawStereo.length > 16 ? `${rawStereo.slice(0, 15)}…` : rawStereo;
         const stereoSvg = node.stereotype
-          ? `\n      <text x="${w / 2}" y="13" fill="#94a3b8" font-family="Inter, sans-serif" font-size="9" font-style="italic" text-anchor="middle">&lt;&lt;${escapeXml(node.stereotype)}&gt;&gt;</text>`
+          ? `\n      <text x="${w / 2}" y="14" fill="#94a3b8" font-family="Inter, sans-serif" font-size="11" font-style="italic" text-anchor="middle">&lt;&lt;${escapeXml(displayStereo)}&gt;&gt;</text>`
           : '';
         const dividerSvg =
           members.length > 0
             ? `\n      <line x1="0" y1="${dividerY}" x2="${w}" y2="${dividerY}" stroke="${stroke}" stroke-opacity="0.45" stroke-width="1" />`
             : '';
         const membersSvg = members
-          .map(
-            (m, mIdx) =>
-              `\n      <text x="8" y="${dividerY + 13 + mIdx * 14}" fill="#cbd5e1" font-family="monospace" font-size="9.5">${escapeXml(m)}</text>`
-          )
+          .map((m, mIdx) => {
+            const displayMember = m.length > 21 ? `${m.slice(0, 20)}…` : m;
+            return `\n      <text x="6" y="${dividerY + 14 + mIdx * 15}" fill="#cbd5e1" font-family="monospace" font-size="11">${escapeXml(displayMember)}</text>`;
+          })
           .join('');
         return `<g transform="translate(${node.x}, ${node.y})">
       ${shapeSvg}${stereoSvg}

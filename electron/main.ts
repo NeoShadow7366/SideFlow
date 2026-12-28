@@ -49,6 +49,24 @@ import {
 } from './updateVerifier';
 import { writePngDataUrlToClipboard } from './clipboardImage';
 import { FolderWatcherManager } from './folderWatcher';
+import type { ThemePreset } from './ipcContract';
+
+const isE2eHeadless =
+  !app.isPackaged && process.env.SIDEFLOW_E2E_HEADLESS === '1';
+
+if (!app.isPackaged && process.env.SIDEFLOW_USER_DATA_DIR?.trim()) {
+  app.setPath(
+    'userData',
+    path.resolve(process.env.SIDEFLOW_USER_DATA_DIR.trim())
+  );
+}
+
+function sanitizeThemePreset(raw: unknown): ThemePreset {
+  if (raw === 'light' || raw === 'high-contrast' || raw === 'dark') {
+    return raw;
+  }
+  return 'dark';
+}
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -180,6 +198,7 @@ let activeDisplayId: number | null = null;
 let showEdgeHandleState = true;
 let isDictatingState = false;
 let shortcutLabelState = 'Alt + Space';
+let themePresetState: ThemePreset = 'dark';
 let suppressBlurUntil = 0;
 let nativeDialogDepth = 0;
 const hoveredCompanionDisplayIds = new Set<number>();
@@ -999,8 +1018,10 @@ function openPanelOnDisplay(
 
   isPanelVisible = true;
   mainWindow.setIgnoreMouseEvents(false);
-  mainWindow.show();
-  mainWindow.focus();
+  if (!isE2eHeadless) {
+    mainWindow.show();
+    mainWindow.focus();
+  }
 
   broadcastDisplayState();
   mainWindow.webContents.send('set-panel-visibility', true);
@@ -1136,6 +1157,10 @@ function applyRegisteredAppHotkeys(
   const panelAccLower = currentAccelerator.replace(/\s+/g, '').toLowerCase();
   const seenLower = new Set<string>();
 
+  if (isE2eHeadless) {
+    return 0;
+  }
+
   for (const binding of bindings) {
     if (!binding || typeof binding.hotkey !== 'string' || !binding.cmd) continue;
     const normalized = binding.hotkey.replace(/\s+/g, '');
@@ -1177,6 +1202,11 @@ function registerGlobalHotkey(accelerator: string): boolean {
 
   const previousAccelerator = currentAccelerator;
   const normalizedLower = normalized.toLowerCase();
+  if (isE2eHeadless) {
+    currentAccelerator = normalized;
+    updateTrayMenu();
+    return true;
+  }
   try {
     if (previousAccelerator) {
       globalShortcut.unregister(previousAccelerator);
@@ -2368,6 +2398,7 @@ function createEdgeTabWindow(
         shortcut: shortcutLabelState,
         displayName: `Monitor ${display.index}`,
         openElsewhere: isPanelVisible ? '1' : '0',
+        theme: themePresetState,
       },
     })
     .catch(() => {});
@@ -2444,8 +2475,9 @@ function syncEdgeTabWindows(): void {
           shortcutLabel: shortcutLabelState,
           displayName: `Monitor ${display.index}`,
           isOpenElsewhere: isPanelVisible && display.id !== activeDisplay.id,
+          theme: themePresetState,
         });
-        if (!existing.isVisible()) {
+        if (!isE2eHeadless && !existing.isVisible()) {
           existing.setIgnoreMouseEvents(true, { forward: true });
           existing.showInactive();
         }
@@ -2516,6 +2548,7 @@ function createWindow(): void {
   if (typeof store.sideflow_edge_handle === 'boolean') {
     showEdgeHandleState = store.sideflow_edge_handle;
   }
+  themePresetState = sanitizeThemePreset(store.sideflow_theme_preset);
   const savedShortcut = store.sideflow_shortcut as { label?: string } | undefined;
   if (typeof savedShortcut?.label === 'string' && savedShortcut.label.trim()) {
     shortcutLabelState = savedShortcut.label.trim();
@@ -2541,6 +2574,7 @@ function createWindow(): void {
     skipTaskbar: true,
     resizable: false,
     hasShadow: false,
+    show: !isE2eHeadless,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -2799,10 +2833,12 @@ app.on('before-quit', () => {
   isQuitting = true;
 });
 
-const hasSingleInstanceLock = app.requestSingleInstanceLock();
+const hasSingleInstanceLock = isE2eHeadless
+  ? true
+  : app.requestSingleInstanceLock();
 if (!hasSingleInstanceLock) {
   app.quit();
-} else {
+} else if (!isE2eHeadless) {
   app.on('second-instance', () => {
     togglePanelFromMain(true);
   });
@@ -2852,13 +2888,15 @@ app.whenReady().then(() => {
     setAutoLaunchState(store.sideflow_open_at_login);
   }
 
-  // Create System Tray
-  const icon = createTrayIcon();
-  tray = new Tray(icon);
-  updateTrayMenu();
-  tray.on('click', () => {
-    togglePanelFromMain();
-  });
+  // Create System Tray & Auto-Updater (skipped in E2E headless isolation mode)
+  if (!isE2eHeadless) {
+    const icon = createTrayIcon();
+    tray = new Tray(icon);
+    updateTrayMenu();
+    tray.on('click', () => {
+      togglePanelFromMain();
+    });
+  }
 
   const savedShortcut = store.sideflow_shortcut as { label?: string } | undefined;
   const initialAccel = savedShortcut?.label
@@ -2868,14 +2906,16 @@ app.whenReady().then(() => {
     registerGlobalHotkey('Alt+Space');
   }
 
-  // Initialize Auto-Updater and schedule background release checks
-  setupAutoUpdater();
-  setTimeout(() => {
-    void performUpdateCheck();
-  }, 8000);
-  updateCheckInterval = setInterval(() => {
-    void performUpdateCheck();
-  }, 4 * 60 * 60 * 1000);
+  if (!isE2eHeadless) {
+    // Initialize Auto-Updater and schedule background release checks
+    setupAutoUpdater();
+    setTimeout(() => {
+      void performUpdateCheck();
+    }, 8000);
+    updateCheckInterval = setInterval(() => {
+      void performUpdateCheck();
+    }, 4 * 60 * 60 * 1000);
+  }
 
   const isMainSender = (
     event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent
@@ -2927,8 +2967,10 @@ app.whenReady().then(() => {
     if (isPanelVisible) {
       clearRetractedHideTimer();
       mainWindow.setIgnoreMouseEvents(false);
-      mainWindow.show();
-      mainWindow.focus();
+      if (!isE2eHeadless) {
+        mainWindow.show();
+        mainWindow.focus();
+      }
     } else {
       syncClosedMainWindowMouseForwarding();
     }
@@ -3014,6 +3056,7 @@ app.whenReady().then(() => {
         showEdgeHandle?: boolean;
         isDictating?: boolean;
         shortcutLabel?: string;
+        theme?: ThemePreset;
       }
     ) => {
       if (!isMainSender(event)) return;
@@ -3026,6 +3069,9 @@ app.whenReady().then(() => {
       }
       if (typeof state.shortcutLabel === 'string' && state.shortcutLabel.trim()) {
         shortcutLabelState = state.shortcutLabel.trim().slice(0, 64);
+      }
+      if (state.theme !== undefined) {
+        themePresetState = sanitizeThemePreset(state.theme);
       }
       syncClosedMainWindowMouseForwarding();
       syncEdgeTabWindows();
@@ -3554,46 +3600,37 @@ app.whenReady().then(() => {
 
       // Synchronize main-process runtime globals immediately after snapshot restore
       const restored = res.store;
-      if (typeof restored.sideflow_edge_handle === 'boolean') {
-        showEdgeHandleState = restored.sideflow_edge_handle;
-      }
-      if (
+      showEdgeHandleState =
+        typeof restored.sideflow_edge_handle === 'boolean'
+          ? restored.sideflow_edge_handle
+          : true;
+      themePresetState = sanitizeThemePreset(restored.sideflow_theme_preset);
+      currentPanelEdge =
         restored.sideflow_panel_edge === 'left' ||
         restored.sideflow_panel_edge === 'right'
-      ) {
-        currentPanelEdge = restored.sideflow_panel_edge;
-      }
-      if (
-        typeof restored.sideflow_panel_width_percent === 'number' &&
-        Number.isFinite(restored.sideflow_panel_width_percent)
-      ) {
-        currentPanelWidthPercent = clampPanelWidthPercent(
+          ? restored.sideflow_panel_edge
+          : 'right';
+      currentPanelWidthPercent =
+        clampPanelWidthPercent(
           restored.sideflow_panel_width_percent
         );
-      }
-      if (
+      const restoredShortcutLabel =
         restored.sideflow_shortcut &&
         typeof restored.sideflow_shortcut === 'object' &&
         typeof (restored.sideflow_shortcut as { label?: unknown }).label ===
           'string'
-      ) {
-        const label = String(
-          (restored.sideflow_shortcut as { label: string }).label
-        )
-          .trim()
-          .slice(0, 64);
-        if (label) {
-          shortcutLabelState = label;
-          registerGlobalHotkey(label.replace(/\s+/g, ''));
-        }
-      }
-      if (restored.sideflow_monitor_settings) {
-        applyMonitorSettingsFromMain(
-          sanitizeMainMonitorSettings(restored.sideflow_monitor_settings)
-        );
-      } else {
-        applyMainWindowBounds();
-      }
+          ? String((restored.sideflow_shortcut as { label: string }).label)
+              .trim()
+              .slice(0, 64)
+          : '';
+      const resolvedShortcutLabel = restoredShortcutLabel || 'Alt + Space';
+      shortcutLabelState = resolvedShortcutLabel;
+      registerGlobalHotkey(resolvedShortcutLabel.replace(/\s+/g, ''));
+
+      monitorSettings = sanitizeMainMonitorSettings(
+        restored.sideflow_monitor_settings
+      );
+      applyMainWindowBounds();
       syncClosedMainWindowMouseForwarding();
       syncEdgeTabWindows();
       updateTrayMenu();
@@ -3681,6 +3718,9 @@ app.whenReady().then(() => {
       if (payload.key === 'sideflow_edge_handle' && typeof payload.value === 'boolean') {
         showEdgeHandleState = payload.value;
         syncClosedMainWindowMouseForwarding();
+        syncEdgeTabWindows();
+      } else if (payload.key === 'sideflow_theme_preset') {
+        themePresetState = sanitizeThemePreset(payload.value);
         syncEdgeTabWindows();
       } else if (payload.key === 'sideflow_monitor_settings') {
         const incoming = sanitizeMainMonitorSettings(payload.value);

@@ -155,7 +155,7 @@ export const Header: React.FC<HeaderProps> = ({
                   ? 'Panel is Pinned Open (Click to switch to Auto-Hide)'
                   : 'Auto-Hide Enabled (Click to Pin panel open)'
               }
-              className={`min-h-[24px] min-w-[24px] text-[10px] px-1.5 sm:px-2 py-0.5 rounded-md font-medium border inline-flex items-center justify-center gap-1 transition cursor-pointer shrink-0 ${
+              className={`min-h-[24px] min-w-[24px] text-[11px] px-1.5 sm:px-2 py-0.5 rounded-md font-medium border inline-flex items-center justify-center gap-1 transition cursor-pointer shrink-0 ${
                 isPinned
                   ? 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border-indigo-400/40'
                   : 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border-amber-400/40'
@@ -245,7 +245,7 @@ export const Header: React.FC<HeaderProps> = ({
             className="cq-header-action-btn min-h-[28px] min-w-[28px] sm:min-h-[32px] sm:min-w-[32px] px-1.5 sm:px-2 rounded-xl flex items-center justify-center gap-1.5 bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/40 text-slate-300 hover:text-white transition"
           >
             <Search className="w-3.5 h-3.5 text-indigo-400 shrink-0" aria-hidden="true" />
-            <kbd className="cq-header-cmdk font-mono text-[10px] text-slate-300 bg-slate-950/90 border border-slate-700/80 px-1.5 py-0.5 rounded-md">
+            <kbd className="cq-header-cmdk font-mono text-[11px] text-slate-300 bg-slate-950/90 border border-slate-700/80 px-1.5 py-0.5 rounded-md">
               {modLabel}+K
             </kbd>
           </button>

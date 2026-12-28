@@ -7,11 +7,18 @@
   let displayName = params.get('displayName') || '';
   let isOpenElsewhere = params.get('openElsewhere') === '1';
 
+  function sanitizeTheme(raw) {
+    return raw === 'light' || raw === 'high-contrast' ? raw : 'dark';
+  }
+
+  let theme = sanitizeTheme(params.get('theme'));
+
   const wrap = document.getElementById('wrap');
   const btn = document.getElementById('companion-edge-tab');
   const chevronPath = document.getElementById('chevron-path');
 
   function render() {
+    document.documentElement.setAttribute('data-theme', theme);
     if (!wrap || !btn || !chevronPath) return;
     wrap.className = 'edge-wrap ' + (edge === 'left' ? 'edge-left' : 'edge-right');
     btn.className = 'edge-btn' + (isDictating ? ' dictating' : '');
@@ -79,6 +86,9 @@
       }
       if (typeof payload.isOpenElsewhere === 'boolean') {
         isOpenElsewhere = payload.isOpenElsewhere;
+      }
+      if (typeof payload.theme === 'string') {
+        theme = sanitizeTheme(payload.theme);
       }
       render();
     });

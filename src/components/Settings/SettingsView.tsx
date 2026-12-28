@@ -32,6 +32,7 @@ import {
   PanelEdge,
   ShortcutConfig,
   StoreBackupSnapshot,
+  ThemePreset,
   WorkspaceDiagnosticsReport,
 } from '../../types/sideflow';
 import {
@@ -49,6 +50,11 @@ import {
 } from '../../utils/defaults';
 import { replaceSharedStoreSnapshot } from '../../hooks/useLocalStorage';
 import { MAX_BACKUP_FILE_BYTES } from '../../utils/workspaceBackup';
+import {
+  DEFAULT_THEME_PRESET,
+  THEME_PRESETS,
+  sanitizeThemePreset,
+} from '../../utils/themeTokens';
 import { DEFAULT_CLIPBOARD_HISTORY_SETTINGS } from '../../utils/clipboardHistory';
 import { getPrimaryModLabel } from '../../utils/lazyWithPreload';
 import { Modal } from '../Modal';
@@ -100,6 +106,8 @@ interface SettingsViewProps {
   onChangeDockIconSize?: (size: DockIconSize) => void;
   isDockLocked?: boolean;
   onToggleDockLock?: (locked: boolean) => void;
+  themePreset?: ThemePreset;
+  onChangeThemePreset?: (preset: ThemePreset) => void;
   isElectron?: boolean;
   countsSummary?: {
     drawers: number;
@@ -161,6 +169,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onChangeDockIconSize,
   isDockLocked = false,
   onToggleDockLock,
+  themePreset = DEFAULT_THEME_PRESET,
+  onChangeThemePreset,
   isElectron,
   countsSummary,
   onOpenElectronModal,
@@ -179,6 +189,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const backupFileInputRef = useRef<HTMLInputElement>(null);
   const monitorRadioRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const themeRadioRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const cancelResetBtnRef = useRef<HTMLButtonElement>(null);
   const cancelRestoreSnapshotBtnRef = useRef<HTMLButtonElement>(null);
   const [activeCategory, setActiveCategory] = useState<SettingsCategory>('all');
@@ -1213,6 +1224,90 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 );
               })}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Appearance Color Theme (Dark / Light / High-Contrast) */}
+      {showSection('dock') && (
+        <div
+          data-testid="theme-settings-card"
+          className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-white">
+                Appearance Theme
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Choose the workspace surface theme for the panel and companion edge tabs
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-lg bg-indigo-500/20 border border-indigo-500/40 font-mono text-xs text-indigo-300 font-semibold whitespace-nowrap">
+              {
+                THEME_PRESETS.find(
+                  (p) => p.id === sanitizeThemePreset(themePreset)
+                )?.shortLabel
+              }
+            </span>
+          </div>
+
+          <div
+            role="radiogroup"
+            aria-label="Color Theme Preset"
+            data-testid="theme-selector-group"
+            className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+          >
+            {THEME_PRESETS.map((preset, idx) => {
+              const activePreset = sanitizeThemePreset(themePreset);
+              const isSelected = activePreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  ref={(el) => {
+                    themeRadioRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  role="radio"
+                  tabIndex={isSelected ? 0 : -1}
+                  data-testid={`theme-preset-${preset.id}`}
+                  aria-checked={isSelected}
+                  onClick={() => onChangeThemePreset?.(preset.id)}
+                  onKeyDown={(e) => {
+                    const count = THEME_PRESETS.length;
+                    let nextIdx: number | null = null;
+                    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                      nextIdx = (idx + 1) % count;
+                    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                      nextIdx = (idx - 1 + count) % count;
+                    } else if (e.key === 'Home') {
+                      nextIdx = 0;
+                    } else if (e.key === 'End') {
+                      nextIdx = count - 1;
+                    }
+                    if (nextIdx !== null) {
+                      e.preventDefault();
+                      onChangeThemePreset?.(THEME_PRESETS[nextIdx].id);
+                      themeRadioRefs.current[nextIdx]?.focus();
+                    }
+                  }}
+                  className={`min-h-[36px] px-3 py-2 rounded-xl text-left transition border flex flex-col gap-0.5 ${
+                    isSelected
+                      ? 'bg-indigo-600 text-white border-indigo-400/60 shadow-sm'
+                      : 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-500/80'
+                  }`}
+                >
+                  <span className="text-xs font-semibold">{preset.label}</span>
+                  <span
+                    className={`text-xs leading-snug ${
+                      isSelected ? 'text-indigo-100' : 'text-slate-400'
+                    }`}
+                  >
+                    {preset.description}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

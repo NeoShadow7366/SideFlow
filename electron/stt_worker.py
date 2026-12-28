@@ -429,12 +429,25 @@ def main():
     )
     sys.stdout.flush()
 
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
+    raw_stream = getattr(sys.stdin, "buffer", None)
+    while True:
         req = None
         try:
+            if raw_stream is not None:
+                raw_bytes = raw_stream.readline()
+                if not raw_bytes:
+                    break
+                try:
+                    line = raw_bytes.decode("utf-8").strip()
+                except UnicodeDecodeError as exc:
+                    raise ValueError(f"Invalid UTF-8 on stdin: {exc}") from exc
+            else:
+                line = sys.stdin.readline()
+                if not line:
+                    break
+                line = line.strip()
+            if not line:
+                continue
             req = json.loads(line)
             resp = handle_request(req)
         except Exception as exc:

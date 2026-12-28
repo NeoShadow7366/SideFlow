@@ -18,6 +18,7 @@ import type {
   SttEngineMode,
   SystemMetrics,
   TabId,
+  ThemePreset,
   WhisperModelId,
   WorkspaceDiagnosticsReport,
 } from '../../electron/ipcContract';
@@ -42,6 +43,7 @@ export type {
   SttEngineMode,
   SystemMetrics,
   TabId,
+  ThemePreset,
   WhisperModelId,
   WorkspaceDiagnosticsReport,
 };

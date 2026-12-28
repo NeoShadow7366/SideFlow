@@ -3387,7 +3387,7 @@ export const JiraAdfEditor = forwardRef<
             <div className="flex items-center justify-between gap-2 flex-wrap mb-1.5">
               <div className="flex items-center gap-1.5">
                 {pStyle.renderIcon()}
-                <span className="text-[10px] font-bold uppercase tracking-wider opacity-90">
+                <span className="text-[11px] font-bold uppercase tracking-wider opacity-90">
                   {pStyle.label} Panel
                 </span>
               </div>
@@ -3408,7 +3408,7 @@ export const JiraAdfEditor = forwardRef<
                         attrs: { ...block.attrs, panelType: pt },
                       })
                     }
-                    className={`min-w-[24px] min-h-[24px] px-2 py-0.5 rounded text-[9px] font-semibold capitalize inline-flex items-center justify-center transition ${
+                    className={`min-w-[24px] min-h-[24px] px-2 py-0.5 rounded text-[11px] font-semibold capitalize inline-flex items-center justify-center transition ${
                       block.attrs.panelType === pt
                         ? 'bg-white/20 text-white'
                         : 'text-slate-300/85 hover:bg-white/10 hover:text-white'
@@ -3681,7 +3681,7 @@ export const JiraAdfEditor = forwardRef<
             className="my-2 rounded-xl border border-slate-700/90 bg-slate-950/70 overflow-hidden"
           >
             {/* Jira Floating/Contextual Table Controls Bar */}
-            <div className="px-2.5 py-1 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-1.5 flex-wrap text-[10px]">
+            <div className="px-2.5 py-1 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-1.5 flex-wrap text-[11px]">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <button
                   type="button"
@@ -3756,7 +3756,7 @@ export const JiraAdfEditor = forwardRef<
                     className={`w-2.5 h-2.5 rounded-full border shrink-0 ${activeTintOpt.dotClass}`}
                     aria-hidden="true"
                   />
-                  <span className="font-mono text-[9px] text-sky-300">
+                  <span className="font-mono text-[11px] text-sky-300">
                     R{activeCellR + 1}C{activeCellC + 1}
                   </span>
                   <span className="sr-only">Cell Tint</span>
@@ -3767,7 +3767,7 @@ export const JiraAdfEditor = forwardRef<
                     onChange={(e) =>
                       applyCellTint(activeCellR, activeCellC, e.target.value)
                     }
-                    className="min-h-[24px] bg-slate-950 text-slate-200 border border-slate-500/80 rounded px-1.5 py-0.5 text-[10px] focus:outline-none focus:ring-1 focus:ring-sky-500"
+                    className="min-h-[24px] bg-slate-950 text-slate-200 border border-slate-500/80 rounded px-1.5 py-0.5 text-[11px] focus:outline-none focus:ring-1 focus:ring-sky-500"
                   >
                     {TABLE_CELL_TINT_OPTIONS.map((opt) => (
                       <option key={opt.label} value={opt.value}>
@@ -3804,7 +3804,7 @@ export const JiraAdfEditor = forwardRef<
                   {block.content.map((row, rIdx) => (
                     <tr key={rIdx} className="border-b border-slate-800/90 last:border-b-0">
                       {isNumbered && (
-                        <td className="w-7 px-1.5 py-1.5 text-center font-mono text-[10px] text-slate-400 bg-slate-900/90 border-r border-slate-800 select-none">
+                        <td className="w-7 px-1.5 py-1.5 text-center font-mono text-[11px] text-slate-400 bg-slate-900/90 border-r border-slate-800 select-none">
                           {hasHeaderRow && rIdx === 0
                             ? '#'
                             : hasHeaderRow
@@ -3840,7 +3840,7 @@ export const JiraAdfEditor = forwardRef<
                               customBg
                                 ? {
                                     backgroundColor: customBg,
-                                    color: isLightCellBg ? '#0f172a' : undefined,
+                                    color: isLightCellBg ? '#0f172a' : '#f1f5f9',
                                   }
                                 : undefined
                             }
@@ -3893,7 +3893,7 @@ export const JiraAdfEditor = forwardRef<
                                   ];
                                 applyCellTint(rIdx, cIdx, nextOpt.value);
                               }}
-                              className="opacity-0 group-hover/cell:opacity-100 group-focus-within/cell:opacity-100 focus:opacity-100 absolute top-0.5 right-0.5 w-6 h-6 min-w-[24px] min-h-[24px] rounded bg-slate-800/90 border border-slate-500/80 flex items-center justify-center text-[9px] text-slate-300 transition"
+                              className="opacity-0 group-hover/cell:opacity-100 group-focus-within/cell:opacity-100 focus:opacity-100 absolute top-0.5 right-0.5 w-6 h-6 min-w-[24px] min-h-[24px] rounded bg-slate-800/90 border border-slate-500/80 flex items-center justify-center text-[11px] text-slate-300 transition"
                             >
                               ●
                             </button>
@@ -3923,7 +3923,7 @@ export const JiraAdfEditor = forwardRef<
             data-testid="adf-code-block"
             className="my-2 rounded-xl border border-slate-700/90 bg-slate-950/95 overflow-hidden"
           >
-            <div className="px-2.5 py-1 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-2 text-[10px]">
+            <div className="px-2.5 py-1 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-2 text-[11px]">
               <div className="flex items-center gap-1.5">
                 <Code2 className="w-3.5 h-3.5 text-amber-400" />
                 <select
@@ -3939,7 +3939,7 @@ export const JiraAdfEditor = forwardRef<
                           : { language: nextLang },
                     });
                   }}
-                  className="bg-slate-950 text-slate-200 border border-slate-500/80 rounded px-1.5 py-0.5 font-mono text-[10px] min-h-[24px] focus:outline-none focus:ring-1 focus:ring-sky-500"
+                  className="bg-slate-950 text-slate-200 border border-slate-500/80 rounded px-1.5 py-0.5 font-mono text-[11px] min-h-[24px] focus:outline-none focus:ring-1 focus:ring-sky-500"
                 >
                   {JIRA_CODE_LANGUAGES.map((l) => (
                     <option key={l} value={l}>
@@ -4065,7 +4065,7 @@ export const JiraAdfEditor = forwardRef<
             data-testid="adf-layout-section"
             className="my-2 rounded-xl border border-dashed border-slate-700/80 bg-slate-900/35 p-2.5"
           >
-            <div className="flex items-center justify-between mb-1.5 text-[10px] text-slate-400">
+            <div className="flex items-center justify-between mb-1.5 text-[11px] text-slate-400">
               <span className="font-semibold text-cyan-300">
                 {colCount}-Column Jira Layout
               </span>
@@ -4184,7 +4184,7 @@ export const JiraAdfEditor = forwardRef<
             data-testid="adf-media-single"
             className="my-2 rounded-xl border border-slate-800 bg-slate-950/80 p-2.5 space-y-2"
           >
-            <div className="flex items-center justify-between gap-2 text-[10px]">
+            <div className="flex items-center justify-between gap-2 text-[11px]">
               <input
                 type="text"
                 aria-label="Media Image URL"
@@ -4206,7 +4206,7 @@ export const JiraAdfEditor = forwardRef<
                   });
                 }}
                 placeholder="https://example.com/image.png"
-                className="flex-1 bg-slate-900 border border-slate-500/80 rounded px-2 py-0.5 text-slate-200 placeholder-slate-400 font-mono text-[10px]"
+                className="flex-1 bg-slate-900 border border-slate-500/80 rounded px-2 py-0.5 text-slate-200 placeholder-slate-400 font-mono text-[11px]"
               />
               <button
                 type="button"
@@ -4482,7 +4482,7 @@ export const JiraAdfEditor = forwardRef<
                     <Strikethrough className="w-3.5 h-3.5 text-slate-400" />
                     Strikethrough
                   </span>
-                  <span className="text-[9px] font-mono text-slate-400">
+                  <span className="text-[11px] font-mono text-slate-400">
                     Ctrl+Shift+S
                   </span>
                 </button>
@@ -4500,7 +4500,7 @@ export const JiraAdfEditor = forwardRef<
                     <Code className="w-3.5 h-3.5 text-amber-400" />
                     Code
                   </span>
-                  <span className="text-[9px] font-mono text-slate-400">
+                  <span className="text-[11px] font-mono text-slate-400">
                     Ctrl+Shift+M
                   </span>
                 </button>
@@ -4969,7 +4969,7 @@ export const JiraAdfEditor = forwardRef<
           aria-label="More blocks"
           aria-expanded={showMoreBlocks}
           onClick={() => setShowMoreBlocks((prev) => !prev)}
-          className="cq-show-below-380 min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-500/80 text-[10px] font-medium text-slate-200 hover:bg-slate-800 items-center gap-1 transition"
+          className="cq-show-below-380 min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-500/80 text-[11px] font-medium text-slate-200 hover:bg-slate-800 items-center gap-1 transition"
         >
           <span>{showMoreBlocks ? 'Less blocks' : 'More blocks'}</span>
           <ChevronDown
@@ -4992,7 +4992,7 @@ export const JiraAdfEditor = forwardRef<
             onClick={() =>
               setOpenMenu((prev) => (prev === 'insert' ? null : 'insert'))
             }
-            className={`min-w-[24px] min-h-[26px] px-2 py-0.5 rounded-lg border text-[10px] font-semibold flex items-center gap-1 transition ${
+            className={`min-w-[24px] min-h-[26px] px-2 py-0.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1 transition ${
               openMenu === 'insert'
                 ? 'bg-sky-700 border-sky-500 text-white'
                 : 'bg-slate-950 border-slate-500/80 text-sky-300 hover:bg-slate-800'
@@ -5072,7 +5072,7 @@ export const JiraAdfEditor = forwardRef<
                       </span>
                     </span>
                     {cmd.shortcut && (
-                      <span className="text-[9px] font-mono text-slate-400">
+                      <span className="text-[11px] font-mono text-slate-400">
                         {cmd.shortcut}
                       </span>
                     )}

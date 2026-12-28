@@ -2112,14 +2112,14 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
 
               <span
                 data-testid="local-stt-engine-badge"
-                className={`inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded border min-w-0 max-w-[min(200px,100%)] ${badgeToneClass}`}
+                className={`inline-flex items-center gap-1 text-[11px] font-medium px-1.5 py-0.5 rounded border min-w-0 max-w-[min(200px,100%)] ${badgeToneClass}`}
                 title="Active Local Speech-to-Text Engine & Turnaround Speed"
               >
                 <Cpu className="w-2.5 h-2.5 shrink-0" aria-hidden="true" />
                 <span className="truncate">{activeEngineBadgeText}</span>
                 <span
                   data-testid="stt-latency-badge"
-                  className="font-mono text-[9px] opacity-90 shrink-0"
+                  className="font-mono text-[11px] opacity-90 shrink-0"
                 >
                   {warmupState === 'warming'
                     ? '• Warming'
@@ -2198,7 +2198,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
             aria-label="Dictation Language"
             value={lang}
             onChange={(e) => handleLangChange(e.target.value)}
-            className="min-h-[28px] text-[10px] font-mono px-1.5 py-1 rounded-lg bg-slate-800 text-slate-200 border border-slate-500/80 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="min-h-[28px] text-[11px] font-mono px-1.5 py-1 rounded-lg bg-slate-800 text-slate-200 border border-slate-500/80 focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
             <option value="en-US">en-US</option>
             <option value="en-GB">en-GB</option>
@@ -2247,7 +2247,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
         <div className="flex items-center gap-1.5 shrink-0">
           {dialogueMode && (
             <span
-              className="text-[9px] font-semibold uppercase tracking-wide text-indigo-300 max-w-[44px] truncate"
+              className="text-[11px] font-semibold uppercase tracking-wide text-indigo-300 max-w-[52px] truncate"
               title={`Primary Microphone: ${primarySpeakerLabel}`}
             >
               {primarySpeakerLabel}
@@ -2286,7 +2286,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                 aria-hidden="true"
               />
               <span
-                className={`text-[9px] font-semibold uppercase tracking-wide max-w-[44px] truncate ${
+                className={`text-[11px] font-semibold uppercase tracking-wide max-w-[52px] truncate ${
                   isDictating && !externalStreamConnected
                     ? 'text-amber-300/80'
                     : 'text-cyan-300'
@@ -2391,7 +2391,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
             onClick={() => {
               void handleReconnectExternalSource();
             }}
-            className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-[10px] font-semibold text-amber-200 inline-flex items-center gap-1 shrink-0 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+            className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-[11px] font-semibold text-amber-200 inline-flex items-center gap-1 shrink-0 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           >
             <RefreshCw className="w-3 h-3" aria-hidden="true" />
             <span>Reconnect Source 2</span>
@@ -2405,7 +2405,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
           data-testid="stt-model-progressbar-container"
           className="px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-amber-500/35 space-y-1.5"
         >
-          <div className="flex items-center justify-between gap-2 text-[10px]">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
             <span className="text-amber-200 font-medium truncate">
               {modelProgress.status || 'Downloading local speech model...'}
             </span>
@@ -2417,7 +2417,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                 type="button"
                 data-testid="cancel-stt-download-btn"
                 onClick={handleCancelModelDownload}
-                className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-700/80 border border-slate-500/80 text-[10px] font-semibold text-slate-200 hover:text-white transition"
+                className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-700/80 border border-slate-500/80 text-[11px] font-semibold text-slate-200 hover:text-white transition"
               >
                 Cancel
               </button>
@@ -2451,7 +2451,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       {dialogueMode && secondarySourceId === 'system-loopback' && (
         <p
           data-testid="dialogue-loopback-hint"
-          className="px-2.5 py-1 rounded-lg bg-cyan-950/35 border border-cyan-500/30 text-[10px] text-cyan-200"
+          className="px-2.5 py-1 rounded-lg bg-cyan-950/35 border border-cyan-500/30 text-[11px] text-cyan-200"
         >
           Select your call window &amp; check &apos;Share audio&apos; when
           prompted
@@ -2474,7 +2474,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
               <div className="font-semibold text-rose-200">
                 {sttError.title}
               </div>
-              <p className="text-[10px] text-rose-100/90 select-text break-words">
+              <p className="text-[11px] text-rose-100/90 select-text break-words">
                 {sttError.cause}
               </p>
             </div>
@@ -2486,7 +2486,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                 type="button"
                 data-testid="stt-error-recovery-btn"
                 onClick={sttError.onRecover}
-                className="min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[10px] font-semibold transition"
+                className="min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-semibold transition"
               >
                 {sttError.recoveryLabel}
               </button>
@@ -2509,7 +2509,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
           data-testid="stt-config-drawer"
           className="pt-2 border-t border-slate-800/80 space-y-2.5 text-[11px]"
         >
-          <div className="px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 space-y-1.5 text-[10px]">
+          <div className="px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 space-y-1.5 text-[11px]">
             <div className="flex items-center justify-between gap-2">
               <span className="text-slate-300">
                 {instantMode
@@ -2564,7 +2564,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                   <span>Native Python Faster-Whisper (CTranslate2)</span>
                   <span
                     data-testid="native-python-stt-badge"
-                    className={`px-1.5 py-0.5 rounded text-[9px] font-mono border ${
+                    className={`px-1.5 py-0.5 rounded text-[11px] font-mono border ${
                       sttStatus?.fasterWhisperAvailable
                         ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
                         : 'bg-slate-800 text-slate-400 border-slate-700'
@@ -2577,7 +2577,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                       : 'Not Installed'}
                   </span>
                 </div>
-                <div className="text-[10px] text-slate-400">
+                <div className="text-[11px] text-slate-400">
                   {sttStatus?.fasterWhisperAvailable
                     ? 'Native CTranslate2 backend active for ultra-low-latency offline transcription.'
                     : 'Optional: Auto-provision an isolated Python venv with faster-whisper for native CPU/CUDA speed.'}
@@ -2592,7 +2592,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                   onClick={() => {
                     void handleInstallPythonStt();
                   }}
-                  className="min-h-[28px] px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-[10px] font-semibold text-white transition shrink-0"
+                  className="min-h-[28px] px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-[11px] font-semibold text-white transition shrink-0"
                 >
                   {isInstallingPythonStt
                     ? 'Installing faster-whisper...'
@@ -2605,7 +2605,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
 
             {isInstallingPythonStt && (
               <div className="space-y-1 pt-1 border-t border-slate-800/80">
-                <div className="flex items-center justify-between gap-2 text-[10px]">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="text-indigo-200 truncate">
                     {pythonInstallProgress
                       ? `Step ${pythonInstallProgress.step}/${pythonInstallProgress.totalSteps}: ${pythonInstallProgress.label}`
@@ -2621,7 +2621,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                       onClick={() => {
                         void window.sideflow?.cancelLocalPythonStt?.();
                       }}
-                      className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-700/80 border border-slate-500/80 text-[10px] font-semibold text-slate-200 hover:text-white transition"
+                      className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-700/80 border border-slate-500/80 text-[11px] font-semibold text-slate-200 hover:text-white transition"
                     >
                       Cancel
                     </button>
@@ -2715,14 +2715,14 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                 <option value="tiny">Whisper Tiny Multilingual</option>
               </select>
               {engineMode === 'os-speech' && (
-                <span className="text-[10px] text-amber-300/90">
+                <span className="text-[11px] text-amber-300/90">
                   Model selection unused in Windows SAPI mode
                 </span>
               )}
               {isModelOverriddenByInstant && (
                 <span
                   data-testid="stt-model-override-badge"
-                  className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-[10px] text-emerald-300 font-medium"
+                  className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-[11px] text-emerald-300 font-medium"
                 >
                   Instant Mode active: using{' '}
                   {formatWhisperModelLabel(effectiveAutoModel)}
@@ -2778,7 +2778,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                   Two-Source Dialogue Transcription
                 </span>
                 <span
-                  className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border ${
+                  className={`text-[11px] font-semibold px-1.5 py-0.5 rounded border ${
                     dialogueMode
                       ? 'bg-cyan-500/15 text-cyan-200 border-cyan-400/40'
                       : 'bg-slate-800 text-slate-400 border-slate-700'
@@ -2801,7 +2801,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                   onClick={() =>
                     updateSttSetting('bleedSuppression', !bleedSuppression)
                   }
-                  className={`min-h-[28px] px-2.5 py-1 rounded-lg text-[10px] font-medium border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                  className={`min-h-[28px] px-2.5 py-1 rounded-lg text-[11px] font-medium border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
                     bleedSuppression
                       ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-500/40'
                       : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-500/80'
@@ -2822,7 +2822,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                   onClick={() =>
                     updateSttSetting('dialogueTimestamps', !dialogueTimestamps)
                   }
-                  className={`min-h-[28px] px-2.5 py-1 rounded-lg text-[10px] font-medium border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                  className={`min-h-[28px] px-2.5 py-1 rounded-lg text-[11px] font-medium border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                     dialogueTimestamps
                       ? 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border-indigo-400/40'
                       : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-500/80'
@@ -2833,7 +2833,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
               </div>
             </div>
 
-            <p className="text-[10px] text-slate-400">
+            <p className="text-[11px] text-slate-400">
               Instant (380ms pause commit vs 780ms Deep) • Bleed Gate (raises
               mic threshold while speaker audio plays, allowing louder barge-in)
             </p>

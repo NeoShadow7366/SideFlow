@@ -21,6 +21,9 @@ import {
   Clipboard,
   Bookmark,
   Trash2,
+  Moon,
+  Sun,
+  Contrast,
 } from 'lucide-react';
 import {
   AccentColor,
@@ -33,7 +36,13 @@ import {
   NoteItem,
   PanelEdge,
   TabId,
+  ThemePreset,
 } from '../types/sideflow';
+import {
+  DEFAULT_THEME_PRESET,
+  THEME_PRESETS,
+  sanitizeThemePreset,
+} from '../utils/themeTokens';
 import { defaultFlowData } from '../utils/defaults';
 import { readSharedStorage } from '../hooks/useLocalStorage';
 import { extractFilenameFromPath, sortDrawerApps } from '../utils/fileMeta';
@@ -103,6 +112,8 @@ export interface CommandPaletteProps {
   onSaveClipboardEntryAsNote?: (entry: ClipboardHistoryEntry) => void;
   onToggleClipboardMonitorEnabled?: () => void;
   onToggleClipboardMonitorPaused?: () => void;
+  themePreset?: ThemePreset;
+  onChangeThemePreset?: (preset: ThemePreset) => void;
 }
 
 function formatClipboardAgeLabel(capturedAt: number): string {
@@ -347,6 +358,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onSaveClipboardEntryAsNote,
   onToggleClipboardMonitorEnabled,
   onToggleClipboardMonitorPaused,
+  themePreset = DEFAULT_THEME_PRESET,
+  onChangeThemePreset,
 }) => {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<CommandCategory>('all');
@@ -674,6 +687,39 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           onCheckForUpdates();
         },
       },
+      ...(onChangeThemePreset
+        ? THEME_PRESETS.map((preset) => {
+            const activeTheme = sanitizeThemePreset(themePreset);
+            const IconComp =
+              preset.id === 'light'
+                ? Sun
+                : preset.id === 'high-contrast'
+                ? Contrast
+                : Moon;
+            return {
+              id: `action-theme-${preset.id}`,
+              section: 'actions' as CommandSection,
+              title: `Theme: ${preset.label}`,
+              subtitle: preset.description,
+              keywords: `theme color appearance preset ${preset.id} ${preset.label}`,
+              badge: activeTheme === preset.id ? 'Active Theme' : undefined,
+              accent: (
+                preset.id === 'light'
+                  ? 'amber'
+                  : preset.id === 'high-contrast'
+                  ? 'cyan'
+                  : 'indigo'
+              ) as AccentColor,
+              renderIcon: () => (
+                <IconComp className="w-4 h-4" aria-hidden="true" />
+              ),
+              onSelect: () => {
+                onClose();
+                onChangeThemePreset(preset.id);
+              },
+            };
+          })
+        : []),
       ...(onOpenOnboardingWizard
         ? [
             {
@@ -810,6 +856,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onCopyClipboardEntry,
     onToggleClipboardMonitorEnabled,
     onToggleClipboardMonitorPaused,
+    themePreset,
+    onChangeThemePreset,
     modLabel,
   ]);
 
@@ -1043,7 +1091,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             data-testid="command-palette-close-btn"
             aria-label="Close Command Palette (Esc)"
             onClick={onClose}
-            className="min-h-[26px] px-2 py-0.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-[10px] font-mono text-slate-300 hover:text-white transition shrink-0"
+            className="min-h-[26px] px-2 py-0.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-[11px] font-mono text-slate-300 hover:text-white transition shrink-0"
           >
             Esc
           </button>
@@ -1121,7 +1169,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 <span>{tab.label}</span>
                 <span
                   aria-hidden="true"
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+                  className={`px-1.5 py-0.5 rounded-full text-[11px] font-mono ${
                     isSelected
                       ? 'bg-indigo-950/60 text-indigo-100'
                       : 'bg-slate-800 text-slate-300'
@@ -1196,7 +1244,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   <div
                     id={groupHeadingId}
                     role="presentation"
-                    className="px-2.5 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 flex items-center justify-between"
+                    className="px-2.5 pt-1 pb-0.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center justify-between"
                   >
                     <span>{SECTION_LABELS[sectionKey]}</span>
                     <span className="font-mono text-slate-400">{` (${entries.length})`}</span>
@@ -1274,7 +1322,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                                 {item.title}
                               </span>
                               {item.badge && (
-                                <span className="max-w-[110px] truncate px-1.5 py-0.5 rounded-md bg-slate-800/90 border border-slate-700/80 text-[10px] font-medium text-slate-300 shrink-0">
+                                <span className="max-w-[110px] truncate px-1.5 py-0.5 rounded-md bg-slate-800/90 border border-slate-700/80 text-[11px] font-medium text-slate-300 shrink-0">
                                   {item.badge}
                                 </span>
                               )}
@@ -1287,7 +1335,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
                         <div className="flex items-center gap-1.5 shrink-0">
                           {item.shortcutHint && (
-                            <kbd className="max-w-[96px] truncate px-1.5 py-0.5 rounded-md bg-slate-950/90 border border-slate-700/80 font-mono text-[10px] text-slate-300">
+                            <kbd className="max-w-[96px] truncate px-1.5 py-0.5 rounded-md bg-slate-950/90 border border-slate-700/80 font-mono text-[11px] text-slate-300">
                               {item.shortcutHint}
                             </kbd>
                           )}
@@ -1310,7 +1358,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         </div>
 
         {/* Footer Keyboard Legend & Active Clipboard Actions */}
-        <div className="px-4 py-2 border-t border-slate-800/90 bg-slate-950/80 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+        <div className="px-4 py-2 border-t border-slate-800/90 bg-slate-950/80 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
           {activeItem?.clipboardEntry ? (
             <div className="flex flex-wrap items-center gap-1.5">
               {onTogglePinClipboardEntry && (
@@ -1322,7 +1370,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     onTogglePinClipboardEntry(activeItem.clipboardEntry!.id);
                     inputRef.current?.focus();
                   }}
-                  className={`min-h-[24px] px-2 py-0.5 rounded-lg border text-[10px] font-medium inline-flex items-center gap-1 transition ${
+                  className={`min-h-[24px] px-2 py-0.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition ${
                     activeItem.clipboardEntry.pinned
                       ? 'bg-amber-500/20 border-amber-500/40 text-amber-200'
                       : 'bg-slate-900 border-slate-700 text-slate-200 hover:border-amber-400/50'
@@ -1343,7 +1391,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     onClose();
                     onSaveClipboardEntryAsNote(activeItem.clipboardEntry!);
                   }}
-                  className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-indigo-600/30 border border-slate-700 hover:border-indigo-500/40 text-[10px] font-medium text-indigo-200 inline-flex items-center gap-1 transition"
+                  className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-indigo-600/30 border border-slate-700 hover:border-indigo-500/40 text-[11px] font-medium text-indigo-200 inline-flex items-center gap-1 transition"
                 >
                   <FileText className="w-3 h-3" aria-hidden="true" />
                   <span>Save as Note</span>
@@ -1358,7 +1406,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     onRemoveClipboardEntry(activeItem.clipboardEntry!.id);
                     inputRef.current?.focus();
                   }}
-                  className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-rose-950/60 border border-slate-700 hover:border-rose-500/40 text-[10px] font-medium text-slate-300 hover:text-rose-200 inline-flex items-center gap-1 transition"
+                  className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-rose-950/60 border border-slate-700 hover:border-rose-500/40 text-[11px] font-medium text-slate-300 hover:text-rose-200 inline-flex items-center gap-1 transition"
                 >
                   <Trash2 className="w-3 h-3" aria-hidden="true" />
                   <span>Delete</span>

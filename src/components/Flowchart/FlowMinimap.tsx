@@ -262,7 +262,7 @@ export const FlowMinimap: React.FC<FlowMinimapProps> = ({
 
       {/* Compact Radar Header */}
       <div className="px-2 py-1 border-b border-slate-800/90 bg-slate-950/75 flex items-center justify-between gap-2">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-300 inline-flex items-center gap-1">
+        <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 inline-flex items-center gap-1">
           <Compass className="w-3 h-3 text-indigo-400" aria-hidden="true" />
           <span>Minimap</span>
           <span className="font-mono text-slate-400">({nodes.length})</span>
@@ -361,7 +361,7 @@ export const FlowMinimap: React.FC<FlowMinimapProps> = ({
               height={Math.max(4, sg.height * scale)}
               rx={3}
               fill="rgba(99, 102, 241, 0.1)"
-              stroke="rgba(129, 140, 248, 0.72)"
+              stroke="var(--sf-flow-edge, rgba(129, 140, 248, 0.72))"
               strokeWidth={1}
               strokeDasharray="2,2"
             />
@@ -379,7 +379,7 @@ export const FlowMinimap: React.FC<FlowMinimapProps> = ({
                 y1={toMiniY(from.cy)}
                 x2={toMiniX(to.cx)}
                 y2={toMiniY(to.cy)}
-                stroke="rgba(129, 140, 248, 0.8)"
+                stroke="var(--sf-flow-edge, rgba(129, 140, 248, 0.8))"
                 strokeWidth={1.1}
               />
             );
@@ -423,7 +423,11 @@ export const FlowMinimap: React.FC<FlowMinimapProps> = ({
                   points={`${mx},${ny} ${nx + nw},${my} ${mx},${ny + nh} ${nx},${my}`}
                   fill={fillHex}
                   fillOpacity={isSelected ? 0.96 : 0.85}
-                  stroke={isSelected ? '#ffffff' : 'rgba(226, 232, 240, 0.5)'}
+                  stroke={
+                    isSelected
+                      ? 'var(--sf-text-primary, #ffffff)'
+                      : 'var(--sf-border-strong, rgba(226, 232, 240, 0.5))'
+                  }
                   strokeWidth={isSelected ? 1.5 : 0.7}
                 />
               );
@@ -444,7 +448,11 @@ export const FlowMinimap: React.FC<FlowMinimapProps> = ({
                 }
                 fill={fillHex}
                 fillOpacity={isSelected ? 0.96 : 0.85}
-                stroke={isSelected ? '#ffffff' : 'rgba(226, 232, 240, 0.5)'}
+                stroke={
+                  isSelected
+                    ? 'var(--sf-text-primary, #ffffff)'
+                    : 'var(--sf-border-strong, rgba(226, 232, 240, 0.5))'
+                }
                 strokeWidth={isSelected ? 1.5 : 0.7}
               />
             );
@@ -459,7 +467,7 @@ export const FlowMinimap: React.FC<FlowMinimapProps> = ({
             height={vpRectH}
             rx={2.5}
             fill="rgba(56, 189, 248, 0.14)"
-            stroke="#38bdf8"
+            stroke="var(--sf-flow-edge-selected, #38bdf8)"
             strokeWidth={1.4}
           />
         </g>

@@ -26,6 +26,7 @@
     "release:local": "node scripts/release.mjs auto --local",
     "release:dry": "node scripts/release.mjs auto --dry-run",
     "test": "vitest run",
+    "test:e2e": "vitest run src/test/e2e",
     "test:watch": "vitest"
   },
   "dependencies": {

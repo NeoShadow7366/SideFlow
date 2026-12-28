@@ -249,20 +249,92 @@ const SHAPE_DEFAULT_THEME_HEX: Record<
   FlowNodeType,
   { fill: string; stroke: string }
 > = {
-  process: { fill: '#082f49', stroke: '#38bdf8' },
-  decision: { fill: '#451a03', stroke: '#fbbf24' },
-  start: { fill: '#022c22', stroke: '#34d399' },
-  database: { fill: '#2e1065', stroke: '#a78bfa' },
-  subroutine: { fill: '#1e1b4b', stroke: '#818cf8' },
-  io: { fill: '#083344', stroke: '#22d3ee' },
-  circle: { fill: '#4c0519', stroke: '#fb7185' },
-  hexagon: { fill: '#431407', stroke: '#fb923c' },
-  asymmetric: { fill: '#042f2e', stroke: '#2dd4bf' },
-  document: { fill: '#1e1b4b', stroke: '#818cf8' },
-  manual: { fill: '#451a03', stroke: '#fbbf24' },
-  trapezoid: { fill: '#022c22', stroke: '#34d399' },
-  delay: { fill: '#4c0519', stroke: '#fb7185' },
-  note: { fill: '#422006', stroke: '#facc15' },
+  process: {
+    fill: 'var(--sf-flow-fill-sky, #082f49)',
+    stroke: 'var(--sf-flow-stroke-sky, #38bdf8)',
+  },
+  decision: {
+    fill: 'var(--sf-flow-fill-amber, #451a03)',
+    stroke: 'var(--sf-flow-stroke-amber, #fbbf24)',
+  },
+  start: {
+    fill: 'var(--sf-flow-fill-emerald, #022c22)',
+    stroke: 'var(--sf-flow-stroke-emerald, #34d399)',
+  },
+  database: {
+    fill: 'var(--sf-flow-fill-purple, #2e1065)',
+    stroke: 'var(--sf-flow-stroke-purple, #a78bfa)',
+  },
+  subroutine: {
+    fill: 'var(--sf-flow-fill-indigo, #1e1b4b)',
+    stroke: 'var(--sf-flow-stroke-indigo, #818cf8)',
+  },
+  io: {
+    fill: 'var(--sf-flow-fill-cyan, #083344)',
+    stroke: 'var(--sf-flow-stroke-cyan, #22d3ee)',
+  },
+  circle: {
+    fill: 'var(--sf-flow-fill-rose, #4c0519)',
+    stroke: 'var(--sf-flow-stroke-rose, #fb7185)',
+  },
+  hexagon: {
+    fill: 'var(--sf-flow-fill-orange, #431407)',
+    stroke: 'var(--sf-flow-stroke-orange, #fb923c)',
+  },
+  asymmetric: {
+    fill: 'var(--sf-flow-fill-teal, #042f2e)',
+    stroke: 'var(--sf-flow-stroke-teal, #2dd4bf)',
+  },
+  document: {
+    fill: 'var(--sf-flow-fill-indigo, #1e1b4b)',
+    stroke: 'var(--sf-flow-stroke-indigo, #818cf8)',
+  },
+  manual: {
+    fill: 'var(--sf-flow-fill-amber, #451a03)',
+    stroke: 'var(--sf-flow-stroke-amber, #fbbf24)',
+  },
+  trapezoid: {
+    fill: 'var(--sf-flow-fill-emerald, #022c22)',
+    stroke: 'var(--sf-flow-stroke-emerald, #34d399)',
+  },
+  delay: {
+    fill: 'var(--sf-flow-fill-rose, #4c0519)',
+    stroke: 'var(--sf-flow-stroke-rose, #fb7185)',
+  },
+  note: {
+    fill: 'var(--sf-flow-fill-yellow, #422006)',
+    stroke: 'var(--sf-flow-stroke-yellow, #facc15)',
+  },
+};
+
+const ACCENT_FLOW_THEME_VARS: Record<
+  AccentColor,
+  { fill: string; stroke: string }
+> = {
+  indigo: {
+    fill: 'var(--sf-flow-fill-indigo, #1e1b4b)',
+    stroke: 'var(--sf-flow-stroke-indigo, #818cf8)',
+  },
+  cyan: {
+    fill: 'var(--sf-flow-fill-cyan, #083344)',
+    stroke: 'var(--sf-flow-stroke-cyan, #22d3ee)',
+  },
+  emerald: {
+    fill: 'var(--sf-flow-fill-emerald, #022c22)',
+    stroke: 'var(--sf-flow-stroke-emerald, #34d399)',
+  },
+  amber: {
+    fill: 'var(--sf-flow-fill-amber, #451a03)',
+    stroke: 'var(--sf-flow-stroke-amber, #fbbf24)',
+  },
+  rose: {
+    fill: 'var(--sf-flow-fill-rose, #4c0519)',
+    stroke: 'var(--sf-flow-stroke-rose, #fb7185)',
+  },
+  purple: {
+    fill: 'var(--sf-flow-fill-purple, #2e1065)',
+    stroke: 'var(--sf-flow-stroke-purple, #a78bfa)',
+  },
 };
 
 const MiniShapeIcon: React.FC<{
@@ -472,7 +544,7 @@ const NodeShapeSvg: React.FC<{
 }> = ({ nodeId, type, color, hasCompartment }) => {
   const defaultTheme =
     SHAPE_DEFAULT_THEME_HEX[type] || SHAPE_DEFAULT_THEME_HEX.process;
-  const palette = color ? ACCENT_HEX_PALETTE[color] : defaultTheme;
+  const palette = color ? ACCENT_FLOW_THEME_VARS[color] : defaultTheme;
   const fill = palette.fill;
   const stroke = palette.stroke;
 
@@ -4250,7 +4322,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             >
               {activeDiagram?.title || 'Flowcharts'}
             </span>
-            <span className="px-1 py-0.5 rounded bg-slate-800 text-[10px] font-mono text-indigo-300">
+            <span className="px-1 py-0.5 rounded bg-slate-800 text-[11px] font-mono text-indigo-300">
               {savedDiagrams.length}
             </span>
           </button>
@@ -4270,7 +4342,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           >
             <Hexagon className="w-3.5 h-3.5 text-indigo-400" aria-hidden="true" />
             <span>Shapes</span>
-            <span className="px-1 py-0.2 rounded bg-slate-900/90 text-[10px] font-mono text-indigo-300">
+            <span className="px-1 py-0.2 rounded bg-slate-900/90 text-[11px] font-mono text-indigo-300">
               {ALL_NODE_SHAPES.length}
             </span>
           </button>
@@ -4437,7 +4509,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         >
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-1.5 flex-1 min-w-[180px]">
-              <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-300 shrink-0">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300 shrink-0">
                 Active Title:
               </span>
               <input
@@ -4494,7 +4566,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     >
                       {d.title}
                     </div>
-                    <div className="text-[10px] font-mono text-slate-400">
+                    <div className="text-[11px] font-mono text-slate-400">
                       {d.flowData.nodes.length} nodes • {d.flowData.edges.length}{' '}
                       links
                     </div>
@@ -4678,7 +4750,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 aria-pressed={currentDirection === dir}
                 onClick={() => handleSetDirection(dir)}
                 title={`Set Mermaid flow direction to ${dir}`}
-                className={`min-h-[24px] min-w-[24px] px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold transition ${
+                className={`min-h-[24px] min-w-[24px] px-1.5 py-0.5 rounded text-[11px] font-mono font-semibold transition ${
                   currentDirection === dir
                     ? 'bg-indigo-600 text-white shadow'
                     : 'text-slate-400 hover:text-slate-200'
@@ -4709,7 +4781,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           {layoutMode !== 'compact' && (
             <span
               data-testid="flow-layout-mode-badge"
-              className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/30 text-[10px] font-mono uppercase tracking-wider text-indigo-300 shrink-0"
+              className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/30 text-[11px] font-mono uppercase tracking-wider text-indigo-300 shrink-0"
             >
               {layoutMode === 'expanded'
                 ? `Studio (${panelWidthPercent}%)`
@@ -4773,7 +4845,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                       ? '0 matching nodes'
                       : `${matchedSearchNodeIds.length} matching nodes`
                   }
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                  className={`px-1.5 py-0.5 rounded text-[11px] font-mono ${
                     matchedSearchNodeIds.length === 0
                       ? 'bg-rose-500/20 border border-rose-400/40 text-rose-200'
                       : 'bg-cyan-500/20 border border-cyan-400/40 text-cyan-200'
@@ -4789,7 +4861,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     data-testid="flow-search-focus-btn"
                     onClick={handleFocusNextSearchMatch}
                     title="Center and select next matching node (Enter)"
-                    className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-cyan-600/40 hover:bg-cyan-500/60 text-cyan-100 text-[10px] font-medium transition"
+                    className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-cyan-600/40 hover:bg-cyan-500/60 text-cyan-100 text-[11px] font-medium transition"
                   >
                     Jump
                   </button>
@@ -4832,7 +4904,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               <span>Health</span>
               <span
                 data-testid="flow-health-issue-count"
-                className="px-1 rounded bg-slate-950/80 font-mono text-[10px]"
+                className="px-1 rounded bg-slate-950/80 font-mono text-[11px]"
               >
                 {healthReport.issues.length}
               </span>
@@ -4899,7 +4971,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                           <div className="font-medium text-[11px] text-amber-200">
                             {issue.title}
                           </div>
-                          <div className="text-[10px] text-slate-400">
+                          <div className="text-[11px] text-slate-400">
                             {issue.suggestion}
                           </div>
                           <div className="flex items-center gap-1.5 pt-0.5">
@@ -4907,7 +4979,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                               type="button"
                               data-testid={`health-issue-focus-${issue.nodeId}`}
                               onClick={() => handleFocusHealthIssue(issue)}
-                              className="min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] text-cyan-200 transition"
+                              className="min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-cyan-200 transition"
                             >
                               Jump
                             </button>
@@ -4916,7 +4988,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 type="button"
                                 data-testid={`health-issue-fix-${issue.nodeId}`}
                                 onClick={() => handleFixHealthIssue(issue)}
-                                className="min-h-[24px] px-2 py-0.5 rounded bg-indigo-600/50 hover:bg-indigo-600 text-[10px] text-white transition"
+                                className="min-h-[24px] px-2 py-0.5 rounded bg-indigo-600/50 hover:bg-indigo-600 text-[11px] text-white transition"
                               >
                                 Auto-Fix
                               </button>
@@ -4978,9 +5050,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             className="w-48 border-r border-slate-800/90 bg-slate-950/90 p-3 flex flex-col gap-3 overflow-y-auto shrink-0 text-xs"
           >
             <div>
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5 flex items-center justify-between">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5 flex items-center justify-between">
                 <span>Quick Stencil Palette</span>
-                <span className="font-mono text-[10px] text-indigo-400">
+                <span className="font-mono text-[11px] text-indigo-400">
                   {ALL_NODE_SHAPES.length} Shapes
                 </span>
               </div>
@@ -5005,7 +5077,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     type="button"
                     aria-pressed={shapeCategory === cat.id}
                     onClick={() => setShapeCategory(cat.id)}
-                    className={`flex-1 min-w-[24px] min-h-[24px] py-0.5 rounded text-[10px] font-medium transition ${
+                    className={`flex-1 min-w-[24px] min-h-[24px] py-0.5 rounded text-[11px] font-medium transition ${
                       shapeCategory === cat.id
                         ? 'bg-indigo-600 text-white'
                         : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
@@ -5072,17 +5144,17 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 className="p-2.5 rounded-xl bg-slate-900/90 border border-indigo-500/30 space-y-2.5"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-300">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
                     Selected Node
                   </span>
-                  <span className="font-mono text-[10px] text-slate-400">
+                  <span className="font-mono text-[11px] text-slate-400">
                     {selectedNode.id}
                   </span>
                 </div>
                 <div className="space-y-1">
                   <label
                     htmlFor="studio-shape-select"
-                    className="text-[10px] text-slate-400 block"
+                    className="text-[11px] text-slate-400 block"
                   >
                     Morph Shape In-Place
                   </label>
@@ -5106,7 +5178,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   </select>
                 </div>
                 <div className="space-y-1">
-                  <span className="text-[10px] text-slate-400 block">
+                  <span className="text-[11px] text-slate-400 block">
                     Accent Color
                   </span>
                   <div className="flex items-center gap-1 flex-wrap">
@@ -5116,7 +5188,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                       onClick={() =>
                         handleSetNodeColor(selectedNode.id, undefined)
                       }
-                      className="w-6 h-6 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[10px] text-white flex items-center justify-center"
+                      className="w-6 h-6 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-600 text-[11px] text-white flex items-center justify-center"
                     >
                       ×
                     </button>
@@ -5155,7 +5227,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         directionToPort(currentDirection)
                       )
                     }
-                    className="flex-1 min-h-[26px] px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-medium flex items-center justify-center gap-1"
+                    className="flex-1 min-h-[26px] px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-medium flex items-center justify-center gap-1"
                   >
                     <Plus className="w-3 h-3" aria-hidden="true" /> Branch
                   </button>
@@ -5163,7 +5235,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     type="button"
                     aria-label="Studio: Duplicate selected node"
                     onClick={() => handleDuplicateNode(selectedNode.id)}
-                    className="min-h-[26px] px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[10px] flex items-center gap-1"
+                    className="min-h-[26px] px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] flex items-center gap-1"
                   >
                     <Copy className="w-3 h-3" aria-hidden="true" /> Copy
                   </button>
@@ -5172,37 +5244,37 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             ) : (
               <div className="p-2.5 rounded-xl bg-slate-900/50 border border-slate-800/80 text-[11px] text-slate-400 space-y-1">
                 <p className="font-medium text-slate-300">No Node Selected</p>
-                <p className="text-[10px]">
+                <p className="text-[11px]">
                   Click any node on the canvas to morph its shape, pick a color,
                   or branch with one click.
                 </p>
               </div>
             )}
 
-            <div className="mt-auto p-2.5 rounded-xl bg-indigo-950/30 border border-indigo-500/20 space-y-1 text-[10px] text-slate-300">
+            <div className="mt-auto p-2.5 rounded-xl bg-indigo-950/30 border border-indigo-500/20 space-y-1 text-[11px] text-slate-300">
               <div className="font-semibold text-indigo-300 flex items-center gap-1">
                 <Spline className="w-3 h-3" aria-hidden="true" /> Rapid Flow Keys
               </div>
               <div>
-                <kbd className="px-1 py-0.5 bg-slate-900 rounded border border-slate-700 font-mono text-[10px]">
+                <kbd className="px-1 py-0.5 bg-slate-900 rounded border border-slate-700 font-mono text-[11px]">
                   Alt+Enter
                 </kbd>{' '}
                 Spawn &amp; link next step
               </div>
               <div>
-                <kbd className="px-1 py-0.5 bg-slate-900 rounded border border-slate-700 font-mono text-[10px]">
+                <kbd className="px-1 py-0.5 bg-slate-900 rounded border border-slate-700 font-mono text-[11px]">
                   Click +
                 </kbd>{' '}
                 Directional quick-add
               </div>
               <div>
-                <kbd className="px-1 py-0.5 bg-slate-900 rounded border border-slate-700 font-mono text-[10px]">
+                <kbd className="px-1 py-0.5 bg-slate-900 rounded border border-slate-700 font-mono text-[11px]">
                   Ctrl+D
                 </kbd>{' '}
                 Duplicate node
               </div>
               <div>
-                <kbd className="px-1 py-0.5 bg-slate-900 rounded border border-slate-700 font-mono text-[10px]">
+                <kbd className="px-1 py-0.5 bg-slate-900 rounded border border-slate-700 font-mono text-[11px]">
                   Ctrl+Wheel
                 </kbd>{' '}
                 Zoom at cursor
@@ -5379,7 +5451,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   <span className="font-semibold text-[11px] uppercase tracking-wider text-indigo-200">
                     Shape Library
                   </span>
-                  <span className="font-mono text-[10px] text-slate-400">
+                  <span className="font-mono text-[11px] text-slate-400">
                     ({filteredPaletteShapes.length})
                   </span>
                 </div>
@@ -5420,7 +5492,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     data-testid={`palette-category-${cat.id}`}
                     aria-pressed={shapeCategory === cat.id}
                     onClick={() => setShapeCategory(cat.id)}
-                    className={`flex-1 min-w-[24px] min-h-[24px] py-1 rounded-md text-[10px] font-medium transition ${
+                    className={`flex-1 min-w-[24px] min-h-[24px] py-1 rounded-md text-[11px] font-medium transition ${
                       shapeCategory === cat.id
                         ? 'bg-indigo-600 text-white shadow'
                         : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
@@ -5481,7 +5553,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         <div className="font-medium truncate leading-tight">
                           {item.shortLabel}
                         </div>
-                        <div className="text-[10px] font-mono text-slate-400 truncate">
+                        <div className="text-[11px] font-mono text-slate-400 truncate">
                           {item.syntaxHint}
                         </div>
                       </div>
@@ -5489,7 +5561,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   ))}
                 </div>
               )}
-              <div className="text-[10px] text-slate-400 border-t border-slate-800/80 pt-1.5 flex items-center justify-between">
+              <div className="text-[11px] text-slate-400 border-t border-slate-800/80 pt-1.5 flex items-center justify-between">
                 <span>Drag onto canvas or connector</span>
                 <span className="font-mono text-indigo-300">14 stencils</span>
               </div>
@@ -5571,7 +5643,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 onClick={handleResetZoom}
                 aria-label="Reset Flowchart Zoom"
                 title="Reset Zoom & Pan (100%)"
-                className="min-h-[24px] px-1.5 rounded-lg font-mono text-[10px] text-indigo-300 hover:text-white hover:bg-slate-800 transition"
+                className="min-h-[24px] px-1.5 rounded-lg font-mono text-[11px] text-indigo-300 hover:text-white hover:bg-slate-800 transition"
               >
                 {Math.round(zoomLevel * 100)}%
               </button>
@@ -5683,7 +5755,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               onClick={(e) => e.stopPropagation()}
               className="absolute top-3 left-1/2 -translate-x-1/2 z-30 bg-slate-900/95 border border-cyan-400/60 rounded-xl px-2.5 py-1.5 shadow-2xl flex items-center gap-1.5 flex-wrap text-[11px] max-w-[95%]"
             >
-              <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 font-mono text-[10px] font-semibold">
+              <span className="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-200 font-mono text-[11px] font-semibold">
                 {selectedNodeIds.length} Selected
               </span>
               <div
@@ -5696,7 +5768,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   data-testid="multi-align-left"
                   onClick={() => handleAlignOrDistribute('align-left')}
                   title="Align Left Edges"
-                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition text-[10px]"
+                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition text-[11px]"
                 >
                   Left
                 </button>
@@ -5705,7 +5777,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   data-testid="multi-align-x"
                   onClick={() => handleAlignOrDistribute('align-x')}
                   title="Align Horizontal Center (same X column)"
-                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-200 hover:text-white transition text-[10px]"
+                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-200 hover:text-white transition text-[11px]"
                 >
                   Align X
                 </button>
@@ -5714,7 +5786,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   data-testid="multi-align-right"
                   onClick={() => handleAlignOrDistribute('align-right')}
                   title="Align Right Edges"
-                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition text-[10px]"
+                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition text-[11px]"
                 >
                   Right
                 </button>
@@ -5724,7 +5796,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   data-testid="multi-align-top"
                   onClick={() => handleAlignOrDistribute('align-top')}
                   title="Align Top Edges"
-                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition text-[10px]"
+                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition text-[11px]"
                 >
                   Top
                 </button>
@@ -5733,7 +5805,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   data-testid="multi-align-y"
                   onClick={() => handleAlignOrDistribute('align-y')}
                   title="Align Vertical Middle (same Y row)"
-                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-200 hover:text-white transition text-[10px]"
+                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-200 hover:text-white transition text-[11px]"
                 >
                   Align Y
                 </button>
@@ -5742,7 +5814,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   data-testid="multi-align-bottom"
                   onClick={() => handleAlignOrDistribute('align-bottom')}
                   title="Align Bottom Edges"
-                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition text-[10px]"
+                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition text-[11px]"
                 >
                   Bottom
                 </button>
@@ -5768,7 +5840,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     e.target.value = '';
                   }
                 }}
-                className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-slate-200 rounded px-1.5 py-0.5 text-[10px] focus:outline-none focus:border-cyan-400"
+                className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-slate-200 rounded px-1.5 py-0.5 text-[11px] focus:outline-none focus:border-cyan-400"
               >
                 <option value="" disabled>
                   Shape...
@@ -5984,7 +6056,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                           }
                         }}
                         autoFocus
-                        className="bg-slate-950 text-indigo-200 text-[10px] px-1.5 py-0.5 rounded border border-indigo-400 focus:outline-none"
+                        className="bg-slate-950 text-indigo-200 text-[11px] px-1.5 py-0.5 rounded border border-indigo-400 focus:outline-none"
                       />
                     ) : (
                       <button
@@ -6031,7 +6103,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                           }
                         }}
                         title="Double-click or press F2 to rename • Arrow keys (Shift+Arrow = 24px) or Drag header to move"
-                        className="min-h-[24px] px-1 rounded text-left text-[10px] font-semibold uppercase tracking-wider text-indigo-300/90 hover:text-indigo-200 truncate"
+                        className="min-h-[24px] px-1 rounded text-left text-[11px] font-semibold uppercase tracking-wider text-indigo-300/90 hover:text-indigo-200 truncate"
                       >
                         {bounds.title}
                       </button>
@@ -6155,7 +6227,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                       {bounds.collapsed && (
                         <span
                           data-testid={`subgraph-collapsed-badge-${bounds.id}`}
-                          className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/30 text-[10px] font-mono text-indigo-200"
+                          className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/30 text-[11px] font-mono text-indigo-200"
                         >
                           {bounds.memberCount || 0} nodes
                         </span>
@@ -6233,7 +6305,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 >
                   <path
                     d="M 0 0.5 L 9.5 4 L 0 7.5 L 2.3 4 Z"
-                    fill="#818cf8"
+                    fill="var(--sf-flow-edge, #818cf8)"
                   />
                 </marker>
                 <marker
@@ -6246,7 +6318,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 >
                   <path
                     d="M 0 0.5 L 9.5 4 L 0 7.5 L 2.3 4 Z"
-                    fill="#67e8f9"
+                    fill="var(--sf-flow-edge-hover, #67e8f9)"
                   />
                 </marker>
                 <marker
@@ -6259,7 +6331,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 >
                   <path
                     d="M 0 0.5 L 9.5 4 L 0 7.5 L 2.3 4 Z"
-                    fill="#38bdf8"
+                    fill="var(--sf-flow-edge-selected, #38bdf8)"
                   />
                 </marker>
                 <marker
@@ -6272,7 +6344,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 >
                   <path
                     d="M 10 0.5 L 0.5 4 L 10 7.5 L 7.7 4 Z"
-                    fill="#818cf8"
+                    fill="var(--sf-flow-edge, #818cf8)"
                   />
                 </marker>
                 <marker
@@ -6285,7 +6357,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 >
                   <path
                     d="M 10 0.5 L 0.5 4 L 10 7.5 L 7.7 4 Z"
-                    fill="#67e8f9"
+                    fill="var(--sf-flow-edge-hover, #67e8f9)"
                   />
                 </marker>
                 <marker
@@ -6298,7 +6370,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 >
                   <path
                     d="M 10 0.5 L 0.5 4 L 10 7.5 L 7.7 4 Z"
-                    fill="#38bdf8"
+                    fill="var(--sf-flow-edge-selected, #38bdf8)"
                   />
                 </marker>
                 <marker
@@ -6313,8 +6385,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     cx="4"
                     cy="4"
                     r="3"
-                    fill="#020617"
-                    stroke="#818cf8"
+                    fill="var(--sf-bg-app, #020617)"
+                    stroke="var(--sf-flow-edge, #818cf8)"
                     strokeWidth="1.8"
                   />
                 </marker>
@@ -6330,8 +6402,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     cx="4"
                     cy="4"
                     r="3"
-                    fill="#020617"
-                    stroke="#67e8f9"
+                    fill="var(--sf-bg-app, #020617)"
+                    stroke="var(--sf-flow-edge-hover, #67e8f9)"
                     strokeWidth="1.8"
                   />
                 </marker>
@@ -6347,8 +6419,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     cx="4"
                     cy="4"
                     r="3"
-                    fill="#020617"
-                    stroke="#38bdf8"
+                    fill="var(--sf-bg-app, #020617)"
+                    stroke="var(--sf-flow-edge-selected, #38bdf8)"
                     strokeWidth="1.8"
                   />
                 </marker>
@@ -6362,7 +6434,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 >
                   <path
                     d="M 1.5 1.5 L 7.5 7.5 M 7.5 1.5 L 1.5 7.5"
-                    stroke="#818cf8"
+                    stroke="var(--sf-flow-edge, #818cf8)"
                     strokeWidth="2"
                     strokeLinecap="round"
                   />
@@ -6377,7 +6449,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 >
                   <path
                     d="M 1.5 1.5 L 7.5 7.5 M 7.5 1.5 L 1.5 7.5"
-                    stroke="#67e8f9"
+                    stroke="var(--sf-flow-edge-hover, #67e8f9)"
                     strokeWidth="2"
                     strokeLinecap="round"
                   />
@@ -6392,7 +6464,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 >
                   <path
                     d="M 1.5 1.5 L 7.5 7.5 M 7.5 1.5 L 1.5 7.5"
-                    stroke="#38bdf8"
+                    stroke="var(--sf-flow-edge-selected, #38bdf8)"
                     strokeWidth="2"
                     strokeLinecap="round"
                   />
@@ -6407,7 +6479,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   y1={-1000}
                   x2={snapGuides.x}
                   y2={3000}
-                  stroke="#22d3ee"
+                  stroke="var(--sf-flow-edge-hover, #22d3ee)"
                   strokeWidth="1.2"
                   strokeDasharray="4,4"
                 />
@@ -6419,7 +6491,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   y1={snapGuides.y}
                   x2={3000}
                   y2={snapGuides.y}
-                  stroke="#22d3ee"
+                  stroke="var(--sf-flow-edge-hover, #22d3ee)"
                   strokeWidth="1.2"
                   strokeDasharray="4,4"
                 />
@@ -6444,7 +6516,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         y1={topY}
                         x2={cx}
                         y2={bottomY}
-                        stroke="#64748b"
+                        stroke="var(--sf-border-default, #64748b)"
                         strokeWidth="1.5"
                         strokeDasharray="5,5"
                       />
@@ -6498,12 +6570,12 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   }
 
                   const strokeColor = isEdgeSelected
-                    ? '#38bdf8'
+                    ? 'var(--sf-flow-edge-selected, #38bdf8)'
                     : isPathHighlighted
-                      ? '#34d399'
+                      ? 'var(--sf-flow-edge-highlight, #34d399)'
                       : isEdgeHovered
-                        ? '#67e8f9'
-                        : '#818cf8';
+                        ? 'var(--sf-flow-edge-hover, #67e8f9)'
+                        : 'var(--sf-flow-edge, #818cf8)';
 
                   return (
                     <g
@@ -6578,7 +6650,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                               cx={x1}
                               cy={y1}
                               r="3.2"
-                              fill="#020617"
+                              fill="var(--sf-bg-app, #020617)"
                               stroke={strokeColor}
                               strokeWidth="1.8"
                             />
@@ -6587,7 +6659,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                               cx={x2}
                               cy={y2}
                               r="3.2"
-                              fill="#020617"
+                              fill="var(--sf-bg-app, #020617)"
                               stroke={strokeColor}
                               strokeWidth="1.8"
                             />
@@ -6616,7 +6688,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 y1={midY}
                                 x2={wpHandleX}
                                 y2={wpHandleY}
-                                stroke="#22d3ee"
+                                stroke="var(--sf-flow-edge-hover, #22d3ee)"
                                 strokeOpacity="0.45"
                                 strokeWidth="1.2"
                                 strokeDasharray="2,2"
@@ -6632,8 +6704,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 cx={wpHandleX}
                                 cy={wpHandleY}
                                 r="5"
-                                fill="#22d3ee"
-                                stroke="#020617"
+                                fill="var(--sf-flow-edge-hover, #22d3ee)"
+                                stroke="var(--sf-bg-app, #020617)"
                                 strokeWidth="1.8"
                               />
                             </g>
@@ -6650,7 +6722,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 <path
                   data-testid="draft-connection-path"
                   d={draftConnectionPath}
-                  stroke="#38bdf8"
+                  stroke="var(--sf-flow-edge-selected, #38bdf8)"
                   strokeWidth="2.5"
                   strokeDasharray="6,4"
                   fill="none"
@@ -6704,8 +6776,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                       style={{ left: `${midX}px`, top: `${midY}px` }}
                       className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 z-10 rounded-full transition ${
                         edge.label || edge.cardinality
-                          ? 'min-h-[24px] px-2 py-0.5 bg-slate-900/95 border border-indigo-500/50 text-[10px] font-medium text-indigo-200 hover:border-indigo-400 shadow inline-flex items-center'
-                          : 'w-6 h-6 bg-slate-900/85 border border-slate-500/80 text-[10px] text-slate-300 sf-edge-pill-unlabeled flex items-center justify-center'
+                          ? 'min-h-[24px] px-2 py-0.5 bg-slate-900/95 border border-indigo-500/50 text-[11px] font-medium text-indigo-200 hover:border-indigo-400 shadow inline-flex items-center'
+                          : 'w-6 h-6 bg-slate-900/85 border border-slate-500/80 text-[11px] text-slate-300 sf-edge-pill-unlabeled flex items-center justify-center'
                       }`}
                     >
                       {badgeText}
@@ -6793,7 +6865,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 }
                               }}
                               placeholder="Label..."
-                              className="flex-1 min-h-[24px] bg-slate-950 text-indigo-200 text-[10px] px-2 py-0.5 rounded-full border border-indigo-500/60 placeholder-slate-400 focus:outline-none text-center"
+                              className="flex-1 min-h-[24px] bg-slate-950 text-indigo-200 text-[11px] px-2 py-0.5 rounded-full border border-indigo-500/60 placeholder-slate-400 focus:outline-none text-center"
                             />
                           <button
                             type="button"
@@ -6815,7 +6887,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                             aria-label="Insert step on connector"
                             title="Splice a new Process node into this connector"
                             onClick={() => handleInsertNodeOnEdge(idx)}
-                            className="min-h-[24px] px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-[10px] font-medium text-white flex items-center gap-0.5 transition"
+                            className="min-h-[24px] px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-[11px] font-medium text-white flex items-center gap-0.5 transition"
                           >
                             <Plus className="w-2.5 h-2.5" aria-hidden="true" />
                             <span>Insert Step</span>
@@ -6826,7 +6898,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                             aria-label="Reverse connector direction"
                             title="Swap connector source and target direction (From ↔ To)"
                             onClick={() => handleReverseEdge(idx)}
-                            className="min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-cyan-600 text-[10px] font-medium text-cyan-200 hover:text-white flex items-center gap-1 transition"
+                            className="min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-cyan-600 text-[11px] font-medium text-cyan-200 hover:text-white flex items-center gap-1 transition"
                           >
                             <ArrowLeftRight
                               className="w-2.5 h-2.5"
@@ -6845,7 +6917,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 y: Math.round((midY - 24) / 8) * 8,
                               })
                             }
-                            className="min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-indigo-600 text-[10px] font-medium text-indigo-200 hover:text-white flex items-center gap-1 transition"
+                            className="min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-indigo-600 text-[11px] font-medium text-indigo-200 hover:text-white flex items-center gap-1 transition"
                           >
                             <Spline className="w-2.5 h-2.5" aria-hidden="true" />
                             <span>Bend</span>
@@ -6857,7 +6929,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                               aria-label="Reset Bend — Reset connector waypoint"
                               title="Remove custom waypoint bend and restore automatic routing"
                               onClick={() => handleSetEdgeWaypoint(idx, undefined)}
-                              className="min-h-[24px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-600 text-[10px] text-rose-200 hover:text-white transition"
+                              className="min-h-[24px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-600 text-[11px] text-rose-200 hover:text-white transition"
                             >
                               Reset Bend
                             </button>
@@ -6878,7 +6950,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                   preset
                                 );
                               }}
-                              className="min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-indigo-600 text-[10px] text-slate-300 hover:text-white transition"
+                              className="min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-indigo-600 text-[11px] text-slate-300 hover:text-white transition"
                             >
                               {preset}
                             </button>
@@ -6903,7 +6975,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 true
                               );
                             }}
-                            className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-slate-200 rounded px-1 py-0.5 text-[10px]"
+                            className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-slate-200 rounded px-1 py-0.5 text-[11px]"
                           >
                             <option value="solid">Solid</option>
                             <option value="dotted">Dotted</option>
@@ -6926,7 +6998,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 true
                               );
                             }}
-                            className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-slate-200 rounded px-1 py-0.5 text-[10px]"
+                            className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-slate-200 rounded px-1 py-0.5 text-[11px]"
                           >
                             <option value="arrow">--&gt;</option>
                             <option value="bidirectional">&lt;--&gt;</option>
@@ -6952,7 +7024,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 true
                               );
                             }}
-                            className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-cyan-200 rounded px-1 py-0.5 text-[10px]"
+                            className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-cyan-200 rounded px-1 py-0.5 text-[11px]"
                           >
                             <option value="bezier">Curved</option>
                             <option value="orthogonal">Elbow</option>
@@ -6975,7 +7047,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 true
                               );
                             }}
-                            className="min-h-[24px] bg-slate-800 border border-indigo-500/40 text-cyan-300 font-mono rounded px-1 py-0.5 text-[10px]"
+                            className="min-h-[24px] bg-slate-800 border border-indigo-500/40 text-cyan-300 font-mono rounded px-1 py-0.5 text-[11px]"
                           >
                             <option value="">Standard</option>
                             <option value="<|--">&lt;|-- Inherits</option>
@@ -7200,7 +7272,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 )
                               }
                               title="Switch node shape in-place (14 shapes)"
-                              className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-indigo-200 rounded px-1.5 py-0.5 text-[10px] focus:outline-none"
+                              className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-indigo-200 rounded px-1.5 py-0.5 text-[11px] focus:outline-none"
                             >
                               {ALL_NODE_SHAPES.map((s) => (
                                 <option key={s.type} value={s.type}>
@@ -7251,7 +7323,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                               aria-label={`Yes/No — Split ${node.text} into Yes and No branches`}
                               title="1-Click Split Yes / No Branches (Alt+B)"
                               onClick={() => handleSplitDecisionYesNo(node.id)}
-                              className="min-h-[24px] h-6 px-1.5 flex items-center gap-0.5 rounded bg-emerald-600/35 hover:bg-emerald-600/60 border border-emerald-400/50 text-[10px] font-medium text-emerald-100 transition"
+                              className="min-h-[24px] h-6 px-1.5 flex items-center gap-0.5 rounded bg-emerald-600/35 hover:bg-emerald-600/60 border border-emerald-400/50 text-[11px] font-medium text-emerald-100 transition"
                             >
                               <GitBranch className="w-3 h-3" aria-hidden="true" />
                               <span>Yes/No</span>
@@ -7307,7 +7379,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                           setCompartmentNodeId(node.id);
                         }}
                         title="Click to edit UML stereotype & members"
-                        className="relative z-10 text-[10px] italic text-amber-300/90 leading-tight mb-0.5 cursor-pointer hover:underline"
+                        className="relative z-10 text-[11px] italic text-amber-300/90 leading-tight mb-0.5 cursor-pointer hover:underline"
                       >
                         &lt;&lt;{node.stereotype}&gt;&gt;
                       </span>
@@ -7381,7 +7453,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                           setCompartmentNodeId(node.id);
                         }}
                         title="Click to edit compartment members"
-                        className="relative z-10 w-full mt-1.5 pt-1 border-t border-slate-500/40 text-left font-mono text-[10px] text-slate-200/90 space-y-0.5 cursor-pointer hover:text-white"
+                        className="relative z-10 w-full mt-1.5 pt-1 border-t border-slate-500/40 text-left font-mono text-[11px] text-slate-200/90 space-y-0.5 cursor-pointer hover:text-white"
                       >
                         {node.members.map((member, mIdx) => (
                           <div
@@ -7504,7 +7576,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 ?.focus();
                             }
                           }}
-                          className="pointer-events-auto w-full rounded-xl border border-indigo-500/60 bg-slate-900/95 p-2.5 shadow-2xl text-left text-[10px] text-slate-100 flex flex-col gap-2 cursor-default"
+                          className="pointer-events-auto w-full rounded-xl border border-indigo-500/60 bg-slate-900/95 p-2.5 shadow-2xl text-left text-[11px] text-slate-100 flex flex-col gap-2 cursor-default"
                         >
                           <div className="flex items-center justify-between border-b border-slate-800 pb-1">
                             <span className="font-semibold text-indigo-300 truncate">
@@ -7532,7 +7604,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                           <div className="flex items-center justify-between gap-1.5">
                             <label
                               htmlFor={`stereo-select-${node.id}`}
-                              className="text-slate-300 text-[10px]"
+                              className="text-slate-300 text-[11px]"
                             >
                               Stereotype:
                             </label>
@@ -7544,7 +7616,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                               onChange={(e) =>
                                 handleSetNodeStereotype(node.id, e.target.value)
                               }
-                              className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-amber-300 font-mono rounded px-1.5 py-0.5 text-[10px] focus:outline-none focus:border-indigo-500"
+                              className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-amber-300 font-mono rounded px-1.5 py-0.5 text-[11px] focus:outline-none focus:border-indigo-500"
                             >
                               <option value="">None</option>
                               <option value="interface">
@@ -7591,7 +7663,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                         e.target.value
                                       )
                                     }
-                                    className="flex-1 min-h-[24px] bg-slate-950 border border-slate-500/80 rounded px-1.5 py-0.5 font-mono text-[10px] text-slate-200 placeholder-slate-400 focus:outline-none focus:border-indigo-500"
+                                    className="flex-1 min-h-[24px] bg-slate-950 border border-slate-500/80 rounded px-1.5 py-0.5 font-mono text-[11px] text-slate-200 placeholder-slate-400 focus:outline-none focus:border-indigo-500"
                                   />
                                   <button
                                     type="button"
@@ -7627,20 +7699,20 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                   ? 'uuid user_id FK'
                                   : '+execute() bool'
                               }
-                              className="flex-1 min-h-[24px] bg-slate-950 border border-slate-500/80 rounded px-1.5 py-0.5 font-mono text-[10px] text-emerald-300 placeholder-slate-400 focus:outline-none focus:border-indigo-500"
+                              className="flex-1 min-h-[24px] bg-slate-950 border border-slate-500/80 rounded px-1.5 py-0.5 font-mono text-[11px] text-emerald-300 placeholder-slate-400 focus:outline-none focus:border-indigo-500"
                             />
                             <button
                               type="submit"
                               aria-label="Add node member"
                               data-testid="uml-member-add-btn"
-                              className="min-h-[24px] px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-medium"
+                              className="min-h-[24px] px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-medium"
                             >
                               + Add
                             </button>
                           </form>
 
                           <div className="flex items-center gap-1 flex-wrap pt-0.5 border-t border-slate-800/80">
-                            <span className="text-[10px] text-slate-400">
+                            <span className="text-[11px] text-slate-400">
                               Quick:
                             </span>
                             <button
@@ -7648,7 +7720,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                               onClick={() =>
                                 handleAddNodeMember(node.id, '+String id')
                               }
-                              className="min-h-[24px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-mono text-sky-300"
+                              className="min-h-[24px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-mono text-sky-300"
                             >
                               +Field
                             </button>
@@ -7657,7 +7729,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                               onClick={() =>
                                 handleAddNodeMember(node.id, '+execute() bool')
                               }
-                              className="min-h-[24px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-mono text-indigo-300"
+                              className="min-h-[24px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-mono text-indigo-300"
                             >
                               +Method()
                             </button>
@@ -7666,7 +7738,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                               onClick={() =>
                                 handleAddNodeMember(node.id, 'uuid id PK')
                               }
-                              className="min-h-[24px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-mono text-purple-300"
+                              className="min-h-[24px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-mono text-purple-300"
                             >
                               +PK
                             </button>
@@ -7675,7 +7747,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                               onClick={() =>
                                 handleAddNodeMember(node.id, 'uuid ref_id FK')
                               }
-                              className="min-h-[24px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[10px] font-mono text-amber-300"
+                              className="min-h-[24px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] font-mono text-amber-300"
                             >
                               +FK
                             </button>
@@ -7730,7 +7802,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               <div
                 data-testid="live-mermaid-canvas-changed-banner"
                 role="status"
-                className="rounded-lg bg-indigo-950/70 border border-indigo-400/50 px-2 py-1.5 text-[10px] text-indigo-100 flex items-center justify-between gap-1.5"
+                className="rounded-lg bg-indigo-950/70 border border-indigo-400/50 px-2 py-1.5 text-[11px] text-indigo-100 flex items-center justify-between gap-1.5"
               >
                 <button
                   type="button"
@@ -7745,7 +7817,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               <div
                 data-testid="live-mermaid-dirty-warning"
                 role="alert"
-                className="rounded-lg bg-amber-950/70 border border-amber-500/50 px-2 py-1.5 text-[10px] text-amber-100 space-y-1.5"
+                className="rounded-lg bg-amber-950/70 border border-amber-500/50 px-2 py-1.5 text-[11px] text-amber-100 space-y-1.5"
               >
                 <div className="font-medium">
                   Unapplied Mermaid edits. Discard changes?
@@ -7813,7 +7885,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 id="live-mermaid-warnings"
                 data-testid="live-mermaid-warnings"
                 role="status"
-                className="text-[10px] text-amber-200 bg-amber-950/45 border border-amber-500/40 rounded-lg px-2 py-1 space-y-0.5 max-h-20 overflow-y-auto"
+                className="text-[11px] text-amber-200 bg-amber-950/45 border border-amber-500/40 rounded-lg px-2 py-1 space-y-0.5 max-h-20 overflow-y-auto"
               >
                 <div className="font-semibold text-amber-300">
                   Skipped {liveParseWarnings.length} unrecognized line
@@ -7876,7 +7948,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             <div
               data-testid="live-mermaid-canvas-changed-banner"
               role="status"
-              className="rounded-lg bg-indigo-950/70 border border-indigo-400/50 px-2 py-1 text-[10px] text-indigo-100 flex items-center justify-between gap-1.5 shrink-0"
+              className="rounded-lg bg-indigo-950/70 border border-indigo-400/50 px-2 py-1 text-[11px] text-indigo-100 flex items-center justify-between gap-1.5 shrink-0"
             >
               <button
                 type="button"
@@ -7891,7 +7963,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             <div
               data-testid="live-mermaid-dirty-warning"
               role="alert"
-              className="rounded-lg bg-amber-950/70 border border-amber-500/50 px-2 py-1 text-[10px] text-amber-100 flex flex-wrap items-center justify-between gap-2 shrink-0"
+              className="rounded-lg bg-amber-950/70 border border-amber-500/50 px-2 py-1 text-[11px] text-amber-100 flex flex-wrap items-center justify-between gap-2 shrink-0"
             >
               <span className="font-medium">
                 Unapplied Mermaid edits. Discard changes?
@@ -7959,7 +8031,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               id="live-mermaid-warnings"
               data-testid="live-mermaid-warnings"
               role="status"
-              className="text-[10px] text-amber-200 bg-amber-950/45 border border-amber-500/40 rounded-lg px-2 py-1 space-y-0.5 shrink-0"
+              className="text-[11px] text-amber-200 bg-amber-950/45 border border-amber-500/40 rounded-lg px-2 py-1 space-y-0.5 shrink-0"
             >
               <div className="font-semibold text-amber-300">
                 Skipped {liveParseWarnings.length} unrecognized line

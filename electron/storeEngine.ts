@@ -162,26 +162,39 @@ export class StoreEngine {
     try {
       if (!fs.existsSync(this.backupsDir)) return [];
       const entries = fs.readdirSync(this.backupsDir);
-      const items: StoreBackupInfo[] = [];
+      const items: Array<{ info: StoreBackupInfo; mtimeNs: bigint }> = [];
       for (const name of entries) {
         if (!/^sideflow-backup-.*\.json$/i.test(name)) continue;
         const fullPath = path.join(this.backupsDir, name);
         try {
-          const stat = fs.statSync(fullPath);
+          const stat = fs.statSync(fullPath, { bigint: true });
           if (stat.isFile()) {
             items.push({
-              fileName: name,
-              filePath: fullPath,
-              createdAt: Math.round(stat.mtimeMs),
-              sizeBytes: stat.size,
+              info: {
+                fileName: name,
+                filePath: fullPath,
+                createdAt: Math.round(Number(stat.mtimeMs)),
+                sizeBytes: Number(stat.size),
+              },
+              mtimeNs: stat.mtimeNs,
             });
           }
         } catch {
           // ignore unreadable snapshot
         }
       }
-      items.sort((a, b) => b.createdAt - a.createdAt);
-      return items;
+      items.sort((a, b) => {
+        if (b.mtimeNs !== a.mtimeNs) {
+          return b.mtimeNs > a.mtimeNs ? 1 : -1;
+        }
+        const aDaily = isDailySnapshotName(a.info.fileName) ? 1 : 0;
+        const bDaily = isDailySnapshotName(b.info.fileName) ? 1 : 0;
+        if (aDaily !== bDaily) {
+          return aDaily - bDaily;
+        }
+        return b.info.fileName.localeCompare(a.info.fileName);
+      });
+      return items.map((entry) => entry.info);
     } catch {
       return [];
     }

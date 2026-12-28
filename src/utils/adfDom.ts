@@ -184,10 +184,11 @@ export function adfInlineToEditorHtml(
                   const hasExplicitTextColor = marks.some(
                     (mk) => mk.type === 'textColor'
                   );
-                  const contrastFg =
-                    !hasExplicitTextColor && isLightHexColor(safeBg)
+                  const contrastFg = !hasExplicitTextColor
+                    ? isLightHexColor(safeBg)
                       ? '; color: #0f172a'
-                      : '';
+                      : '; color: #f8fafc'
+                    : '';
                   html = `<span data-adf-bg-color="${safeBg}" style="background-color: ${safeBg}${contrastFg}; border-radius: 3px; padding: 0 3px">${html}</span>`;
                 }
                 break;
@@ -223,7 +224,7 @@ export function adfInlineToEditorHtml(
             node.attrs.color
           )}" data-status-id="${escapeHtml(
             node.attrs.localId || ''
-          )}" class="inline-flex items-center px-1.5 py-0.5 mx-0.5 rounded border text-[10px] font-bold uppercase tracking-wider leading-none cursor-pointer select-none align-baseline hover:brightness-125 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 transition ${
+          )}" class="inline-flex items-center px-1.5 py-0.5 mx-0.5 rounded border text-[11px] font-bold uppercase tracking-wider leading-none cursor-pointer select-none align-baseline hover:brightness-125 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 transition ${
             palette.pillClass
           }">${escapeHtml(node.attrs.text)}</span>`;
         }

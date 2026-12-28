@@ -43,6 +43,7 @@ import {
   PanelEdge,
   ShortcutConfig,
   TabId,
+  ThemePreset,
   ToastMessage,
   ToastVariant,
 } from './types/sideflow';
@@ -82,6 +83,11 @@ import {
   preloadAllLazyChunks,
 } from './utils/lazyWithPreload';
 import { normalizeWorkspaceBackupPayloadWithStats } from './utils/workspaceBackup';
+import {
+  DEFAULT_THEME_PRESET,
+  THEME_PRESETS,
+  sanitizeThemePreset,
+} from './utils/themeTokens';
 import {
   DEFAULT_CLIPBOARD_HISTORY_SETTINGS,
   clearUnpinnedClipboardEntries,
@@ -209,6 +215,12 @@ export const App: React.FC = () => {
     'sideflow_lock_icons',
     false
   );
+  const [rawThemePreset, setRawThemePreset] = useLocalStorage<ThemePreset>(
+    'sideflow_theme_preset',
+    DEFAULT_THEME_PRESET
+  );
+  const themePreset = sanitizeThemePreset(rawThemePreset);
+  const prevSyncedThemeRef = useRef<ThemePreset>(themePreset);
   const [monitorSettings, setMonitorSettings] =
     useLocalStorage<MonitorSettings>(
       'sideflow_monitor_settings',
@@ -836,14 +848,27 @@ export const App: React.FC = () => {
     return () => unsubClipboard?.();
   }, [setClipboardHistory]);
 
-  // Keep companion edge-tab windows synced with handle visibility, dictation state, and shortcut label
+  // Sync active theme preset to document root (P-118)
   useEffect(() => {
+    document.documentElement.setAttribute('data-theme', themePreset);
+    document.documentElement.classList.toggle('dark', themePreset !== 'light');
+    document.documentElement.style.colorScheme =
+      themePreset === 'light' ? 'light' : 'dark';
+  }, [themePreset]);
+
+  // Keep companion edge-tab windows synced with handle visibility, dictation state, shortcut label, and theme
+  useEffect(() => {
+    const prevTheme = prevSyncedThemeRef.current;
+    prevSyncedThemeRef.current = themePreset;
+    const includeTheme =
+      themePreset !== DEFAULT_THEME_PRESET || prevTheme !== DEFAULT_THEME_PRESET;
     window.sideflow?.setEdgeHandleState?.({
       showEdgeHandle,
       isDictating,
       shortcutLabel: shortcut.label || defaultShortcut.label,
+      ...(includeTheme ? { theme: themePreset } : {}),
     });
-  }, [showEdgeHandle, isDictating, shortcut.label]);
+  }, [showEdgeHandle, isDictating, shortcut.label, themePreset]);
 
   const handleActivateDisplay = useCallback(
     (displayId: number, openPanel = true) => {
@@ -1442,6 +1467,7 @@ export const App: React.FC = () => {
       dockEffect,
       dockIconSize,
       isDockLocked,
+      themePreset,
       showDocklets,
       showMinimap,
       spellcheckEnabled,
@@ -1502,6 +1528,7 @@ export const App: React.FC = () => {
       const prevDockEffect = dockEffect;
       const prevDockIconSize = dockIconSize;
       const prevIsDockLocked = isDockLocked;
+      const prevThemePreset = themePreset;
       const prevShowDocklets = readSharedStorage<boolean | null>(
         'sideflow_show_docklets',
         null
@@ -1597,6 +1624,9 @@ export const App: React.FC = () => {
       if (normalized.isDockLocked !== undefined) {
         setIsDockLocked(normalized.isDockLocked);
       }
+      if (normalized.themePreset !== undefined) {
+        setRawThemePreset(sanitizeThemePreset(normalized.themePreset));
+      }
       if (normalized.showDocklets !== undefined) {
         writeSharedStorage('sideflow_show_docklets', normalized.showDocklets);
       }
@@ -1679,6 +1709,7 @@ export const App: React.FC = () => {
             setDockEffect(prevDockEffect);
             setDockIconSize(prevDockIconSize);
             setIsDockLocked(prevIsDockLocked);
+            setRawThemePreset(prevThemePreset);
             if (prevShowDocklets !== null) {
               writeSharedStorage('sideflow_show_docklets', prevShowDocklets);
             } else {
@@ -1848,6 +1879,7 @@ export const App: React.FC = () => {
     setDockEffect('zoom');
     setDockIconSize('normal');
     setIsDockLocked(false);
+    setRawThemePreset(DEFAULT_THEME_PRESET);
     setIsRecordingHotkey(false);
     setClipboardHistory([]);
     setClipboardSettings(DEFAULT_CLIPBOARD_HISTORY_SETTINGS);
@@ -1978,11 +2010,25 @@ export const App: React.FC = () => {
     [notify, setActiveNoteId, setNotes]
   );
 
+  const handleChangeThemePreset = useCallback(
+    (nextRaw: ThemePreset) => {
+      const nextPreset = sanitizeThemePreset(nextRaw);
+      setRawThemePreset(nextPreset);
+      const meta = THEME_PRESETS.find((p) => p.id === nextPreset);
+      notify(
+        `Theme: ${meta?.label || nextPreset}`,
+        'check',
+        'Applied workspace color theme'
+      );
+    },
+    [setRawThemePreset, notify]
+  );
+
   const totalAppCount = drawers.reduce((sum, d) => sum + d.apps.length, 0);
 
   return (
     <div
-      className={`h-screen w-screen relative select-none overflow-hidden ${
+      className={`h-screen w-screen relative overflow-hidden ${
         isElectronWindow ? 'bg-transparent' : 'bg-slate-950 text-slate-100'
       }`}
     >
@@ -2266,7 +2312,7 @@ export const App: React.FC = () => {
                     </span>
                     <span
                       id="tray-shortcut-label"
-                      className="text-[10px] font-mono text-slate-400"
+                      className="text-[11px] font-mono text-slate-400"
                     >
                       {shortcut.label.replace(/\s+/g, '')}
                     </span>
@@ -2346,7 +2392,7 @@ export const App: React.FC = () => {
                       />
                       Command Palette
                     </span>
-                    <span className="text-[10px] font-mono text-slate-400">
+                    <span className="text-[11px] font-mono text-slate-400">
                       ({modLabel}+K)
                     </span>
                   </button>
@@ -3029,6 +3075,8 @@ export const App: React.FC = () => {
                   locked ? 'Reordering disabled' : 'Reordering enabled'
                 );
               }}
+              themePreset={themePreset}
+              onChangeThemePreset={handleChangeThemePreset}
               isElectron={isElectronWindow}
               countsSummary={{
                 drawers: drawers.length,
@@ -3506,6 +3554,8 @@ export const App: React.FC = () => {
                 : 'Monitoring resumed'
             );
           }}
+          themePreset={themePreset}
+          onChangeThemePreset={handleChangeThemePreset}
         />
       )}
 
