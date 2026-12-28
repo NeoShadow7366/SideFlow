@@ -5,6 +5,18 @@ All notable changes to **SideFlow** (`sideflow-desktop`) will be documented in t
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.0] - 2026-12-28
+
+### Added
+- **Opt-In Local Clipboard History & Pinned Snippets (`src/utils/clipboardHistory.ts`, `src/components/CommandPalette.tsx`, `src/components/Settings/SettingsView.tsx`):** Added privacy-first local clipboard history with secret redaction, pause/retention controls, and pin/save-as-note actions in `Ctrl+K`.
+- **Live Folder Drawer Auto-Sync (`electron/folderWatcher.ts`, `electron/main.ts`, `src/components/DockDrawers/DockView.tsx`):** Added debounced `fs.watch` live synchronization for folder-backed Dock drawers with explicit error/UNC/watcher-cap surfacing.
+- **Semantic Theme Presets — Dark, Light & High-Contrast (`src/utils/themeTokens.ts`, `src/index.css`, `src/components/Settings/SettingsView.tsx`, `src/components/CommandPalette.tsx`, `electron/edge-tab.html`, `electron/edge-tab.js`):** Added CSS custom-property theme presets (keeping Dark glassmorphism as the default) with Settings radiogroup, `Ctrl+K` theme commands, workspace backup sync, OS `forced-colors: active` support, and synchronized Electron companion edge tabs.
+- **Full `DynamicIcon` Catalog & End-to-End Process Test Suite (`src/components/DynamicIcon.tsx`, `src/test/e2e/`, `package.json`, `docs/UI_UX_REVIEW.md`, `docs/IMPROVEMENT_PLAN.md`):** Exposed all 22 `DynamicIcon` options in Add/Edit App with live preview, documented the full UI/UX audit & 4-wave remediation plan in `docs/`, and added 7 E2E suites (`npm run test:e2e`) covering renderer workflows, headless Electron main/preload/edge-tab, and live Python `stt_worker.py`.
+
+### Changed & Fixed
+- **WCAG 2.2 AA & Full-App UI/UX Remediation — Waves 1–4 (`src/App.tsx`, `src/components/Header.tsx`, `src/components/Modal.tsx`, `src/components/FloatingPortal.tsx`, `src/components/OnboardingModal.tsx`, `src/components/DockDrawers/*`, `src/components/Flowchart/*`, `src/components/Notes/*`, `src/components/Settings/SettingsView.tsx`, `src/index.css`, `electron/edge-tab.html`):** Resolved all 6 Hard-Fail Gates and 78 grounded findings (`53/100` → `92/100` re-score): `320px` container-query reflow across all screens/modals, AA contrast & opaque edge handles, `>= 24×24px` (`44×44px` coarse-pointer) targets, global `:focus-visible` (including `[contenteditable="true"]`), deterministic focus routing & `Alt+U` quick-undo, global `prefers-reduced-motion`, semantic landmarks (`<main>`, `<h1>`, `<h2>`, Skip link, `?` Help), keyboard/touch parity for Dock & Flowchart, 4-part inline validation, determinate `>10s` STT/Python/update progress bars with Cancel, constructive error banners, `alertdialog` Snapshot Restore & Diagram Delete guards, per-diagram Undo stacks, persistent Notes Trash, multi-block Jira ADF paste, and Mermaid/SVG round-trip fidelity.
+- **Unified IPC Contract & Hardened PNG Clipboard (`electron/ipcContract.ts`, `electron/preload.ts`, `electron/main.ts`, `electron/storeEngine.ts`, `electron/stt_worker.py`):** Unified preload/renderer IPC types, hardened PNG clipboard writes with read-back retries/PowerShell fallback/Blob SVG rasterization, aligned `restore-store-backup` width clamping (`15%–90%`), fixed same-ms snapshot sort determinism, and hardened `stt_worker.py` against non-UTF8 stdin.
+
 ## [1.10.0] - 2026-11-13
 
 ### Added
