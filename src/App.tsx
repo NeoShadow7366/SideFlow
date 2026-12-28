@@ -17,6 +17,8 @@ import {
   Volume2,
   RotateCcw,
   X,
+  Search,
+  HelpCircle,
 } from 'lucide-react';
 import {
   AdfBlockNode,
@@ -76,7 +78,7 @@ import {
   lazyWithPreload,
   preloadAllLazyChunks,
 } from './utils/lazyWithPreload';
-import { normalizeWorkspaceBackupPayload } from './utils/workspaceBackup';
+import { normalizeWorkspaceBackupPayloadWithStats } from './utils/workspaceBackup';
 import {
   DEFAULT_CLIPBOARD_HISTORY_SETTINGS,
   clearUnpinnedClipboardEntries,
@@ -371,6 +373,9 @@ export const App: React.FC = () => {
   const scheduleToastDismissById = useCallback(
     (id: string, ms: number) => {
       clearToastTimerById(id);
+      if (ms <= 0 || !Number.isFinite(ms)) {
+        return;
+      }
       if (!toastHoverOrFocusRef.current) {
         const timerId = window.setTimeout(() => {
           dismissToastById(id);
@@ -386,7 +391,8 @@ export const App: React.FC = () => {
       if (toastHoverOrFocusRef.current) return;
       for (const item of items) {
         const ms =
-          toastDurationsRef.current.get(item.id) ?? (item.onUndo ? 6000 : 3200);
+          toastDurationsRef.current.get(item.id) ??
+          (item.onUndo ? 6000 : item.variant === 'error' ? 8000 : 3200);
         scheduleToastDismissById(item.id, ms);
       }
     },
@@ -410,7 +416,8 @@ export const App: React.FC = () => {
           ? 'success'
           : 'info');
       const durationMs =
-        options?.durationMs ?? (options?.onUndo ? 6000 : 3200);
+        options?.durationMs ??
+        (options?.onUndo ? 6000 : inferredVariant === 'error' ? 8000 : 3200);
       const id = `toast-${Date.now()}-${++toastSeqRef.current}`;
       const nextToast: ToastMessage = {
         id,
@@ -570,6 +577,17 @@ export const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Sync document.title to active tab (P-110)
+  useEffect(() => {
+    const titleByTab: Record<TabId, string> = {
+      drawers: 'Dock — SideFlow',
+      flowchart: 'Flowchart Studio — SideFlow',
+      notes: 'Notes & Voice — SideFlow',
+      settings: 'Config & Settings — SideFlow',
+    };
+    document.title = titleByTab[activeTab] || 'SideFlow';
+  }, [activeTab]);
+
   // Automatically cancel hotkey recording if user leaves Settings tab or closes panel
   useEffect(() => {
     if (activeTab !== 'settings' || !isPanelOpen) {
@@ -707,6 +725,19 @@ export const App: React.FC = () => {
         );
       }
     });
+    const unsubOpenOnboarding = window.sideflow?.onOpenOnboardingWizard?.(() => {
+      setIsPanelOpen(true);
+      setIsOnboardingModalOpen(true);
+    });
+    const unsubOpenCommandPalette = window.sideflow?.onOpenCommandPalette?.(
+      () => {
+        setIsRecordingHotkey(false);
+        commandPaletteOpenedFromClosedRef.current = !isPanelOpenRef.current;
+        commandPaletteDidNavigateRef.current = false;
+        setIsPanelOpen(true);
+        setIsCommandPaletteOpen(true);
+      }
+    );
 
     return () => {
       unsubVisibility?.();
@@ -715,6 +746,8 @@ export const App: React.FC = () => {
       unsubAppHotkey?.();
       unsubUpdate?.();
       unsubDisplay?.();
+      unsubOpenOnboarding?.();
+      unsubOpenCommandPalette?.();
     };
   }, [togglePanel, setMonitorSettings, notify]);
 
@@ -916,6 +949,10 @@ export const App: React.FC = () => {
   useEffect(() => {
     const handleKeyDown = async (e: KeyboardEvent) => {
       if (isRecordingHotkey) {
+        if (e.key === 'Tab') {
+          setIsRecordingHotkey(false);
+          return;
+        }
         e.preventDefault();
         if (e.key === 'Escape') {
           setIsRecordingHotkey(false);
@@ -1380,9 +1417,12 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleImportBackup = (rawJson: string) => {
+  const handleImportBackup = (
+    rawJson: string
+  ): { success: boolean; error?: string; skippedUnsafeCommands?: number } => {
     try {
-      const normalized = normalizeWorkspaceBackupPayload(rawJson);
+      const { normalized, skippedUnsafeCommands } =
+        normalizeWorkspaceBackupPayloadWithStats(rawJson);
 
       const prevDrawers = JSON.parse(JSON.stringify(drawers)) as AppDrawer[];
       const prevFlowData = JSON.parse(JSON.stringify(flowData)) as FlowchartState;
@@ -1541,7 +1581,9 @@ export const App: React.FC = () => {
       notify(
         'Restored SideFlow Backup',
         'check',
-        'Workspace configuration imported',
+        skippedUnsafeCommands > 0
+          ? `Workspace configuration imported (${skippedUnsafeCommands} unsafe command(s) skipped)`
+          : 'Workspace configuration imported',
         {
           durationMs: 8000,
           undoLabel: 'Undo',
@@ -1624,12 +1666,14 @@ export const App: React.FC = () => {
           },
         }
       );
-    } catch {
-      notify(
-        'Invalid Backup File',
-        'zap',
-        'Could not parse SideFlow JSON configuration'
-      );
+      return { success: true, skippedUnsafeCommands };
+    } catch (err) {
+      const reason =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not parse SideFlow JSON configuration';
+      notify('Invalid Backup File', 'zap', reason, { variant: 'error' });
+      return { success: false, error: reason };
     }
   };
 
@@ -2233,6 +2277,46 @@ export const App: React.FC = () => {
                     type="button"
                     role="menuitem"
                     onClick={() => {
+                      setIsTrayMenuOpen(false);
+                      setIsRecordingHotkey(false);
+                      commandPaletteOpenedFromClosedRef.current = !isPanelOpen;
+                      commandPaletteDidNavigateRef.current = false;
+                      togglePanel(true);
+                      setIsCommandPaletteOpen(true);
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs rounded-xl hover:bg-slate-800 flex items-center justify-between text-slate-200"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Search
+                        className="w-3.5 h-3.5 text-indigo-400"
+                        aria-hidden="true"
+                      />
+                      Command Palette
+                    </span>
+                    <span className="text-[10px] font-mono text-slate-400">
+                      (Ctrl+K)
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsTrayMenuOpen(false);
+                      togglePanel(true);
+                      setIsOnboardingModalOpen(true);
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs rounded-xl hover:bg-slate-800 flex items-center gap-2 text-slate-200"
+                  >
+                    <HelpCircle
+                      className="w-3.5 h-3.5 text-cyan-400"
+                      aria-hidden="true"
+                    />{' '}
+                    Setup Wizard &amp; Help
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
                       setActiveTab('settings');
                       togglePanel(true);
                       setIsTrayMenuOpen(false);
@@ -2340,6 +2424,8 @@ export const App: React.FC = () => {
                 key={item.id}
                 data-testid="toast-item"
                 data-variant={item.variant || 'info'}
+                role={item.variant === 'error' ? 'alert' : undefined}
+                aria-live={item.variant === 'error' ? 'assertive' : undefined}
                 className={`bg-slate-900/95 border ${
                   item.variant === 'error'
                     ? 'border-rose-500/60'
@@ -2370,13 +2456,13 @@ export const App: React.FC = () => {
                 <div className="min-w-0 flex-1">
                   <div
                     id={isPrimary ? 'toast-title' : undefined}
-                    className="text-xs font-semibold text-white"
+                    className="text-xs font-semibold text-white select-text cursor-text"
                   >
                     {item.title}
                   </div>
                   <div
                     id={isPrimary ? 'toast-cmd' : undefined}
-                    className="text-[11px] font-mono text-slate-300 max-w-xs truncate"
+                    className="text-[11px] font-mono text-slate-300 max-w-xs truncate select-text cursor-text"
                   >
                     {item.subtitle}
                   </div>
@@ -2511,6 +2597,19 @@ export const App: React.FC = () => {
             : 'translate-x-full opacity-0 pointer-events-none invisible'
         }`}
       >
+        {/* Skip Link for Keyboard Landmark Navigation */}
+        <a
+          href="#sideflow-main"
+          data-testid="skip-to-workspace-link"
+          onClick={(e) => {
+            e.preventDefault();
+            document.getElementById('sideflow-main')?.focus();
+          }}
+          className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:px-3 focus:py-1.5 focus:rounded-lg focus:bg-indigo-600 focus:text-white focus:text-xs focus:font-semibold"
+        >
+          Skip to active workspace
+        </a>
+
         {/* Interactive On-The-Fly Edge Resize Handle */}
         <div
           id="panel-resize-handle"
@@ -2632,6 +2731,7 @@ export const App: React.FC = () => {
             commandPaletteDidNavigateRef.current = false;
             setIsCommandPaletteOpen(true);
           }}
+          onOpenOnboardingWizard={() => setIsOnboardingModalOpen(true)}
           shortcutLabel={shortcut.label}
           isDictating={isDictating}
           effectiveEdge={activeEffectiveEdge}
@@ -2644,6 +2744,11 @@ export const App: React.FC = () => {
           }}
         />
 
+        <main
+          id="sideflow-main"
+          tabIndex={-1}
+          className="flex-1 flex flex-col overflow-hidden min-h-0"
+        >
         {activeTab === 'drawers' && (
           <div
             role="tabpanel"
@@ -2900,6 +3005,7 @@ export const App: React.FC = () => {
               shortcut={shortcut}
               isRecordingHotkey={isRecordingHotkey}
               onStartRecordingHotkey={() => setIsRecordingHotkey((prev) => !prev)}
+              onCancelRecordingHotkey={() => setIsRecordingHotkey(false)}
               onResetHotkey={handleResetHotkey}
               isPinned={isPinned}
               onTogglePin={togglePin}
@@ -2992,6 +3098,7 @@ export const App: React.FC = () => {
             />
           </div>
         )}
+        </main>
       </aside>
 
       {/* Global Ctrl+K Command Palette */}

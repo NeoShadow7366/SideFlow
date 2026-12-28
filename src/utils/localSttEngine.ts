@@ -327,6 +327,7 @@ let whisperWorkerIdleMs = WHISPER_WORKER_IDLE_MS;
 let whisperWorkerIdleTimer: ReturnType<typeof setTimeout> | null = null;
 let whisperWorkerInstance: Worker | null = null;
 let customWorkerFactory: (() => Worker | null) | null = null;
+let preloadGeneration = 0;
 
 const workerCallbacks = new Map<
   string,
@@ -369,13 +370,18 @@ function clearWhisperWorkerIdleTimer(): void {
 }
 
 export async function disposeWhisperWorkerNow(): Promise<void> {
+  preloadGeneration += 1;
   clearWhisperWorkerIdleTimer();
   const worker = whisperWorkerInstance;
   if (!worker) return;
   whisperWorkerInstance = null;
 
   for (const [, cb] of workerCallbacks) {
-    cb({ success: false, error: 'Local STT worker disposed while idle' });
+    cb({
+      success: false,
+      cancelled: true,
+      error: 'Model download cancelled',
+    });
   }
   workerCallbacks.clear();
 
@@ -742,6 +748,24 @@ export async function detectLocalSttCapabilities(): Promise<
   return pendingCapabilitiesPromise;
 }
 
+function pickSpecificSttError(
+  ...candidates: Array<string | undefined>
+): string {
+  const clean = candidates
+    .map((c) => (typeof c === 'string' ? c.trim() : ''))
+    .filter(Boolean);
+  const specific = clean.find(
+    (c) =>
+      c !== 'Web Worker unavailable in this environment' &&
+      c !== 'Worker unavailable'
+  );
+  return specific || clean[0] || 'Local speech recognition failed';
+}
+
+function isStrictOfflineError(error?: string): boolean {
+  return Boolean(error && /strict offline/i.test(error));
+}
+
 /**
  * Eagerly preloads and dummy-warms ONLY the single active STT engine route in the background
  * so the user's very first spoken phrase experiences 0ms cold-start delay.
@@ -753,17 +777,39 @@ export async function preloadLocalSttEngine(options: {
   instantMode?: boolean;
 }): Promise<LocalTranscriptionResult> {
   const { lang, engineMode, modelSize, instantMode = true } = options;
+  const myGen = preloadGeneration;
   const caps = await detectLocalSttCapabilities();
+  if (myGen !== preloadGeneration) {
+    return {
+      success: false,
+      cancelled: true,
+      error: 'Model download cancelled',
+    };
+  }
   const bridge = typeof window !== 'undefined' ? window.sideflow : undefined;
 
   // 1. Explicit Windows Offline SAPI warmup (spawns persistent PowerShell MemoryStream daemon once)
-  if (engineMode === 'os-speech' && bridge?.warmupLocalStt) {
+  if (engineMode === 'os-speech') {
+    if (!bridge?.warmupLocalStt) {
+      return {
+        success: false,
+        error:
+          'Windows Offline Speech (SAPI) requires the SideFlow Desktop App.',
+      };
+    }
     try {
       const res = await bridge.warmupLocalStt({
         lang,
         modelSize,
         preferEngine: 'os-speech',
       });
+      if (myGen !== preloadGeneration) {
+        return {
+          success: false,
+          cancelled: true,
+          error: 'Model download cancelled',
+        };
+      }
       if (res.success) {
         return {
           success: true,
@@ -771,16 +817,37 @@ export async function preloadLocalSttEngine(options: {
           durationMs: res.durationMs || 0,
         };
       }
-    } catch {
-      // fall through
+      return {
+        success: false,
+        error:
+          res.error ||
+          'Windows Offline Speech (SAPI) failed to initialize.',
+      };
+    } catch (err) {
+      return {
+        success: false,
+        error:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Windows Offline Speech (SAPI) failed to initialize.',
+      };
     }
   }
 
   // 2. Native faster-whisper warmup when installed & selected (or in auto mode when available)
+  let nativeWarmupError: string | undefined;
+  const isExplicitNative =
+    engineMode === 'native-cuda' || engineMode === 'native-cpu';
+  if (isExplicitNative && !bridge?.warmupLocalStt) {
+    return {
+      success: false,
+      error:
+        'Native Python Faster-Whisper requires the SideFlow Desktop App.',
+    };
+  }
+
   if (
-    (engineMode === 'native-cuda' ||
-      engineMode === 'native-cpu' ||
-      (engineMode === 'auto' && caps.fasterWhisperAvailable)) &&
+    (isExplicitNative || (engineMode === 'auto' && caps.fasterWhisperAvailable)) &&
     bridge?.warmupLocalStt
   ) {
     try {
@@ -797,6 +864,13 @@ export async function preloadLocalSttEngine(options: {
         modelSize: effectiveNativeModel,
         preferEngine: engineMode,
       });
+      if (myGen !== preloadGeneration) {
+        return {
+          success: false,
+          cancelled: true,
+          error: 'Model download cancelled',
+        };
+      }
       if (res.success) {
         return {
           success: true,
@@ -804,8 +878,25 @@ export async function preloadLocalSttEngine(options: {
           durationMs: res.durationMs || 0,
         };
       }
-    } catch {
-      // fall through to worker warmup
+      nativeWarmupError =
+        res.error || `Native STT engine (${engineMode}) warmup failed.`;
+      if (isExplicitNative || isStrictOfflineError(nativeWarmupError)) {
+        return {
+          success: false,
+          error: nativeWarmupError,
+        };
+      }
+    } catch (err) {
+      nativeWarmupError =
+        err instanceof Error && err.message
+          ? err.message
+          : `Native STT engine (${engineMode}) warmup failed.`;
+      if (isExplicitNative || isStrictOfflineError(nativeWarmupError)) {
+        return {
+          success: false,
+          error: nativeWarmupError,
+        };
+      }
     }
   }
 
@@ -815,9 +906,12 @@ export async function preloadLocalSttEngine(options: {
   if (!worker) {
     return {
       success: false,
-      error: strictOffline
-        ? 'Strict Offline Mode is active: remote STT model download blocked'
-        : 'Worker unavailable',
+      error: pickSpecificSttError(
+        nativeWarmupError,
+        strictOffline
+          ? 'Strict Offline Mode is active: remote STT model download blocked'
+          : 'Worker unavailable'
+      ),
     };
   }
 
@@ -841,6 +935,13 @@ export async function preloadLocalSttEngine(options: {
 
     workerCallbacks.set(reqId, (res) => {
       window.clearTimeout(timer);
+      if (!res.success && !res.cancelled && nativeWarmupError) {
+        resolve({
+          ...res,
+          error: pickSpecificSttError(nativeWarmupError, res.error),
+        });
+        return;
+      }
       resolve(res);
     });
 
@@ -901,25 +1002,48 @@ export async function transcribeAudioChunkHybrid(options: {
   const knownCaps = getCachedCapabilitiesForCurrentBridge();
   const lowLatency = instantMode || isPartial;
   let triedOsSpeech = false;
-  let triedWorkerResult: LocalTranscriptionResult | null = null;
+  let nativeError: string | undefined;
 
   // 3. Explicit OS Offline Speech mode (Persistent Windows SAPI MemoryStream via Electron)
-  if (engineMode === 'os-speech' && hasElectronLocalStt) {
-    triedOsSpeech = true;
-    const pcm16Base64 = float32ToPcm16Base64(normalizedAudio);
-    const res = await window.sideflow!.transcribeAudioLocal!({
-      pcm16Base64,
-      sampleRate: 16000,
-      lang,
-      modelSize,
-      preferEngine: 'os-speech',
-      promptContext,
-      lowLatency,
-      isPartial,
-      preTrimmed: true,
-      preNormalized: true,
-    });
-    if (res.success) return res;
+  if (engineMode === 'os-speech') {
+    if (!hasElectronLocalStt) {
+      return {
+        success: false,
+        error:
+          'Windows Offline Speech (SAPI) requires the SideFlow Desktop App.',
+      };
+    }
+    try {
+      const pcm16Base64 = float32ToPcm16Base64(normalizedAudio);
+      const res = await window.sideflow!.transcribeAudioLocal!({
+        pcm16Base64,
+        sampleRate: 16000,
+        lang,
+        modelSize,
+        preferEngine: 'os-speech',
+        promptContext,
+        lowLatency,
+        isPartial,
+        preTrimmed: true,
+        preNormalized: true,
+      });
+      if (res.success) return res;
+      return {
+        success: false,
+        cancelled: res.cancelled,
+        error:
+          res.error ||
+          'Windows Offline Speech (SAPI) failed to transcribe audio.',
+      };
+    } catch (err) {
+      return {
+        success: false,
+        error:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Windows Offline Speech (SAPI) failed to transcribe audio.',
+      };
+    }
   }
 
   // 4. Explicit In-App WebGPU/WASM worker mode
@@ -933,24 +1057,30 @@ export async function transcribeAudioChunkHybrid(options: {
       forWorker: true,
       caps: knownCaps,
     });
-    triedWorkerResult = await transcribeViaWebGpuWorker(
+    return transcribeViaWebGpuWorker(
       normalizedAudio,
       workerModel,
       lang,
       isPartial ? 6000 : 35000,
       { lowLatency, isPartial }
     );
-    if (triedWorkerResult.success) {
-      return triedWorkerResult;
-    }
   }
 
   // 5. Native CUDA / Native INT8 CPU / Auto mode when running inside Electron
   // Skip IPC completely in 'auto' mode if capability probe already confirmed faster-whisper is absent!
+  const isExplicitNative =
+    engineMode === 'native-cuda' || engineMode === 'native-cpu';
+  if (isExplicitNative && !hasElectronLocalStt) {
+    return {
+      success: false,
+      error:
+        'Native Python Faster-Whisper requires the SideFlow Desktop App.',
+    };
+  }
+
   const shouldTryElectronNative =
     hasElectronLocalStt &&
-    (engineMode === 'native-cuda' ||
-      engineMode === 'native-cpu' ||
+    (isExplicitNative ||
       (engineMode === 'auto' &&
         (knownCaps === null || knownCaps.fasterWhisperAvailable)));
 
@@ -981,42 +1111,62 @@ export async function transcribeAudioChunkHybrid(options: {
       if (res.success) {
         return res;
       }
-    } catch {
-      // Fall through to in-app Moonshine/Whisper worker
+      nativeError = res.error || `Native STT engine (${engineMode}) failed.`;
+      if (
+        res.cancelled ||
+        isExplicitNative ||
+        isStrictOfflineError(nativeError)
+      ) {
+        return {
+          success: false,
+          cancelled: res.cancelled,
+          error: nativeError,
+        };
+      }
+    } catch (err) {
+      nativeError =
+        err instanceof Error && err.message
+          ? err.message
+          : `Native STT engine (${engineMode}) failed.`;
+      if (isExplicitNative || isStrictOfflineError(nativeError)) {
+        return {
+          success: false,
+          error: nativeError,
+        };
+      }
     }
   }
 
   // 6. In-App Moonshine / Whisper Worker (SIMD WASM or Discrete WebGPU)
-  let workerResult: LocalTranscriptionResult;
-  if (triedWorkerResult) {
-    workerResult = triedWorkerResult;
-  } else {
-    const workerModel = resolveEffectiveModelSize({
-      engineMode,
-      modelSize,
-      lang,
-      instantMode,
-      isPartial,
-      forWorker: true,
-      caps: knownCaps,
-    });
-    workerResult = await transcribeViaWebGpuWorker(
-      normalizedAudio,
-      workerModel,
-      lang,
-      isPartial ? 6000 : 35000,
-      { lowLatency, isPartial }
-    );
-    if (workerResult.success) {
-      return workerResult;
-    }
+  const workerModel = resolveEffectiveModelSize({
+    engineMode,
+    modelSize,
+    lang,
+    instantMode,
+    isPartial,
+    forWorker: true,
+    caps: knownCaps,
+  });
+  const workerResult = await transcribeViaWebGpuWorker(
+    normalizedAudio,
+    workerModel,
+    lang,
+    isPartial ? 6000 : 35000,
+    { lowLatency, isPartial }
+  );
+  if (workerResult.success || workerResult.cancelled) {
+    return workerResult;
+  }
+  if (isStrictOfflineError(workerResult.error)) {
+    return workerResult;
   }
 
   // 7. Offline last-resort fallback to Persistent Windows SAPI MemoryStream (skip for transient partials or if already attempted)
+  let sapiError: string | undefined;
   if (hasElectronLocalStt && !isPartial && !triedOsSpeech) {
     try {
       const pcm16Base64 = float32ToPcm16Base64(normalizedAudio);
-      return await window.sideflow!.transcribeAudioLocal!({
+      const sapiRes = await window.sideflow!.transcribeAudioLocal!({
         pcm16Base64,
         sampleRate: 16000,
         lang,
@@ -1027,10 +1177,17 @@ export async function transcribeAudioChunkHybrid(options: {
         preTrimmed: true,
         preNormalized: true,
       });
-    } catch {
-      // ignore
+      if (sapiRes.success || sapiRes.cancelled) {
+        return sapiRes;
+      }
+      sapiError = sapiRes.error;
+    } catch (err) {
+      sapiError = err instanceof Error ? err.message : undefined;
     }
   }
 
-  return workerResult;
+  return {
+    success: false,
+    error: pickSpecificSttError(nativeError, workerResult.error, sapiError),
+  };
 }

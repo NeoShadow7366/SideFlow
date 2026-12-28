@@ -136,14 +136,48 @@ def normalize_audio_gain(audio_f32):
     return centered.astype(np.float32)
 
 
+def is_local_cache_miss_error(exc: Exception) -> bool:
+    err_type = type(exc).__name__
+    msg = f"{err_type}: {exc}".lower()
+    if "localentrynotfounderror" in msg:
+        return True
+    indicators = (
+        "cannot find the requested files",
+        "local_files_only",
+        "outgoing traffic has been disabled",
+        "offline mode",
+        "snapshot",
+        "no such file or directory",
+        "model.bin",
+    )
+    return any(ind in msg for ind in indicators)
+
+
+def format_strict_offline_error(model_size: str) -> str:
+    return (
+        f"Strict Offline Mode blocked downloading '{model_size}'. "
+        "Disable Strict Offline Mode or cache the model first."
+    )
+
+
 def get_or_load_model(
-    model_size: str, force_cpu: bool = False, local_files_only: bool = False
+    model_size: str,
+    force_cpu: bool = False,
+    local_files_only: bool = False,
+    require_cuda: bool = False,
 ):
-    if not faster_whisper_available or WhisperModel is None or np is None:
+    if np is None:
+        raise RuntimeError("numpy is not installed")
+    if not faster_whisper_available or WhisperModel is None:
         raise RuntimeError("faster-whisper is not installed")
 
     normalized = model_size or ("distil-small.en" if cuda_available else "base.en")
     use_cuda = cuda_available and not force_cpu
+    if require_cuda and not cuda_available:
+        raise RuntimeError(
+            "CUDA device is unavailable for native-cuda. Switch to Auto or Native CPU."
+        )
+
     cache_key = f"{normalized}::{'cuda' if use_cuda else 'cpu'}"
     if cache_key in models_cache:
         models_cache.move_to_end(cache_key)
@@ -156,6 +190,7 @@ def get_or_load_model(
             evicted_key, _ = models_cache.popitem(last=False)
             warmed_models.discard(evicted_key)
 
+    last_cuda_error = None
     if use_cuda:
         # On 4GB-6GB VRAM laptop GPUs, int8_float16 cuts VRAM usage in half while keeping GPU tensor speedup
         cuda_compute = (
@@ -172,18 +207,30 @@ def get_or_load_model(
                 label = f"faster-whisper CUDA {compute_candidate.upper()} ({gpu_name or 'GPU'})"
                 store_loaded_model(model, label)
                 return cache_key, model, label
-            except Exception:
+            except Exception as exc:
+                if local_files_only and is_local_cache_miss_error(exc):
+                    raise RuntimeError(format_strict_offline_error(normalized)) from exc
+                last_cuda_error = exc
                 continue
+        if require_cuda and last_cuda_error is not None:
+            raise RuntimeError(
+                f"CUDA model load failed for '{normalized}': {last_cuda_error}"
+            ) from last_cuda_error
 
     # Multi-threaded INT8 CPU execution bounded to physical cores
-    model = WhisperModel(
-        normalized,
-        device="cpu",
-        compute_type="int8",
-        cpu_threads=CPU_THREADS,
-        num_workers=1,
-        local_files_only=bool(local_files_only),
-    )
+    try:
+        model = WhisperModel(
+            normalized,
+            device="cpu",
+            compute_type="int8",
+            cpu_threads=CPU_THREADS,
+            num_workers=1,
+            local_files_only=bool(local_files_only),
+        )
+    except Exception as exc:
+        if local_files_only and is_local_cache_miss_error(exc):
+            raise RuntimeError(format_strict_offline_error(normalized)) from exc
+        raise
     label = f"faster-whisper CPU INT8 ({CPU_THREADS}T - {normalized})"
     store_loaded_model(model, label)
     return cache_key, model, label
@@ -194,9 +241,13 @@ def warmup_model(
     lang_code: str,
     force_cpu: bool = False,
     local_files_only: bool = False,
+    require_cuda: bool = False,
 ):
     cache_key, model, label = get_or_load_model(
-        model_size, force_cpu=force_cpu, local_files_only=local_files_only
+        model_size,
+        force_cpu=force_cpu,
+        local_files_only=local_files_only,
+        require_cuda=require_cuda,
     )
     if cache_key not in warmed_models:
         dummy_audio = np.zeros(8000, dtype=np.float32)
@@ -233,10 +284,15 @@ def handle_request(req: dict) -> dict:
         }
 
     if cmd == "warmup":
+        if np is None:
+            return {"id": req_id, "success": False, "error": "numpy is not installed"}
+        if not faster_whisper_available or WhisperModel is None:
+            return {"id": req_id, "success": False, "error": "faster-whisper is not installed"}
         t0 = time.time()
         raw_model_size = req.get("modelSize", "distil-small.en" if cuda_available else "base.en")
         prefer_engine = req.get("preferEngine", "auto")
         force_cpu = prefer_engine == "native-cpu"
+        require_cuda = prefer_engine == "native-cuda"
         use_cuda = cuda_available and not force_cpu
         lang = req.get("lang", "en-US")
         lang_code = lang.split("-")[0].lower() if lang else "en"
@@ -254,6 +310,7 @@ def handle_request(req: dict) -> dict:
             lang_code,
             force_cpu=force_cpu,
             local_files_only=strict_offline,
+            require_cuda=require_cuda,
         )
         return {
             "id": req_id,
@@ -265,12 +322,15 @@ def handle_request(req: dict) -> dict:
     if cmd == "transcribe":
         if np is None:
             return {"id": req_id, "success": False, "error": "numpy is not installed"}
+        if not faster_whisper_available or WhisperModel is None:
+            return {"id": req_id, "success": False, "error": "faster-whisper is not installed"}
         t0 = time.time()
         pcm16_b64 = req.get("pcm16Base64", "")
         raw_model_size = req.get("modelSize", "distil-small.en" if cuda_available else "base.en")
         prefer_engine = req.get("preferEngine", "auto")
         prompt_context = (req.get("promptContext") or "").strip()
         force_cpu = prefer_engine == "native-cpu"
+        require_cuda = prefer_engine == "native-cuda"
         use_cuda = cuda_available and not force_cpu
         low_latency = bool(req.get("lowLatency", not use_cuda))
         is_partial = bool(req.get("isPartial", False))
@@ -305,6 +365,7 @@ def handle_request(req: dict) -> dict:
             model_size,
             force_cpu=force_cpu,
             local_files_only=strict_offline,
+            require_cuda=require_cuda,
         )
         warmed_models.add(cache_key)
 

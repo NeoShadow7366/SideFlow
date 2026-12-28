@@ -198,6 +198,7 @@ interface ActiveInlineWidgetEdit {
   targetId: string;
   inlineIndex: number;
   kind: 'status' | 'mention' | 'date' | 'inlineCard';
+  triggerElement?: HTMLElement | null;
 }
 
 const PANEL_STYLES: Record<
@@ -668,7 +669,12 @@ const RichInlineEditable: React.FC<RichInlineEditableProps> = ({
       ) {
         e.preventDefault();
         e.stopPropagation();
-        onClickInlineWidget({ targetId, inlineIndex: idx, kind });
+        onClickInlineWidget({
+          targetId,
+          inlineIndex: idx,
+          kind,
+          triggerElement: focusedChip,
+        });
         return;
       }
     }
@@ -787,7 +793,12 @@ const RichInlineEditable: React.FC<RichInlineEditableProps> = ({
       ) {
         e.preventDefault();
         e.stopPropagation();
-        onClickInlineWidget({ targetId, inlineIndex: idx, kind });
+        onClickInlineWidget({
+          targetId,
+          inlineIndex: idx,
+          kind,
+          triggerElement: widgetEl,
+        });
         return;
       }
     }
@@ -1029,6 +1040,50 @@ export const JiraAdfEditor = forwardRef<
     useState<ActiveInlineWidgetEdit | null>(null);
   const [mentionDraft, setMentionDraft] = useState<string>('');
   const [dateDraft, setDateDraft] = useState<string>('');
+  const widgetTriggerRef = useRef<HTMLElement | null>(null);
+  const dateInputRef = useRef<HTMLInputElement | null>(null);
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
+
+  const restoreWidgetTriggerFocus = useCallback(
+    (fallbackTargetId?: string, inlineIdx?: number) => {
+      const trigger = widgetTriggerRef.current;
+      if (trigger && trigger.isConnected && typeof trigger.focus === 'function') {
+        trigger.focus();
+        return;
+      }
+      if (typeof inlineIdx === 'number' && surfaceRef.current) {
+        const updatedChip = surfaceRef.current.querySelector<HTMLElement>(
+          `[data-adf-inline-index="${inlineIdx}"]`
+        );
+        if (updatedChip && typeof updatedChip.focus === 'function') {
+          updatedChip.focus();
+          return;
+        }
+      }
+      if (fallbackTargetId) {
+        const reg = registryRef.current.get(fallbackTargetId);
+        if (reg) {
+          const len = getInlineNodesLength(reg.getInline());
+          reg.focusAt(len, len);
+        }
+      }
+    },
+    []
+  );
+
+  const closeWidgetEditor = useCallback(() => {
+    const active = editingWidget;
+    setEditingWidget(null);
+    window.requestAnimationFrame(() => {
+      restoreWidgetTriggerFocus(active?.targetId, active?.inlineIndex);
+    });
+  }, [editingWidget, restoreWidgetTriggerFocus]);
+
+  useEffect(() => {
+    if (editingWidget?.kind === 'date') {
+      dateInputRef.current?.focus();
+    }
+  }, [editingWidget]);
 
   // Dismiss open toolbar dropdowns, inline popovers, or slash menu on Escape or outside pointer down
   useEffect(() => {
@@ -1036,8 +1091,10 @@ export const JiraAdfEditor = forwardRef<
     const onKeyDownWindow = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
         setOpenMenu(null);
-        setEditingWidget(null);
         setSlashState(null);
+        if (editingWidget) {
+          closeWidgetEditor();
+        }
       }
     };
     const onPointerDownWindow = (ev: MouseEvent) => {
@@ -1060,7 +1117,7 @@ export const JiraAdfEditor = forwardRef<
       window.removeEventListener('keydown', onKeyDownWindow);
       window.removeEventListener('mousedown', onPointerDownWindow);
     };
-  }, [openMenu, editingWidget, slashState]);
+  }, [openMenu, editingWidget, slashState, closeWidgetEditor]);
 
   // Move keyboard focus into portaled toolbar menus on open so Arrow/Tab navigation works immediately
   useEffect(() => {
@@ -2007,6 +2064,12 @@ export const JiraAdfEditor = forwardRef<
     const reg = registryRef.current.get(edit.targetId);
     const node = reg?.getInline()[edit.inlineIndex];
     if (!node) return;
+    widgetTriggerRef.current =
+      edit.triggerElement ||
+      (typeof document !== 'undefined' &&
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null);
     if (node.type === 'mention') {
       setMentionDraft((node.attrs.text || `@${node.attrs.id}`).replace(/^@/, ''));
     } else if (node.type === 'date') {
@@ -2020,19 +2083,26 @@ export const JiraAdfEditor = forwardRef<
 
   const updateEditedInlineNode = (replacement: AdfInlineNode | null) => {
     if (!editingWidget) return;
-    const reg = registryRef.current.get(editingWidget.targetId);
+    const { targetId: editTargetId, inlineIndex: editIdx } = editingWidget;
+    const reg = registryRef.current.get(editTargetId);
     if (!reg) {
-      setEditingWidget(null);
+      closeWidgetEditor();
       return;
     }
     const next = [...reg.getInline()];
     if (replacement === null) {
-      next.splice(editingWidget.inlineIndex, 1);
+      next.splice(editIdx, 1);
     } else {
-      next[editingWidget.inlineIndex] = replacement;
+      next[editIdx] = replacement;
     }
     reg.setInline(normalizeInlineNodes(next));
     setEditingWidget(null);
+    window.requestAnimationFrame(() => {
+      restoreWidgetTriggerFocus(
+        editTargetId,
+        replacement === null ? undefined : editIdx
+      );
+    });
   };
 
   const currentTextStyleValue =
@@ -3843,7 +3913,7 @@ export const JiraAdfEditor = forwardRef<
                       : [{ type: 'paragraph', content: [] }],
                 });
               }}
-              className="opacity-0 group-hover:opacity-100 focus:opacity-100 min-w-[24px] min-h-[24px] p-1 rounded inline-flex items-center justify-center text-slate-400 hover:text-rose-300 transition"
+              className="sf-hover-reveal min-w-[24px] min-h-[24px] p-1 rounded inline-flex items-center justify-center text-slate-400 hover:text-rose-300 transition"
             >
               <X className="w-3 h-3" />
             </button>
@@ -4881,6 +4951,13 @@ export const JiraAdfEditor = forwardRef<
       {editingWidget && activeWidgetNode && (
         <div
           data-testid="jira-inline-widget-editor-bar"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              closeWidgetEditor();
+            }
+          }}
           className="px-3 py-2 bg-slate-900/95 border-b border-sky-500/30 flex items-center justify-between gap-2 flex-wrap"
         >
           {activeWidgetNode.type === 'status' && (
@@ -4898,7 +4975,7 @@ export const JiraAdfEditor = forwardRef<
                 })
               }
               onRemove={() => updateEditedInlineNode(null)}
-              onClose={() => setEditingWidget(null)}
+              onClose={closeWidgetEditor}
             />
           )}
 
@@ -4942,7 +5019,7 @@ export const JiraAdfEditor = forwardRef<
               <button
                 type="button"
                 aria-label="Close mention editor"
-                onClick={() => setEditingWidget(null)}
+                onClick={closeWidgetEditor}
                 className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded text-slate-400 hover:text-white"
               >
                 <X className="w-3.5 h-3.5" />
@@ -4968,10 +5045,12 @@ export const JiraAdfEditor = forwardRef<
             >
               <span className="text-sky-300 font-semibold">📅 Date:</span>
               <input
+                ref={dateInputRef}
                 type="date"
                 aria-label="Edit Jira Date"
                 value={dateDraft}
                 onChange={(e) => setDateDraft(e.target.value)}
+                autoFocus
                 className="px-2 py-0.5 rounded bg-slate-950 border border-slate-500/80 text-white text-xs focus:outline-none focus:ring-2 focus:ring-sky-500"
               />
               <button
@@ -4990,7 +5069,7 @@ export const JiraAdfEditor = forwardRef<
               <button
                 type="button"
                 aria-label="Close date editor"
-                onClick={() => setEditingWidget(null)}
+                onClick={closeWidgetEditor}
                 className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded text-slate-400 hover:text-white"
               >
                 <X className="w-3.5 h-3.5" />
@@ -5018,7 +5097,7 @@ export const JiraAdfEditor = forwardRef<
                   });
                 }
               }}
-              onClose={() => setEditingWidget(null)}
+              onClose={closeWidgetEditor}
             />
           )}
         </div>
@@ -5026,6 +5105,7 @@ export const JiraAdfEditor = forwardRef<
 
       {/* WYSIWYG Jira Document Surface */}
       <div
+        ref={surfaceRef}
         data-testid="jira-adf-editor-surface"
         onClick={(e) => {
           if (e.target === e.currentTarget) {

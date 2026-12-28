@@ -86,6 +86,14 @@ export interface LocalTranscriptionResult {
   engineUsed?: string;
   durationMs?: number;
   error?: string;
+  cancelled?: boolean;
+}
+
+export interface PythonSttInstallProgress {
+  step: number;
+  totalSteps: number;
+  percent: number;
+  label: string;
 }
 
 export type AppUpdateStatus =
@@ -241,10 +249,17 @@ export interface SideFlowElectronBridge {
   getLocalSttStatus?: () => Promise<LocalSttStatus>;
   installLocalPythonStt?: () => Promise<{
     success: boolean;
+    cancelled?: boolean;
     message?: string;
     error?: string;
     status?: LocalSttStatus;
   }>;
+  cancelLocalPythonStt?: () => Promise<{ success: boolean; error?: string }>;
+  onInstallPythonSttProgress?: (
+    callback: (progress: PythonSttInstallProgress) => void
+  ) => () => void;
+  onOpenOnboardingWizard?: (callback: () => void) => () => void;
+  onOpenCommandPalette?: (callback: () => void) => () => void;
   warmupLocalStt?: (payload?: {
     lang?: string;
     modelSize?: WhisperModelId;

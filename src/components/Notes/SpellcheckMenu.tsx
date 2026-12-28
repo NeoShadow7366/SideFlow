@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   SpellCheck,
   Check,
@@ -62,11 +62,41 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
   onClose,
 }) => {
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(
+    typeof document !== 'undefined'
+      ? (document.activeElement as HTMLElement | null)
+      : null
+  );
+
+  const restorePreviousFocus = useCallback(() => {
+    const prev = previousFocusRef.current;
+    if (prev && prev.isConnected && typeof prev.focus === 'function') {
+      prev.focus();
+    }
+  }, []);
+
+  useEffect(() => {
+    if (
+      !previousFocusRef.current &&
+      typeof document !== 'undefined' &&
+      document.activeElement instanceof HTMLElement
+    ) {
+      previousFocusRef.current = document.activeElement;
+    }
+    const rafId = window.requestAnimationFrame(() => {
+      const firstItem = menuRef.current?.querySelector<HTMLElement>(
+        '[role="menuitem"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled])'
+      );
+      firstItem?.focus();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        restorePreviousFocus();
         onClose();
         return;
       }
@@ -113,7 +143,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('mousedown', handleMouseDown);
     };
-  }, [onClose]);
+  }, [onClose, restorePreviousFocus]);
 
   // Clamp coordinates so menu stays inside viewport
   const vw = typeof window !== 'undefined' ? window.innerWidth || 420 : 420;
@@ -175,7 +205,10 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
                   role="menuitem"
                   data-testid="spellcheck-change-all-btn"
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => onChangeAllOccurrences(topSuggestion)}
+                  onClick={() => {
+                    restorePreviousFocus();
+                    onChangeAllOccurrences(topSuggestion);
+                  }}
                   className="w-full px-3 py-1 text-left text-[11px] font-medium text-indigo-300 hover:bg-indigo-600/20 flex items-center justify-between gap-2 transition"
                 >
                   <span className="truncate">
@@ -203,7 +236,10 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
             role="menuitem"
             data-testid="spellcheck-ignore-word-btn"
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => onIgnoreWord(target.word!)}
+            onClick={() => {
+              restorePreviousFocus();
+              onIgnoreWord(target.word!);
+            }}
             className="w-full px-3 py-1.5 text-left text-slate-300 hover:bg-slate-800 hover:text-white flex items-center gap-2 transition"
           >
             <EyeOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -215,7 +251,10 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
             role="menuitem"
             data-testid="spellcheck-add-dictionary-btn"
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => onAddToDictionary(target.word!)}
+            onClick={() => {
+              restorePreviousFocus();
+              onAddToDictionary(target.word!);
+            }}
             className="w-full px-3 py-1.5 text-left text-slate-300 hover:bg-slate-800 hover:text-emerald-300 flex items-center gap-2 transition"
           >
             <BookMarked className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -233,7 +272,10 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
         data-testid="context-menu-cut"
         disabled={!target.hasSelection}
         onMouseDown={(e) => e.preventDefault()}
-        onClick={onCut}
+        onClick={() => {
+          restorePreviousFocus();
+          onCut();
+        }}
         className="w-full px-3 py-1.5 text-left text-slate-200 hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none flex items-center justify-between transition"
       >
         <span className="flex items-center gap-2">
@@ -249,7 +291,10 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
         data-testid="context-menu-copy"
         disabled={!target.hasSelection && !target.word}
         onMouseDown={(e) => e.preventDefault()}
-        onClick={onCopy}
+        onClick={() => {
+          restorePreviousFocus();
+          onCopy();
+        }}
         className="w-full px-3 py-1.5 text-left text-slate-200 hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none flex items-center justify-between transition"
       >
         <span className="flex items-center gap-2">
@@ -264,7 +309,10 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
         role="menuitem"
         data-testid="context-menu-paste"
         onMouseDown={(e) => e.preventDefault()}
-        onClick={onPaste}
+        onClick={() => {
+          restorePreviousFocus();
+          onPaste();
+        }}
         className="w-full px-3 py-1.5 text-left text-slate-200 hover:bg-slate-800 flex items-center justify-between transition"
       >
         <span className="flex items-center gap-2">
@@ -298,7 +346,10 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
           aria-checked={spellCheckEnabled}
           data-testid="context-menu-toggle-spellcheck"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={onToggleSpellCheck}
+          onClick={() => {
+            restorePreviousFocus();
+            onToggleSpellCheck();
+          }}
           className="min-w-[24px] min-h-[24px] px-2 py-1 rounded-lg hover:bg-slate-800 text-[11px] text-slate-300 hover:text-white flex items-center gap-1.5 transition"
         >
           <SpellCheck

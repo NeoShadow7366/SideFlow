@@ -94,69 +94,81 @@ body {
 }
 
 @container sf-header (max-width: 560px) {
-  .cq-header-cmdk {
+  .panel-cq-header .cq-header-cmdk {
     display: none;
   }
 }
 
 @container sf-header (max-width: 520px) {
-  .cq-inactive-tab-label {
+  .panel-cq-header .cq-inactive-tab-label {
     display: none;
   }
-  .cq-hotkey-subtitle {
+  .panel-cq-header .cq-hotkey-subtitle {
     display: none;
   }
 }
 
 @container sf-header (max-width: 430px) {
-  .cq-pin-label {
+  .panel-cq-header .cq-pin-label {
     display: none;
   }
-  .tab-btn {
+  .panel-cq-header .tab-btn {
     padding-left: 0.45rem;
     padding-right: 0.45rem;
   }
 }
 
 @container sf-header (max-width: 380px) {
-  .panel-cq-header {
+  .panel-cq-header .cq-header-inner {
     padding-left: 0.375rem;
     padding-right: 0.375rem;
     gap: 0.25rem;
   }
-  .cq-brand-title {
+  .panel-cq-header .cq-brand-title {
     display: none;
   }
-  .cq-brand-logo {
+  .panel-cq-header .cq-brand-logo {
     width: 1.75rem;
     height: 1.75rem;
   }
-  .tab-btn {
+  .panel-cq-header .tab-btn {
     padding-left: 0.375rem;
     padding-right: 0.375rem;
   }
 }
 
 @container sf-header (max-width: 355px) {
-  .cq-header-wide-studio {
+  .panel-cq-header .cq-header-wide-studio {
     display: none;
   }
-  .panel-cq-header {
-    gap: 0.25rem;
+  .panel-cq-header .cq-header-inner {
+    gap: 2px;
+    padding-left: 4px;
+    padding-right: 4px;
   }
-  .cq-header-nav {
+  .panel-cq-header .cq-brand-row {
+    gap: 2px;
+  }
+  .panel-cq-header .cq-brand-logo {
+    width: 1.75rem;
+    height: 1.75rem;
+  }
+  .panel-cq-header .cq-header-nav {
     padding: 2px;
     gap: 1px;
   }
-  .cq-header-nav .tab-btn {
+  .panel-cq-header .cq-header-nav .tab-btn {
     padding-left: 4px;
     padding-right: 4px;
     gap: 3px;
     font-size: 11px;
   }
-  .cq-header-action-btn {
-    width: 26px;
-    min-width: 26px;
+  .panel-cq-header .cq-header-actions {
+    gap: 2px;
+  }
+  .panel-cq-header .cq-header-action-btn {
+    width: 24px;
+    min-width: 24px;
     height: 26px;
     min-height: 26px;
     padding: 0;
@@ -518,6 +530,14 @@ svg[tabindex="0"]:focus-visible {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
   .side-panel-transition,
   .dock-item,
   .sf-hover-reveal,

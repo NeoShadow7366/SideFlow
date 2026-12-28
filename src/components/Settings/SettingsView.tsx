@@ -68,6 +68,7 @@ interface SettingsViewProps {
   shortcut: ShortcutConfig;
   isRecordingHotkey: boolean;
   onStartRecordingHotkey: () => void;
+  onCancelRecordingHotkey?: () => void;
   onResetHotkey: () => void;
   isPinned: boolean;
   onTogglePin: (forcePin?: boolean) => void;
@@ -112,7 +113,15 @@ interface SettingsViewProps {
   isDictating?: boolean;
   onRepairShortcutConflict?: (fallbackShortcut: ShortcutConfig) => void;
   onExportBackup?: () => void;
-  onImportBackup?: (rawJson: string) => void;
+  onImportBackup?: (
+    rawJson: string
+  ) =>
+    | void
+    | {
+        success: boolean;
+        error?: string;
+        skippedUnsafeCommands?: number;
+      };
   onResetAllData?: () => void;
   clipboardSettings?: ClipboardHistorySettings;
   clipboardEntryCount?: number;
@@ -124,6 +133,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   shortcut,
   isRecordingHotkey,
   onStartRecordingHotkey,
+  onCancelRecordingHotkey,
   onResetHotkey,
   isPinned,
   onTogglePin,
@@ -180,6 +190,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     useState<WorkspaceDiagnosticsReport | null>(null);
   const [isRunningDiagnostics, setIsRunningDiagnostics] = useState(false);
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
+  const [backupImportError, setBackupImportError] = useState<string | null>(
+    null
+  );
   const psInstallCmd =
     'irm https://raw.githubusercontent.com/NeoShadow7366/SideFlow/master/install.ps1 | iex';
 
@@ -445,23 +458,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const file = e.target.files?.[0];
     if (!file || !onImportBackup) return;
     if (typeof file.size === 'number' && file.size > MAX_BACKUP_FILE_BYTES) {
-      setStatusFeedback('Backup file exceeds maximum 25 MB limit');
-      onImportBackup('');
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+      setBackupImportError(
+        `Backup file is ${sizeMb} MB — maximum supported size is 25 MB`
+      );
       return;
     }
+    const applyImportedText = (text: string) => {
+      const res = onImportBackup(text);
+      if (res && res.success === false) {
+        setBackupImportError(
+          res.error || 'Could not parse SideFlow JSON configuration'
+        );
+      } else {
+        setBackupImportError(null);
+      }
+    };
     try {
       if (typeof file.text === 'function') {
         const text = await file.text();
-        onImportBackup(text);
+        applyImportedText(text);
       } else {
         const reader = new FileReader();
         reader.onload = () => {
-          onImportBackup(String(reader.result || ''));
+          applyImportedText(String(reader.result || ''));
+        };
+        reader.onerror = () => {
+          setBackupImportError('Could not read selected backup file');
         };
         reader.readAsText(file);
       }
     } catch {
-      onImportBackup('');
+      setBackupImportError('Could not read selected backup file');
     }
   };
 
@@ -574,10 +602,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <Keyboard className="w-4 h-4" aria-hidden="true" />
               <span id="record-hotkey-label" aria-live="polite">
                 {isRecordingHotkey
-                  ? 'Press any key combo now (e.g. Ctrl + Space, Alt + Q)...'
+                  ? 'Press any key combo now (e.g. Ctrl + Space, Alt + Q) or Esc to cancel...'
                   : 'Click & Press New Shortcut Combo'}
               </span>
             </button>
+            {isRecordingHotkey && (
+              <button
+                type="button"
+                data-testid="cancel-record-hotkey-btn"
+                onClick={() => {
+                  if (onCancelRecordingHotkey) {
+                    onCancelRecordingHotkey();
+                  } else {
+                    window.dispatchEvent(
+                      new KeyboardEvent('keydown', {
+                        key: 'Escape',
+                        code: 'Escape',
+                        bubbles: true,
+                      })
+                    );
+                  }
+                }}
+                className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-xs text-slate-200 transition"
+              >
+                Cancel
+              </button>
+            )}
             <button
               type="button"
               onClick={onResetHotkey}
@@ -607,6 +657,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <input
               type="checkbox"
+              role="switch"
+              aria-checked={!isPinned}
               id="setting-autohide"
               checked={!isPinned}
               onChange={(e) => onTogglePin(!e.target.checked)}
@@ -626,6 +678,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <input
               type="checkbox"
+              role="switch"
+              aria-checked={showEdgeHandle}
               id="setting-edge-handle"
               checked={showEdgeHandle}
               onChange={(e) => onToggleEdgeHandle(e.target.checked)}
@@ -645,6 +699,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <input
               type="checkbox"
+              role="switch"
+              aria-checked={openAtLogin}
               id="setting-open-at-login"
               data-testid="setting-open-at-login"
               checked={openAtLogin}
@@ -871,6 +927,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         >
                           <input
                             type="checkbox"
+                            role="switch"
+                            aria-checked={isEnabled}
                             data-testid={`monitor-toggle-${display.id}`}
                             aria-label={`Enable SideFlow on Monitor ${display.index}`}
                             checked={isEnabled}
@@ -1229,6 +1287,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <input
               type="checkbox"
+              role="switch"
+              aria-checked={isDockLocked}
               id="setting-lock-icons"
               checked={isDockLocked}
               onChange={(e) => onToggleDockLock?.(e.target.checked)}
@@ -1268,80 +1328,158 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div
             data-testid="update-status-banner"
             role={updateState?.status === 'error' ? 'alert' : undefined}
-            className="px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2 text-xs"
+            className="px-3 py-2 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2 text-xs"
           >
-            <div className="flex items-center gap-2 text-slate-300">
-              {updateState?.status === 'checking' ? (
-                <>
-                  <RefreshCw
-                    className="w-3.5 h-3.5 text-indigo-400 animate-spin"
-                    aria-hidden="true"
-                  />
-                  <span>Checking GitHub Releases for updates...</span>
-                </>
-              ) : updateState?.status === 'downloading' ? (
-                <>
-                  <RefreshCw
-                    className="w-3.5 h-3.5 text-amber-400 animate-spin"
-                    aria-hidden="true"
-                  />
-                  <span>
-                    Downloading update v{updateState.latestVersion || ''} (
-                    {updateState.downloadPercent ?? 0}%)...
-                  </span>
-                </>
-              ) : updateState?.status === 'downloaded' ? (
-                <>
-                  <Sparkles
-                    className="w-3.5 h-3.5 text-emerald-400"
-                    aria-hidden="true"
-                  />
-                  <span className="text-emerald-300 font-medium">
-                    Update v{updateState.latestVersion} downloaded and ready to apply!
-                  </span>
-                </>
-              ) : updateState?.status === 'available' ? (
-                <>
-                  <Sparkles
-                    className="w-3.5 h-3.5 text-amber-400"
-                    aria-hidden="true"
-                  />
-                  <span className="text-amber-300 font-medium">
-                    New release v{updateState.latestVersion} is available on GitHub!
-                  </span>
-                </>
-              ) : updateState?.status === 'error' ? (
-                <>
-                  <AlertTriangle
-                    className="w-3.5 h-3.5 text-rose-400"
-                    aria-hidden="true"
-                  />
-                  <span className="text-rose-300 font-medium">
-                    {updateState.error || 'Unable to check for updates'}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2
-                    className="w-3.5 h-3.5 text-emerald-400"
-                    aria-hidden="true"
-                  />
-                  <span>
-                    SideFlow is up to date (v{updateState?.currentVersion || '1.0.0'})
-                  </span>
-                </>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-slate-300 min-w-0">
+                {updateState?.status === 'checking' ? (
+                  <>
+                    <RefreshCw
+                      className="w-3.5 h-3.5 text-indigo-400 animate-spin shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>Checking GitHub Releases for updates...</span>
+                  </>
+                ) : updateState?.status === 'downloading' ? (
+                  <>
+                    <RefreshCw
+                      className="w-3.5 h-3.5 text-amber-400 animate-spin shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Downloading update v{updateState.latestVersion || ''} (
+                      {Math.round(updateState.downloadPercent ?? 0)}%)...
+                    </span>
+                  </>
+                ) : updateState?.status === 'downloaded' ? (
+                  <>
+                    <Sparkles
+                      className="w-3.5 h-3.5 text-emerald-400 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="text-emerald-300 font-medium">
+                      Update v{updateState.latestVersion} downloaded and ready to apply!
+                    </span>
+                  </>
+                ) : updateState?.status === 'available' ? (
+                  <>
+                    <Sparkles
+                      className="w-3.5 h-3.5 text-amber-400 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="text-amber-300 font-medium">
+                      New release v{updateState.latestVersion} is available on GitHub!
+                    </span>
+                  </>
+                ) : updateState?.status === 'error' ? (
+                  <>
+                    <AlertTriangle
+                      className="w-3.5 h-3.5 text-rose-400 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="text-rose-300 font-medium break-words">
+                      {updateState.error || 'Unable to check for updates'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2
+                      className="w-3.5 h-3.5 text-emerald-400 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      SideFlow is up to date (v{updateState?.currentVersion || '1.0.0'})
+                    </span>
+                  </>
+                )}
+              </div>
+              {updateState?.lastCheckedAt && (
+                <span className="text-[10px] font-mono text-slate-400 whitespace-nowrap">
+                  Checked{' '}
+                  {new Date(updateState.lastCheckedAt).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
               )}
             </div>
-            {updateState?.lastCheckedAt && (
-              <span className="text-[10px] font-mono text-slate-400 whitespace-nowrap">
-                Checked{' '}
-                {new Date(updateState.lastCheckedAt).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
-              </span>
+
+            {updateState?.status === 'downloading' && (
+              <div className="space-y-1.5">
+                <div
+                  role="progressbar"
+                  data-testid="update-download-progressbar"
+                  aria-label="Update download progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(updateState.downloadPercent ?? 0)}
+                  className="w-full h-2 rounded-full bg-slate-800 overflow-hidden"
+                >
+                  <div
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(100, Math.round(updateState.downloadPercent ?? 0))
+                      )}%`,
+                    }}
+                    className="h-full bg-amber-400 transition-all"
+                  />
+                </div>
+                <div className="flex items-center justify-end">
+                  <a
+                    href={
+                      updateState.releaseUrl ||
+                      'https://github.com/NeoShadow7366/SideFlow/releases'
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11px] font-medium text-indigo-300 hover:text-indigo-200 underline"
+                  >
+                    GitHub Releases
+                  </a>
+                </div>
+              </div>
+            )}
+
+            {updateState?.status === 'error' && (
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  data-testid="retry-update-check-btn"
+                  disabled={strictOfflineMode}
+                  onClick={() => onCheckForUpdates?.()}
+                  className="min-h-[28px] px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-[11px] font-semibold text-white flex items-center gap-1 transition"
+                >
+                  <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                  <span>Retry Check</span>
+                </button>
+                <a
+                  href={
+                    updateState.releaseUrl ||
+                    'https://github.com/NeoShadow7366/SideFlow/releases'
+                  }
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[28px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-[11px] text-indigo-300 hover:text-indigo-200 inline-flex items-center transition"
+                >
+                  Open Releases
+                </a>
+              </div>
             )}
           </div>
+
+          {strictOfflineMode && (
+            <p
+              data-testid="updates-offline-notice"
+              className="text-[11px] text-amber-300 bg-amber-950/30 border border-amber-500/30 rounded-xl px-3 py-1.5 flex items-center gap-1.5"
+            >
+              <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                Update checks paused — Strict Offline Mode is enabled in Trust
+                Center
+              </span>
+            </p>
+          )}
 
           {(updateState?.status === 'available' ||
             updateState?.status === 'downloaded') &&
@@ -1360,6 +1498,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               id="check-updates-btn"
               data-testid="check-updates-btn"
               disabled={
+                strictOfflineMode ||
                 updateState?.status === 'checking' ||
                 updateState?.status === 'downloading'
               }
@@ -1520,6 +1659,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
             <input
               type="checkbox"
+              role="switch"
+              aria-checked={strictOfflineMode}
               id="setting-strict-offline"
               data-testid="setting-strict-offline"
               checked={strictOfflineMode}
@@ -1548,6 +1689,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <input
                 type="checkbox"
+                role="switch"
+                aria-checked={Boolean(clipboardSettings.enabled)}
                 id="setting-clipboard-history-enabled"
                 data-testid="setting-clipboard-history-enabled"
                 checked={Boolean(clipboardSettings.enabled)}
@@ -1825,7 +1968,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {onExportBackup && (
                 <button
                   type="button"
-                  onClick={onExportBackup}
+                  onClick={() => {
+                    setBackupImportError(null);
+                    onExportBackup();
+                  }}
                   className="flex-1 py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-xs text-slate-200 flex items-center justify-center gap-1.5 transition"
                 >
                   <Download
@@ -1877,6 +2023,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               )}
             </div>
+            {backupImportError && (
+              <p
+                role="alert"
+                data-testid="backup-import-error"
+                className="text-xs text-rose-300 bg-rose-950/40 border border-rose-500/30 rounded-xl px-3 py-2 flex items-center gap-1.5"
+              >
+                <AlertTriangle
+                  className="w-3.5 h-3.5 text-rose-400 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>{backupImportError}</span>
+              </p>
+            )}
           </div>
         )}
 

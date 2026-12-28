@@ -233,6 +233,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const markdownBackdropRef = useRef<HTMLDivElement | null>(null);
   const jiraEditorRef = useRef<JiraAdfEditorHandle | null>(null);
+  const tagBtnRef = useRef<HTMLButtonElement | null>(null);
+  const tagEscCancelledRef = useRef<boolean>(false);
 
   // Spellcheck & Custom Dictionary State (Chrome / Word style)
   const [spellCheckEnabled, setSpellCheckEnabled] = useLocalStorage<boolean>(
@@ -379,6 +381,40 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const isAdfJsonPaneVisible =
     currentFormat === 'adf' &&
     (viewMode === 'split' || viewMode === 'preview');
+
+  const syncMarkdownBackdrop = useCallback(() => {
+    const editor = editorRef.current;
+    const backdrop = markdownBackdropRef.current;
+    if (!editor || !backdrop) return;
+    backdrop.scrollTop = editor.scrollTop;
+    backdrop.scrollLeft = editor.scrollLeft;
+    const widthDiff = backdrop.clientWidth - editor.clientWidth;
+    backdrop.style.paddingRight = widthDiff > 0 ? `${16 + widthDiff}px` : '';
+  }, []);
+
+  useEffect(() => {
+    if (
+      currentFormat !== 'markdown' ||
+      viewMode === 'preview' ||
+      !spellCheckEnabled
+    ) {
+      return;
+    }
+    syncMarkdownBackdrop();
+    const editor = editorRef.current;
+    if (!editor || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      syncMarkdownBackdrop();
+    });
+    observer.observe(editor);
+    return () => observer.disconnect();
+  }, [
+    currentFormat,
+    viewMode,
+    spellCheckEnabled,
+    currentNote.body,
+    syncMarkdownBackdrop,
+  ]);
 
   // Keep raw ADF JSON textarea synchronized only when the JSON inspector pane is actually visible
   useEffect(() => {
@@ -1238,16 +1274,29 @@ export const NotesView: React.FC<NotesViewProps> = ({
     );
   };
 
-  const handleAddTag = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = newTagText.trim().replace(/^#/, '');
-    if (!cleaned) return;
+  const commitNewTag = (raw: string): boolean => {
+    const cleaned = raw.trim().replace(/^#/, '');
+    if (!cleaned) {
+      setNewTagText('');
+      return false;
+    }
     const existing = currentNote.tags || [];
     if (!existing.includes(cleaned)) {
       handleUpdateCurrentNote({ tags: [...existing, cleaned] }, false);
     }
     setNewTagText('');
+    return true;
+  };
+
+  const handleAddTag = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!commitNewTag(newTagText)) {
+      setShowTagInput(false);
+      window.requestAnimationFrame(() => tagBtnRef.current?.focus());
+      return;
+    }
     setShowTagInput(false);
+    window.requestAnimationFrame(() => tagBtnRef.current?.focus());
   };
 
   const handleRemoveTag = (tagToRemove: string) => {
@@ -2567,7 +2616,42 @@ export const NotesView: React.FC<NotesViewProps> = ({
             }}
             className="basis-full sm:basis-auto min-w-[180px] flex-1 flex items-center gap-1.5 overflow-x-auto pb-1"
           >
-            {sortedAndFilteredNotes.map((n) => {
+            {sortedAndFilteredNotes.length === 0 ? (
+              !isNoteSwitcherOpen ? (
+                <div
+                  data-testid="notes-filter-empty-state"
+                  role="status"
+                  className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-slate-900/90 border border-slate-700/80 text-[11px] text-slate-300"
+                >
+                  <span>
+                    {`No notes match ${
+                      [
+                        searchQuery.trim() ? `"${searchQuery.trim()}"` : '',
+                        selectedTagFilter ? `#${selectedTagFilter}` : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ') || 'current filters'
+                    }`}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="clear-notes-filters-btn"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSelectedTagFilter(null);
+                    }}
+                    className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[10px] font-semibold transition"
+                  >
+                    Clear filters
+                  </button>
+                </div>
+              ) : (
+                <span className="text-[11px] text-slate-400 px-2 py-1">
+                  0 matching notes
+                </span>
+              )
+            ) : (
+              sortedAndFilteredNotes.map((n) => {
               const accent =
                 ACCENT_COLORS.find((c) => c.id === n.color) || ACCENT_COLORS[0];
               const isActive = n.id === currentNote.id;
@@ -2608,7 +2692,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   )}
                 </button>
               );
-            })}
+              })
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 flex-wrap shrink-0 max-w-full">
@@ -2709,8 +2794,37 @@ export const NotesView: React.FC<NotesViewProps> = ({
               </button>
             </div>
 
-            <div className="cq-notes-switcher-grid">
-              {sortedAndFilteredNotes.map((n) => {
+            {sortedAndFilteredNotes.length === 0 ? (
+              <div
+                data-testid="notes-filter-empty-state"
+                role="status"
+                className="p-3 rounded-xl bg-slate-900/90 border border-slate-700/80 flex items-center justify-between gap-2 flex-wrap text-xs text-slate-300"
+              >
+                <span>
+                  {`No notes match ${
+                    [
+                      searchQuery.trim() ? `"${searchQuery.trim()}"` : '',
+                      selectedTagFilter ? `#${selectedTagFilter}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ') || 'current filters'
+                  }`}
+                </span>
+                <button
+                  type="button"
+                  data-testid="clear-notes-filters-btn"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSelectedTagFilter(null);
+                  }}
+                  className="min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold transition"
+                >
+                  Clear filters
+                </button>
+              </div>
+            ) : (
+              <div className="cq-notes-switcher-grid">
+                {sortedAndFilteredNotes.map((n) => {
                 const accent =
                   ACCENT_COLORS.find((c) => c.id === n.color) ||
                   ACCENT_COLORS[0];
@@ -2791,8 +2905,9 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     </div>
                   </div>
                 );
-              })}
-            </div>
+                })}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -3197,7 +3312,30 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     aria-label="New Note Tag"
                     value={newTagText}
                     onChange={(e) => setNewTagText(e.target.value)}
-                    onBlur={() => setShowTagInput(false)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        tagEscCancelledRef.current = true;
+                        setNewTagText('');
+                        setShowTagInput(false);
+                        window.requestAnimationFrame(() =>
+                          tagBtnRef.current?.focus()
+                        );
+                      }
+                    }}
+                    onBlur={() => {
+                      if (tagEscCancelledRef.current) {
+                        tagEscCancelledRef.current = false;
+                        return;
+                      }
+                      if (newTagText.trim()) {
+                        commitNewTag(newTagText);
+                      } else {
+                        setNewTagText('');
+                      }
+                      setShowTagInput(false);
+                    }}
                     placeholder="tag..."
                     autoFocus
                     className="w-16 min-h-[24px] px-1.5 py-0.5 rounded bg-slate-900 border border-indigo-500/50 text-[10px] text-white focus:outline-none"
@@ -3205,8 +3343,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 </form>
               ) : (
                 <button
+                  ref={tagBtnRef}
                   type="button"
-                  onClick={() => setShowTagInput(true)}
+                  onClick={() => {
+                    tagEscCancelledRef.current = false;
+                    setShowTagInput(true);
+                  }}
                   aria-label="Add Tag"
                   title="Add Category Tag"
                   className="min-h-[24px] px-2 py-0.5 rounded-md text-[10px] text-slate-300 hover:text-white hover:bg-slate-800 flex items-center gap-1"
@@ -3387,7 +3529,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       aria-hidden="true"
                       className={`pointer-events-none absolute inset-0 p-4 ${
                         isInterimBannerVisible ? 'pb-14' : ''
-                      } cq-note-prose leading-relaxed whitespace-pre-wrap break-words overflow-hidden text-transparent select-none`}
+                      } cq-note-prose leading-relaxed whitespace-pre-wrap break-words overflow-y-auto [scrollbar-color:transparent_transparent] [&::-webkit-scrollbar-thumb]:bg-transparent [&::-webkit-scrollbar-track]:bg-transparent text-transparent select-none`}
                     >
                       {renderMarkdownSpellcheckBackdrop()}
                     </div>
@@ -3410,13 +3552,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       );
                     }}
                     onContextMenu={handleMarkdownEditorContextMenu}
-                    onScroll={(e) => {
-                      if (markdownBackdropRef.current) {
-                        markdownBackdropRef.current.scrollTop =
-                          e.currentTarget.scrollTop;
-                        markdownBackdropRef.current.scrollLeft =
-                          e.currentTarget.scrollLeft;
-                      }
+                    onScroll={() => {
+                      syncMarkdownBackdrop();
                     }}
                     onSelect={syncEditorCursor}
                     onClick={syncEditorCursor}

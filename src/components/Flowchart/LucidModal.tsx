@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Share2,
   X,
@@ -7,11 +7,13 @@ import {
   RefreshCw,
   Download,
   Eye,
+  AlertTriangle,
 } from 'lucide-react';
 import { FlowchartState, NotifyFn } from '../../types/sideflow';
 import {
   generateMermaidCode,
-  parseMermaidCode,
+  MermaidParseWarning,
+  parseMermaidCodeWithWarnings,
   renderCachedMermaidPreview,
 } from '../../utils/mermaid';
 import { executeAppCommand } from '../../utils/fileMeta';
@@ -32,21 +34,59 @@ export const LucidModal: React.FC<LucidModalProps> = ({
   onUpdateFlowData,
   onNotify,
 }) => {
+  const [initialMermaidText, setInitialMermaidText] = useState('');
   const [mermaidText, setMermaidText] = useState('');
   const [lucidUrl, setLucidUrl] = useState('https://lucid.app/documents');
   const [parseError, setParseError] = useState<string | null>(null);
+  const [showDirtyWarning, setShowDirtyWarning] = useState(false);
+  const keepEditingBtnRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
-      setMermaidText(generateMermaidCode(flowData));
+      const generated = generateMermaidCode(flowData);
+      setInitialMermaidText(generated);
+      setMermaidText(generated);
       setParseError(null);
+      setShowDirtyWarning(false);
     }
   }, [isOpen, flowData]);
+
+  useEffect(() => {
+    if (!showDirtyWarning) return;
+    const rafId = window.requestAnimationFrame(() => {
+      keepEditingBtnRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [showDirtyWarning]);
+
+  const isDirty = isOpen && mermaidText !== initialMermaidText;
+
+  const parseWarnings: MermaidParseWarning[] = useMemo(() => {
+    if (!mermaidText.trim()) return [];
+    return parseMermaidCodeWithWarnings(mermaidText, flowData.nodes).warnings;
+  }, [mermaidText, flowData.nodes]);
 
   const livePreview = useMemo(
     () => renderCachedMermaidPreview(mermaidText),
     [mermaidText]
   );
+
+  const requestClose = () => {
+    if (isDirty) {
+      setShowDirtyWarning(true);
+      return;
+    }
+    setShowDirtyWarning(false);
+    onClose();
+  };
+
+  const handleEscapeIntercept = () => {
+    if (isDirty) {
+      setShowDirtyWarning(true);
+      return true;
+    }
+    return false;
+  };
 
   const handleDownloadMermaid = () => {
     try {
@@ -61,41 +101,57 @@ export const LucidModal: React.FC<LucidModalProps> = ({
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
-    } catch {
-      // Fallback in non-DOM test env
+      onNotify(
+        'Downloaded Mermaid File (.mmd)',
+        'download',
+        'sideflow-diagram.mmd saved',
+        { variant: 'success' }
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Unable to save sideflow-diagram.mmd';
+      onNotify('Download Failed', 'zap', msg, { variant: 'error' });
     }
-    onNotify(
-      'Downloaded Mermaid File (.mmd)',
-      'download',
-      'sideflow-diagram.mmd saved',
-      { variant: 'success' }
-    );
   };
 
   const handleCopyMermaid = async () => {
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(mermaidText);
-      } else {
+      } else if (typeof document.execCommand === 'function') {
         const textarea = document.getElementById(
           'lucid-mermaid-output'
         ) as HTMLTextAreaElement | null;
         textarea?.select();
-        document.execCommand('copy');
+        const copied = document.execCommand('copy');
+        if (!copied) {
+          throw new Error('Clipboard access unavailable in this environment');
+        }
+      } else {
+        throw new Error('Clipboard access unavailable in this environment');
       }
-    } catch {
-      // Fallback
+      onNotify(
+        'Copied Mermaid Syntax for Lucidchart',
+        'check',
+        'Ready to paste into Lucidchart',
+        { variant: 'success' }
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not copy Mermaid code to clipboard';
+      onNotify('Clipboard Copy Failed', 'zap', msg, { variant: 'error' });
     }
-    onNotify(
-      'Copied Mermaid Syntax for Lucidchart',
-      'check',
-      'Ready to paste into Lucidchart',
-      { variant: 'success' }
-    );
   };
 
   const handleApplyToCanvas = () => {
-    const parsed = parseMermaidCode(mermaidText, flowData.nodes);
+    const { state: parsed } = parseMermaidCodeWithWarnings(
+      mermaidText,
+      flowData.nodes
+    );
     if (!parsed) {
       setParseError(
         'Could not parse Mermaid code. Include at least one node (e.g., n1["Step"]) or connection (n1 --> n2).'
@@ -110,6 +166,7 @@ export const LucidModal: React.FC<LucidModalProps> = ({
     }
 
     setParseError(null);
+    setShowDirtyWarning(false);
     if (onUpdateFlowData) {
       onUpdateFlowData(parsed);
       onNotify(
@@ -133,11 +190,16 @@ export const LucidModal: React.FC<LucidModalProps> = ({
     }
   };
 
+  const describedByIds: string[] = [];
+  if (parseError) describedByIds.push('lucid-mermaid-error');
+  if (parseWarnings.length > 0) describedByIds.push('lucid-parse-warnings');
+
   return (
     <Modal
       id="modal-lucid"
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={requestClose}
+      onEscapeIntercept={handleEscapeIntercept}
       ariaLabel="Lucidchart Integration Hub"
       maxWidthClass="max-w-lg"
       panelClassName="border-slate-700 space-y-4"
@@ -160,12 +222,48 @@ export const LucidModal: React.FC<LucidModalProps> = ({
         <button
           type="button"
           aria-label="Close Lucidchart modal"
-          onClick={onClose}
+          onClick={requestClose}
           className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition"
         >
           <X className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
+
+      {showDirtyWarning && (
+        <div
+          data-testid="lucid-dirty-warning"
+          role="alert"
+          className="rounded-xl bg-amber-950/70 border border-amber-500/50 p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100"
+        >
+          <span className="flex items-center gap-1.5 font-medium">
+            <AlertTriangle
+              className="w-4 h-4 text-amber-400 shrink-0"
+              aria-hidden="true"
+            />
+            <span>You have unapplied Mermaid edits. Discard changes?</span>
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              ref={keepEditingBtnRef}
+              type="button"
+              onClick={() => setShowDirtyWarning(false)}
+              className="min-h-[26px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-xs text-slate-100 transition"
+            >
+              Keep Editing
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setShowDirtyWarning(false);
+                onClose();
+              }}
+              className="min-h-[26px] px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-600 text-xs font-semibold text-white transition"
+            >
+              Discard Changes
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -207,10 +305,15 @@ export const LucidModal: React.FC<LucidModalProps> = ({
         </div>
         <textarea
           id="lucid-mermaid-output"
+          aria-invalid={Boolean(parseError)}
+          aria-describedby={
+            describedByIds.length > 0 ? describedByIds.join(' ') : undefined
+          }
           value={mermaidText}
           onChange={(e) => {
             setMermaidText(e.target.value);
             if (parseError) setParseError(null);
+            if (showDirtyWarning) setShowDirtyWarning(false);
           }}
           className="w-full h-36 bg-slate-950 border border-slate-500/80 rounded-xl p-3 font-mono text-xs text-emerald-300 focus:outline-none focus:border-indigo-500 select-text"
         />
@@ -223,6 +326,7 @@ export const LucidModal: React.FC<LucidModalProps> = ({
         </div>
         {parseError && (
           <p
+            id="lucid-mermaid-error"
             role="alert"
             className="text-[11px] text-rose-300 bg-rose-950/50 border border-rose-500/40 rounded-lg px-2.5 py-1.5"
           >
@@ -230,8 +334,29 @@ export const LucidModal: React.FC<LucidModalProps> = ({
           </p>
         )}
 
-        {/* Live Rendered SVG Preview */}
-        {livePreview.svgMarkup && livePreview.laidOut && (
+        {parseWarnings.length > 0 && (
+          <div
+            id="lucid-parse-warnings"
+            data-testid="lucid-parse-warnings"
+            role="status"
+            className="text-[11px] text-amber-200 bg-amber-950/45 border border-amber-500/40 rounded-lg px-2.5 py-1.5 space-y-0.5"
+          >
+            <div className="font-semibold text-amber-300">
+              Skipped {parseWarnings.length} unrecognized line
+              {parseWarnings.length === 1 ? '' : 's'}:
+            </div>
+            <ul className="list-disc list-inside space-y-0.5 font-mono text-[10px]">
+              {parseWarnings.slice(0, 5).map((w) => (
+                <li key={`${w.lineNumber}-${w.lineText}`}>
+                  Line {w.lineNumber}: {w.reason} ({w.lineText.slice(0, 48)})
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {/* Live Rendered SVG Preview or Accessible SVG Error Card */}
+        {livePreview.svgMarkup && livePreview.laidOut ? (
           <div
             data-testid="lucid-live-svg-preview"
             className="rounded-xl bg-slate-950 border border-slate-800 overflow-hidden"
@@ -251,6 +376,46 @@ export const LucidModal: React.FC<LucidModalProps> = ({
               dangerouslySetInnerHTML={{ __html: livePreview.svgMarkup }}
             />
           </div>
+        ) : (
+          mermaidText.trim().length > 0 && (
+            <div
+              data-testid="lucid-preview-error"
+              role="status"
+              className="rounded-xl bg-slate-950 border border-amber-500/40 p-3 flex items-center gap-3 text-xs text-amber-200"
+            >
+              <svg
+                viewBox="0 0 32 32"
+                className="w-8 h-8 shrink-0"
+                aria-hidden="true"
+              >
+                <rect
+                  x="2"
+                  y="2"
+                  width="28"
+                  height="28"
+                  rx="6"
+                  fill="#451a03"
+                  stroke="#fbbf24"
+                  strokeWidth="2"
+                />
+                <path
+                  d="M 16 9 V 18 M 16 22 V 23.5"
+                  stroke="#fbbf24"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <div className="space-y-0.5">
+                <div className="font-semibold text-amber-300">
+                  Live Preview Unavailable
+                </div>
+                <div className="text-[11px] text-slate-300">
+                  Could not render diagram preview from current Mermaid syntax.
+                  Include at least one valid node or connection.
+                </div>
+              </div>
+            </div>
+          )
         )}
       </div>
 

@@ -15,7 +15,12 @@ import {
   protocol,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
-import { execFile, spawn, ChildProcessWithoutNullStreams } from 'child_process';
+import {
+  execFile,
+  spawn,
+  ChildProcess,
+  ChildProcessWithoutNullStreams,
+} from 'child_process';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -258,9 +263,49 @@ const ALLOWED_PROTOCOLS = new Set([
 let sttCommandChain: Promise<unknown> = Promise.resolve();
 let sapiCommandChain: Promise<unknown> = Promise.resolve();
 let sttInstallInFlight: Promise<Record<string, unknown>> | null = null;
+let sttInstallProcess: ChildProcess | null = null;
+let sttInstallCancelled = false;
 let sttIdleTimer: NodeJS.Timeout | null = null;
 let sapiIdleTimer: NodeJS.Timeout | null = null;
 const STT_WORKER_IDLE_MS = 5 * 60 * 1000; // Reclaim native worker RAM after 5m idle
+
+function emitSttInstallProgress(progress: {
+  step: number;
+  totalSteps: number;
+  percent: number;
+  label: string;
+}): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('python-stt-install-progress', progress);
+  }
+}
+
+function killSttInstallProcess(): void {
+  const proc = sttInstallProcess;
+  if (!proc) return;
+  sttInstallProcess = null;
+  try {
+    if (process.platform === 'win32' && proc.pid) {
+      const taskkillBin = resolveWinSystem32Binary('taskkill.exe');
+      execFile(
+        taskkillBin,
+        ['/PID', String(proc.pid), '/T', '/F'],
+        { windowsHide: true },
+        () => {
+          // ignore if already exited
+        }
+      );
+    } else {
+      proc.kill('SIGTERM');
+    }
+  } catch {
+    try {
+      proc.kill();
+    } catch {
+      // ignore
+    }
+  }
+}
 
 export { StoreBackupInfo };
 
@@ -852,6 +897,14 @@ function updateTrayMenu(): void {
       click: () => navigateToTabFromMain('settings'),
     },
     {
+      label: 'Command Palette (Ctrl+K)',
+      click: () => triggerMainOverlayFromTray('open-command-palette'),
+    },
+    {
+      label: 'Setup Wizard & Help',
+      click: () => triggerMainOverlayFromTray('open-onboarding-wizard'),
+    },
+    {
       label: 'Monitor Display',
       submenu: buildTrayMonitorSubmenu(),
     },
@@ -1047,6 +1100,18 @@ function navigateToTabFromMain(tab: 'drawers' | 'flowchart' | 'notes' | 'setting
   const preferred =
     resolveCursorOrConfiguredDisplay(allDisplays) ?? currentActive;
   openPanelOnDisplay(preferred.id, tab);
+}
+
+function triggerMainOverlayFromTray(
+  channel: 'open-command-palette' | 'open-onboarding-wizard'
+): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const allDisplays = getAllMonitorDisplayInfos();
+  const currentActive = ensureValidActiveDisplay(allDisplays);
+  const preferred =
+    resolveCursorOrConfiguredDisplay(allDisplays) ?? currentActive;
+  openPanelOnDisplay(preferred.id);
+  mainWindow.webContents.send(channel);
 }
 
 const VALID_ACCELERATOR_RE =
@@ -3679,6 +3744,21 @@ app.whenReady().then(() => {
     };
   });
 
+  ipcMain.handle('cancel-local-python-stt', async (event) => {
+    if (!isMainSender(event)) {
+      return { success: false, error: 'Unauthorized IPC sender' };
+    }
+    if (!sttInstallInFlight) {
+      return {
+        success: false,
+        error: 'No Python engine installation is currently running',
+      };
+    }
+    sttInstallCancelled = true;
+    killSttInstallProcess();
+    return { success: true };
+  });
+
   ipcMain.handle('install-local-python-stt', async (event) => {
     if (!isMainSender(event)) {
       return { success: false, error: 'Unauthorized IPC sender' };
@@ -3694,148 +3774,220 @@ app.whenReady().then(() => {
       return sttInstallInFlight;
     }
 
+    sttInstallCancelled = false;
+    sttInstallProcess = null;
+
     sttInstallInFlight = (async () => {
       try {
-    const runCmd = (
-      bin: string,
-      args: string[],
-      timeoutMs = 240000
-    ): Promise<{ ok: boolean; stdout: string; stderr: string }> =>
-      new Promise((resolve) => {
-        try {
-          const proc = spawn(bin, args, {
-            stdio: ['ignore', 'pipe', 'pipe'],
-            windowsHide: true,
-          });
-          let stdout = '';
-          let stderr = '';
-          const timer = setTimeout(() => {
-            try {
-              proc.kill();
-            } catch {
-              // ignore
+        const runCmd = (
+          bin: string,
+          args: string[],
+          timeoutMs = 240000
+        ): Promise<{ ok: boolean; stdout: string; stderr: string }> =>
+          new Promise((resolve) => {
+            if (sttInstallCancelled) {
+              resolve({ ok: false, stdout: '', stderr: 'Cancelled' });
+              return;
             }
-            resolve({ ok: false, stdout, stderr: 'Timed out during Python setup' });
-          }, timeoutMs);
-          proc.stdout?.on('data', (chunk: Buffer) => {
-            stdout += chunk.toString('utf-8');
+            try {
+              const proc = spawn(bin, args, {
+                stdio: ['ignore', 'pipe', 'pipe'],
+                windowsHide: true,
+              });
+              sttInstallProcess = proc;
+              let stdout = '';
+              let stderr = '';
+              const timer = setTimeout(() => {
+                if (sttInstallProcess === proc) {
+                  sttInstallProcess = null;
+                }
+                try {
+                  proc.kill();
+                } catch {
+                  // ignore
+                }
+                resolve({
+                  ok: false,
+                  stdout,
+                  stderr: 'Timed out during Python setup',
+                });
+              }, timeoutMs);
+              proc.stdout?.on('data', (chunk: Buffer) => {
+                stdout += chunk.toString('utf-8');
+              });
+              proc.stderr?.on('data', (chunk: Buffer) => {
+                stderr += chunk.toString('utf-8');
+              });
+              proc.on('error', (err) => {
+                clearTimeout(timer);
+                if (sttInstallProcess === proc) {
+                  sttInstallProcess = null;
+                }
+                resolve({ ok: false, stdout, stderr: err.message });
+              });
+              proc.on('close', (code) => {
+                clearTimeout(timer);
+                if (sttInstallProcess === proc) {
+                  sttInstallProcess = null;
+                }
+                resolve({ ok: code === 0, stdout, stderr });
+              });
+            } catch (err) {
+              resolve({
+                ok: false,
+                stdout: '',
+                stderr: err instanceof Error ? err.message : 'Spawn failed',
+              });
+            }
           });
-          proc.stderr?.on('data', (chunk: Buffer) => {
-            stderr += chunk.toString('utf-8');
-          });
-          proc.on('error', (err) => {
-            clearTimeout(timer);
-            resolve({ ok: false, stdout, stderr: err.message });
-          });
-          proc.on('close', (code) => {
-            clearTimeout(timer);
-            resolve({ ok: code === 0, stdout, stderr });
-          });
-        } catch (err) {
-          resolve({
-            ok: false,
-            stdout: '',
-            stderr: err instanceof Error ? err.message : 'Spawn failed',
-          });
-        }
-      });
 
-    // 1. Locate system Python 3
-    const baseCandidates: Array<{ bin: string; prefixArgs: string[] }> =
-      process.platform === 'win32'
-        ? [
-            { bin: 'python', prefixArgs: [] },
-            { bin: 'py', prefixArgs: ['-3'] },
-          ]
-        : [
-            { bin: 'python3', prefixArgs: [] },
-            { bin: 'python', prefixArgs: [] },
-          ];
-
-    let foundPython: { bin: string; prefixArgs: string[] } | null = null;
-    for (const cand of baseCandidates) {
-      const check = await runCmd(
-        cand.bin,
-        [...cand.prefixArgs, '--version'],
-        10000
-      );
-      if (check.ok && /Python\s+3\./i.test(`${check.stdout} ${check.stderr}`)) {
-        foundPython = cand;
-        break;
-      }
-    }
-
-    if (!foundPython) {
-      return {
-        success: false,
-        error:
-          'Python 3 was not found on PATH. Install Python 3.10+ from python.org or winget install Python.Python.3.11 first.',
-      };
-    }
-
-    // 2. Create managed venv in userData/python-stt-venv
-    const venvDir = path.join(app.getPath('userData'), 'python-stt-venv');
-    const venvPy = getManagedSttVenvPythonPath();
-    if (!fs.existsSync(venvPy)) {
-      const createRes = await runCmd(
-        foundPython.bin,
-        [...foundPython.prefixArgs, '-m', 'venv', venvDir],
-        60000
-      );
-      if (!createRes.ok || !fs.existsSync(venvPy)) {
-        return {
+        const cancelledResponse = () => ({
           success: false,
-          error:
-            createRes.stderr.trim() ||
-            'Failed to create Python virtual environment.',
+          cancelled: true,
+          error: 'Python engine installation cancelled',
+        });
+
+        // 1. Locate system Python 3
+        emitSttInstallProgress({
+          step: 1,
+          totalSteps: 4,
+          percent: 15,
+          label: 'Locating Python 3...',
+        });
+        const baseCandidates: Array<{ bin: string; prefixArgs: string[] }> =
+          process.platform === 'win32'
+            ? [
+                { bin: 'python', prefixArgs: [] },
+                { bin: 'py', prefixArgs: ['-3'] },
+              ]
+            : [
+                { bin: 'python3', prefixArgs: [] },
+                { bin: 'python', prefixArgs: [] },
+              ];
+
+        let foundPython: { bin: string; prefixArgs: string[] } | null = null;
+        for (const cand of baseCandidates) {
+          if (sttInstallCancelled) return cancelledResponse();
+          const check = await runCmd(
+            cand.bin,
+            [...cand.prefixArgs, '--version'],
+            10000
+          );
+          if (sttInstallCancelled) return cancelledResponse();
+          if (
+            check.ok &&
+            /Python\s+3\./i.test(`${check.stdout} ${check.stderr}`)
+          ) {
+            foundPython = cand;
+            break;
+          }
+        }
+
+        if (!foundPython) {
+          return {
+            success: false,
+            error:
+              'Python 3 was not found on PATH. Install Python 3.10+ from python.org or winget install Python.Python.3.11 first.',
+          };
+        }
+
+        // 2. Create managed venv in userData/python-stt-venv
+        if (sttInstallCancelled) return cancelledResponse();
+        emitSttInstallProgress({
+          step: 2,
+          totalSteps: 4,
+          percent: 40,
+          label: 'Creating managed Python virtual environment...',
+        });
+        const venvDir = path.join(app.getPath('userData'), 'python-stt-venv');
+        const venvPy = getManagedSttVenvPythonPath();
+        if (!fs.existsSync(venvPy)) {
+          const createRes = await runCmd(
+            foundPython.bin,
+            [...foundPython.prefixArgs, '-m', 'venv', venvDir],
+            60000
+          );
+          if (sttInstallCancelled) return cancelledResponse();
+          if (!createRes.ok || !fs.existsSync(venvPy)) {
+            return {
+              success: false,
+              error:
+                createRes.stderr.trim() ||
+                'Failed to create Python virtual environment.',
+            };
+          }
+        }
+
+        // 3. Install pinned faster-whisper & numpy into the managed venv
+        if (sttInstallCancelled) return cancelledResponse();
+        emitSttInstallProgress({
+          step: 3,
+          totalSteps: 4,
+          percent: 75,
+          label: 'Installing faster-whisper & numpy...',
+        });
+        const pipRes = await runCmd(
+          venvPy,
+          [
+            '-m',
+            'pip',
+            'install',
+            '--upgrade',
+            'pip',
+            'numpy>=1.24,<3',
+            'faster-whisper>=1.0.3,<2',
+          ],
+          240000
+        );
+        if (sttInstallCancelled) return cancelledResponse();
+        if (!pipRes.ok) {
+          return {
+            success: false,
+            error:
+              pipRes.stderr.trim().slice(-280) ||
+              'pip install faster-whisper failed.',
+          };
+        }
+
+        // 4. Restart STT worker with new venv
+        if (sttInstallCancelled) return cancelledResponse();
+        emitSttInstallProgress({
+          step: 4,
+          totalSteps: 4,
+          percent: 100,
+          label: 'Starting Python STT worker...',
+        });
+        if (sttWorkerProcess) {
+          try {
+            sttWorkerProcess.kill();
+          } catch {
+            // ignore
+          }
+          sttWorkerProcess = null;
+          sttWorkerReady = false;
+        }
+        sttStatusCache = null;
+        sttWorkerFailedAt = 0;
+        await ensureSttWorker();
+        if (sttInstallCancelled) return cancelledResponse();
+
+        const finalStatus = sttStatusCache || {
+          available: true,
+          fasterWhisperAvailable: true,
+          cudaAvailable: false,
+          windowsSapiAvailable: process.platform === 'win32',
         };
-      }
-    }
-
-    // 3. Install pinned faster-whisper & numpy into the managed venv
-    const pipRes = await runCmd(
-      venvPy,
-      ['-m', 'pip', 'install', '--upgrade', 'pip', 'numpy>=1.24,<3', 'faster-whisper>=1.0.3,<2'],
-      240000
-    );
-    if (!pipRes.ok) {
-      return {
-        success: false,
-        error:
-          pipRes.stderr.trim().slice(-280) ||
-          'pip install faster-whisper failed.',
-      };
-    }
-
-    // 4. Restart STT worker with new venv
-    if (sttWorkerProcess) {
-      try {
-        sttWorkerProcess.kill();
-      } catch {
-        // ignore
-      }
-      sttWorkerProcess = null;
-      sttWorkerReady = false;
-    }
-    sttStatusCache = null;
-    sttWorkerFailedAt = 0;
-    await ensureSttWorker();
-
-    const finalStatus = sttStatusCache || {
-      available: true,
-      fasterWhisperAvailable: true,
-      cudaAvailable: false,
-      windowsSapiAvailable: process.platform === 'win32',
-    };
-    return {
-      success: Boolean(finalStatus.fasterWhisperAvailable),
-      message: finalStatus.fasterWhisperAvailable
-        ? 'faster-whisper installed in SideFlow Python venv!'
-        : 'Installed faster-whisper; restart SideFlow to activate.',
-      status: finalStatus,
-    };
+        return {
+          success: Boolean(finalStatus.fasterWhisperAvailable),
+          message: finalStatus.fasterWhisperAvailable
+            ? 'faster-whisper installed in SideFlow Python venv!'
+            : 'Installed faster-whisper; restart SideFlow to activate.',
+          status: finalStatus,
+        };
       } finally {
         sttInstallInFlight = null;
+        sttInstallProcess = null;
+        sttInstallCancelled = false;
       }
     })();
 
@@ -3969,6 +4121,7 @@ app.whenReady().then(() => {
         );
       }
 
+      let workerError: string | undefined;
       const workerOk = await ensureSttWorker();
       if (workerOk && sttStatusCache?.fasterWhisperAvailable) {
         const strictOffline = readLocalStore().sideflow_strict_offline === true;
@@ -3990,22 +4143,45 @@ app.whenReady().then(() => {
         if (workerResp.success) {
           return workerResp;
         }
+        if (typeof workerResp.error === 'string' && workerResp.error.trim()) {
+          workerError = workerResp.error.trim();
+        }
       }
 
-      // In 'auto' mode when faster-whisper is absent, return fast so renderer uses hot Moonshine ONNX worker first
-      if (preferEngine === 'auto') {
+      // Propagate specific worker errors when targeting native CUDA/CPU directly
+      if (
+        (preferEngine === 'native-cuda' || preferEngine === 'native-cpu') &&
+        workerError
+      ) {
         return {
           success: false,
-          error: 'faster-whisper unavailable; deferring to in-app ONNX worker',
+          error: workerError,
         };
       }
 
-      // Explicit native-cpu / native-cuda fallback to persistent Windows SAPI
-      return transcribeWithWindowsSapi(
+      // In 'auto' mode when faster-whisper is absent or errored, return fast so renderer can handle or route
+      if (preferEngine === 'auto') {
+        return {
+          success: false,
+          error:
+            workerError ||
+            'faster-whisper unavailable; deferring to in-app ONNX worker',
+        };
+      }
+
+      // Explicit native-cpu / native-cuda fallback to persistent Windows SAPI when worker is not installed
+      const sapiRes = await transcribeWithWindowsSapi(
         payload.pcm16Base64,
         safeSampleRate,
         safeLang
       );
+      if (!sapiRes.success && workerError) {
+        return {
+          success: false,
+          error: workerError,
+        };
+      }
+      return sapiRes;
     }
   );
 
@@ -4354,6 +4530,8 @@ app.on('will-quit', () => {
     clearInterval(updateCheckInterval);
     updateCheckInterval = null;
   }
+  sttInstallCancelled = true;
+  killSttInstallProcess();
   if (sttWorkerProcess) {
     try {
       sttWorkerProcess.stdin.end();

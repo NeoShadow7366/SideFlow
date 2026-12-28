@@ -14,6 +14,7 @@ import {
   UploadCloud,
   SearchX,
   MoreHorizontal,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   AppDrawer,
@@ -45,6 +46,8 @@ interface DrawerCardProps {
   onRenameDrawer: (drawerId: string, newTitle: string) => void;
   onChangeSort?: (drawerId: string, sortBy: DrawerSortMode) => void;
   onSyncFolder?: (drawerId: string) => void;
+  folderError?: string;
+  onClearFolderError?: (drawerId: string) => void;
   onBrowseFiles: (drawerId: string) => void;
   onDropItems: (drawerId: string, newApps: AppItem[]) => void;
   onLaunchApp: (app: AppItem, drawerId: string) => void;
@@ -89,6 +92,8 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
   onRenameDrawer,
   onChangeSort,
   onSyncFolder,
+  folderError,
+  onClearFolderError,
   onBrowseFiles,
   onDropItems,
   onLaunchApp,
@@ -525,6 +530,53 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
           </FloatingPortal>
         </div>
       </div>
+
+      {folderError && (
+        <div
+          role="alert"
+          data-testid={`drawer-folder-error-${drawer.id}`}
+          className="px-3.5 py-2 bg-rose-950/50 border-b border-rose-500/30 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-200"
+        >
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <AlertTriangle
+              className="w-3.5 h-3.5 text-rose-400 shrink-0"
+              aria-hidden="true"
+            />
+            <span className="break-words">{folderError}</span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onSyncFolder && (
+              <button
+                type="button"
+                data-testid={`drawer-folder-retry-${drawer.id}`}
+                onClick={() => onSyncFolder(drawer.id)}
+                className="min-h-[24px] px-2 py-0.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-[11px] font-medium text-white transition"
+              >
+                Retry
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid={`drawer-folder-browse-${drawer.id}`}
+              onClick={() => onBrowseFiles(drawer.id)}
+              className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-[11px] text-slate-200 transition"
+            >
+              Browse
+            </button>
+            {onClearFolderError && (
+              <button
+                type="button"
+                data-testid={`drawer-folder-dismiss-${drawer.id}`}
+                aria-label={`Dismiss folder error for ${drawer.title}`}
+                onClick={() => onClearFolderError(drawer.id)}
+                className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 hover:text-white transition"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {!drawer.collapsed && (
         <div className={`px-3 pt-4 pb-3 grid ${gridColsClass}`}>

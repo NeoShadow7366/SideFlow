@@ -5,6 +5,7 @@ import type {
   MonitorMode,
   MonitorSettings,
   PanelEdge,
+  PythonSttInstallProgress,
   SideFlowElectronAPI,
 } from './ipcContract';
 
@@ -128,6 +129,27 @@ const sideflowAPI: SideFlowElectronAPI = {
   runWorkspaceDiagnostics: () => ipcRenderer.invoke('run-workspace-diagnostics'),
   getLocalSttStatus: () => ipcRenderer.invoke('get-local-stt-status'),
   installLocalPythonStt: () => ipcRenderer.invoke('install-local-python-stt'),
+  cancelLocalPythonStt: () => ipcRenderer.invoke('cancel-local-python-stt'),
+  onInstallPythonSttProgress: (
+    callback: (progress: PythonSttInstallProgress) => void
+  ) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      progress: PythonSttInstallProgress
+    ) => callback(progress);
+    ipcRenderer.on('python-stt-install-progress', listener);
+    return () => ipcRenderer.removeListener('python-stt-install-progress', listener);
+  },
+  onOpenOnboardingWizard: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('open-onboarding-wizard', listener);
+    return () => ipcRenderer.removeListener('open-onboarding-wizard', listener);
+  },
+  onOpenCommandPalette: (callback: () => void) => {
+    const listener = () => callback();
+    ipcRenderer.on('open-command-palette', listener);
+    return () => ipcRenderer.removeListener('open-command-palette', listener);
+  },
   warmupLocalStt: (payload) => ipcRenderer.invoke('warmup-local-stt', payload),
   transcribeAudioLocal: (payload) => ipcRenderer.invoke('transcribe-audio-local', payload),
   getAutoLaunch: () => ipcRenderer.invoke('get-auto-launch'),

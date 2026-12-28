@@ -42,6 +42,12 @@ import {
   ChevronDown,
   ChevronRight,
   Minimize2,
+  ArrowUp,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  Move,
+  X,
 } from 'lucide-react';
 import {
   AccentColor,
@@ -85,8 +91,9 @@ import {
   hasSideflowLayoutMetadata,
   insertNodeOnEdge,
   MERMAID_TEMPLATES,
+  MermaidParseWarning,
   MermaidTemplateId,
-  parseMermaidCode,
+  parseMermaidCodeWithWarnings,
   renderFlowchartToPngData,
   spliceExistingNodeOnEdge,
 } from '../../utils/mermaid';
@@ -947,7 +954,18 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
   const [isLucidModalOpen, setIsLucidModalOpen] = useState(false);
   const [isLiveCodeOpen, setIsLiveCodeOpen] = useState(false);
   const [liveMermaidInput, setLiveMermaidInput] = useState('');
+  const [lastSyncedLiveMermaid, setLastSyncedLiveMermaid] = useState('');
   const [liveParseError, setLiveParseError] = useState<string | null>(null);
+  const [liveParseWarnings, setLiveParseWarnings] = useState<
+    MermaidParseWarning[]
+  >([]);
+  const [hasExternalCanvasUpdate, setHasExternalCanvasUpdate] =
+    useState<boolean>(false);
+  const [showLiveDrawerDirtyWarning, setShowLiveDrawerDirtyWarning] =
+    useState<boolean>(false);
+  const [openSubgraphNudgeId, setOpenSubgraphNudgeId] = useState<string | null>(
+    null
+  );
 
   // Snap-to-grid, minimap & alignment guides state
   const [snapToGrid, setSnapToGrid] = useState<boolean>(true);
@@ -955,6 +973,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     'sideflow_flow_minimap',
     true
   );
+  const [containerWidthPx, setContainerWidthPx] = useState<number>(0);
   const [viewportSize, setViewportSize] = useState<{
     width: number;
     height: number;
@@ -1106,6 +1125,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
   const flowDataRef = useRef<FlowchartState>(flowData);
   flowDataRef.current = flowData;
 
+  const sectionRef = useRef<HTMLElement | null>(null);
   const canvasWrapperRef = useRef<HTMLDivElement>(null);
   const cachedWrapperRectRef = useRef<DOMRect | null>(null);
   const draggingNodeIdRef = useRef<string | null>(null);
@@ -1136,7 +1156,14 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       : panelWidthPercent >= 45
         ? 'standard'
         : 'compact';
-  const isNarrowCompactToolbar = panelWidthPercent < 30;
+  const isNarrowCompactToolbar =
+    containerWidthPx > 0 ? containerWidthPx <= 480 : panelWidthPercent < 30;
+  const shouldDockMermaidBottom =
+    layoutMode !== 'expanded' ||
+    (containerWidthPx > 0 &&
+      containerWidthPx - (isStudioSidebarOpen ? 192 : 0) - 256 < 320);
+  const isMinimapAutoHidden =
+    viewportSize.height > 0 && viewportSize.height < 190;
 
   // Effective nodes merging committed flowData.nodes with in-flight transient drag positions
   const effectiveNodes = useMemo(() => {
@@ -1358,22 +1385,86 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     setLiveStatusAnnouncement(`Zoom ${Math.round(roundedZoom * 100)}%`);
   }, []);
 
-  // Keep live Mermaid code drawer in sync when non-drag flowData changes on canvas
-  useEffect(() => {
-    if (isLiveCodeOpen && !dragNodePositions) {
-      setLiveMermaidInput(generateMermaidCode(flowData));
-      setLiveParseError(null);
-    }
-  }, [flowData, isLiveCodeOpen, dragNodePositions]);
+  const wasLiveCodeOpenRef = useRef<boolean>(false);
 
-  // Measure Flowchart viewport dimensions for accurate Minimap camera frame
+  // Keep live Mermaid code drawer in sync when non-drag flowData changes on canvas,
+  // while preserving dirty unapplied user edits with a non-destructive reload prompt.
+  useEffect(() => {
+    if (!isLiveCodeOpen) {
+      wasLiveCodeOpenRef.current = false;
+      return;
+    }
+    if (dragNodePositions) return;
+
+    const generated = generateMermaidCode(flowData);
+    if (!wasLiveCodeOpenRef.current) {
+      wasLiveCodeOpenRef.current = true;
+      setLiveMermaidInput(generated);
+      setLastSyncedLiveMermaid(generated);
+      setLiveParseError(null);
+      setLiveParseWarnings([]);
+      setHasExternalCanvasUpdate(false);
+      setShowLiveDrawerDirtyWarning(false);
+      return;
+    }
+
+    if (generated !== lastSyncedLiveMermaid) {
+      if (liveMermaidInput !== lastSyncedLiveMermaid) {
+        setHasExternalCanvasUpdate(true);
+      } else {
+        setLiveMermaidInput(generated);
+        setLastSyncedLiveMermaid(generated);
+        setLiveParseError(null);
+        setLiveParseWarnings([]);
+        setHasExternalCanvasUpdate(false);
+      }
+    }
+  }, [
+    flowData,
+    isLiveCodeOpen,
+    dragNodePositions,
+    lastSyncedLiveMermaid,
+    liveMermaidInput,
+  ]);
+
+  // Measure #tab-flowchart container width for container-width toolbar collapse & drawer stacking
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el) return;
+
+    const syncWidth = (entries?: ResizeObserverEntry[]) => {
+      const entryW = entries?.[0]?.contentRect?.width;
+      const w =
+        typeof entryW === 'number' && entryW > 0
+          ? Math.round(entryW)
+          : el.clientWidth || Math.round(el.getBoundingClientRect().width);
+      if (w > 0) {
+        setContainerWidthPx((prev) => (prev === w ? prev : w));
+      }
+    };
+
+    syncWidth();
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver((entries) => syncWidth(entries));
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+    const onResize = () => syncWidth();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Measure Flowchart viewport dimensions for accurate Minimap camera frame & height auto-hide
   useEffect(() => {
     const el = canvasWrapperRef.current;
     if (!el) return;
 
-    const syncSize = () => {
-      const w = el.clientWidth;
-      const h = el.clientHeight;
+    const syncSize = (entries?: ResizeObserverEntry[]) => {
+      const rect = entries?.[0]?.contentRect;
+      const w =
+        rect && rect.width > 0 ? Math.round(rect.width) : el.clientWidth;
+      const h =
+        rect && rect.height > 0 ? Math.round(rect.height) : el.clientHeight;
       if (w > 0 && h > 0) {
         setViewportSize((prev) =>
           prev.width === w && prev.height === h ? prev : { width: w, height: h }
@@ -1383,13 +1474,41 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
 
     syncSize();
     if (typeof ResizeObserver !== 'undefined') {
-      const observer = new ResizeObserver(syncSize);
+      const observer = new ResizeObserver((entries) => syncSize(entries));
       observer.observe(el);
       return () => observer.disconnect();
     }
-    window.addEventListener('resize', syncSize);
-    return () => window.removeEventListener('resize', syncSize);
+    const onResize = () => syncSize();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
   }, []);
+
+  const panCanvasBy = useCallback((dx: number, dy: number) => {
+    const next = { x: panRef.current.x + dx, y: panRef.current.y + dy };
+    panRef.current = next;
+    setPanOffset(next);
+    setLiveStatusAnnouncement(`Panned canvas to (${next.x}, ${next.y})`);
+  }, []);
+
+  const nudgeSubgraphBy = useCallback(
+    (subgraphId: string, dx: number, dy: number) => {
+      const sg = (flowDataRef.current.subgraphs || []).find(
+        (s) => s.id === subgraphId
+      );
+      if (!sg) return;
+      const memberSet = new Set(sg.nodeIds);
+      commitFlowUpdate((prev) => ({
+        ...prev,
+        nodes: prev.nodes.map((n) =>
+          memberSet.has(n.id) ? { ...n, x: n.x + dx, y: n.y + dy } : n
+        ),
+      }));
+      setLiveStatusAnnouncement(
+        `Moved subgraph ${sg.title} by (${dx >= 0 ? `+${dx}` : dx}, ${dy >= 0 ? `+${dy}` : dy})`
+      );
+    },
+    [commitFlowUpdate]
+  );
 
   const allocateUniqueNodeId = (existingNodes: FlowNode[]): string => {
     const existingIds = new Set(existingNodes.map((n) => n.id));
@@ -3496,6 +3615,31 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
   ) => {
     if (editingNodeId === node.id || e.target !== e.currentTarget) return;
 
+    // Ctrl+Arrow (Shift+Ctrl+Arrow = 120px) pans canvas viewport from focused node
+    if (
+      (e.ctrlKey || e.metaKey) &&
+      !e.altKey &&
+      ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)
+    ) {
+      const panStep = e.shiftKey ? 120 : 40;
+      const dx =
+        e.key === 'ArrowLeft'
+          ? panStep
+          : e.key === 'ArrowRight'
+            ? -panStep
+            : 0;
+      const dy =
+        e.key === 'ArrowUp'
+          ? panStep
+          : e.key === 'ArrowDown'
+            ? -panStep
+            : 0;
+      e.preventDefault();
+      e.stopPropagation();
+      panCanvasBy(dx, dy);
+      return;
+    }
+
     // Alt+Shift+Enter spawns a connected sibling step sharing the same parent
     if (
       e.key === 'Enter' &&
@@ -3552,7 +3696,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         const target = visible[nextIdx];
         if (target) {
           setSelectedNodeId(target.id);
-          setSelectedNodeIds([target.id]);
+          if (!e.shiftKey) {
+            setSelectedNodeIds([target.id]);
+          }
           nodeElementRefs.current.get(target.id)?.focus();
         }
       }
@@ -3597,6 +3743,22 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         ),
       }));
       setLiveStatusAnnouncement(`Moved ${node.text} to (${nextX}, ${nextY})`);
+      return;
+    }
+
+    if (e.key === ' ' && e.shiftKey) {
+      e.preventDefault();
+      const curr = selectedNodeIdsRef.current;
+      const nextSelection = curr.includes(node.id)
+        ? curr.filter((id) => id !== node.id)
+        : [...curr, node.id];
+      setSelectedNodeIds(nextSelection);
+      setSelectedNodeId(
+        nextSelection.length > 0
+          ? nextSelection[nextSelection.length - 1]
+          : null
+      );
+      setLiveStatusAnnouncement(`${nextSelection.length} nodes selected`);
       return;
     }
 
@@ -3685,7 +3847,11 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
   };
 
   const handleApplyLiveMermaid = () => {
-    const parsed = parseMermaidCode(liveMermaidInput, flowData.nodes);
+    const { state: parsed, warnings } = parseMermaidCodeWithWarnings(
+      liveMermaidInput,
+      flowData.nodes
+    );
+    setLiveParseWarnings(warnings);
     if (!parsed) {
       setLiveParseError(
         'Could not parse Mermaid code. Include at least one valid node or edge.'
@@ -3693,17 +3859,50 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       return;
     }
     setLiveParseError(null);
-    commitFlowUpdate({
+    const nextFlow: FlowchartState = {
       ...parsed,
       nodes: hasSideflowLayoutMetadata(liveMermaidInput)
         ? parsed.nodes
         : computeDagLayout(parsed),
-    });
+    };
+    const nextSynced = generateMermaidCode(nextFlow);
+    setLastSyncedLiveMermaid(nextSynced);
+    setLiveMermaidInput(nextSynced);
+    setHasExternalCanvasUpdate(false);
+    setShowLiveDrawerDirtyWarning(false);
+    commitFlowUpdate(nextFlow);
     onNotify(
       'Synced Live Mermaid Code',
       'check',
       `${parsed.nodes.length} nodes • ${parsed.edges.length} links`
     );
+  };
+
+  const handleReloadLiveMermaidFromCanvas = () => {
+    const generated = generateMermaidCode(flowData);
+    setLiveMermaidInput(generated);
+    setLastSyncedLiveMermaid(generated);
+    setLiveParseError(null);
+    setLiveParseWarnings([]);
+    setHasExternalCanvasUpdate(false);
+    setShowLiveDrawerDirtyWarning(false);
+  };
+
+  const requestCloseLiveMermaidDrawer = () => {
+    if (liveMermaidInput !== lastSyncedLiveMermaid) {
+      setShowLiveDrawerDirtyWarning(true);
+      return;
+    }
+    setShowLiveDrawerDirtyWarning(false);
+    setIsLiveCodeOpen(false);
+  };
+
+  const handleToggleLiveMermaidDrawer = () => {
+    if (!isLiveCodeOpen) {
+      setIsLiveCodeOpen(true);
+      return;
+    }
+    requestCloseLiveMermaidDrawer();
   };
 
   const handleResetDemo = () => {
@@ -3991,6 +4190,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
 
   return (
     <section
+      ref={sectionRef}
       id="tab-flowchart"
       data-layout-mode={layoutMode}
       data-panel-width-percent={panelWidthPercent}
@@ -4173,7 +4373,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setIsLiveCodeOpen((prev) => !prev)}
+            onClick={handleToggleLiveMermaidDrawer}
             aria-label="Toggle Live Mermaid Editor"
             aria-pressed={isLiveCodeOpen}
             title="Toggle Live Mermaid Code Drawer"
@@ -4735,7 +4935,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           <aside
             data-testid="flow-studio-sidebar"
             aria-label="Flowchart Studio Palette & Inspector"
-            className="w-56 border-r border-slate-800/90 bg-slate-950/90 p-3 flex flex-col gap-3 overflow-y-auto shrink-0 text-xs"
+            className="w-48 border-r border-slate-800/90 bg-slate-950/90 p-3 flex flex-col gap-3 overflow-y-auto shrink-0 text-xs"
           >
             <div>
               <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1.5 flex items-center justify-between">
@@ -4949,6 +5149,39 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           ref={canvasWrapperRef}
           id="flow-canvas-wrapper"
           tabIndex={-1}
+          onKeyDown={(e) => {
+            const target = e.target as HTMLElement | null;
+            const isEditable =
+              target &&
+              (target.tagName === 'INPUT' ||
+                target.tagName === 'TEXTAREA' ||
+                target.tagName === 'SELECT' ||
+                target.isContentEditable);
+            if (isEditable) return;
+            if (
+              (e.ctrlKey || e.metaKey) &&
+              !e.altKey &&
+              ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(
+                e.key
+              )
+            ) {
+              const panStep = e.shiftKey ? 120 : 40;
+              const dx =
+                e.key === 'ArrowLeft'
+                  ? panStep
+                  : e.key === 'ArrowRight'
+                    ? -panStep
+                    : 0;
+              const dy =
+                e.key === 'ArrowUp'
+                  ? panStep
+                  : e.key === 'ArrowDown'
+                    ? -panStep
+                    : 0;
+              e.preventDefault();
+              panCanvasBy(dx, dy);
+            }
+          }}
           onWheel={handleCanvasWheel}
           onDragOver={(e) => {
             if (
@@ -5170,13 +5403,62 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             </div>
           )}
 
-          {/* Floating Bottom-Right Viewport HUD (Zoom / Fit / Snap-to-Grid) */}
+          {/* Floating Bottom-Right Viewport HUD (Pan / Zoom / Fit / Snap-to-Grid / Minimap) */}
           <div
             data-testid="flow-canvas-hud"
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
             className="absolute bottom-3 right-3 z-30 flex items-center gap-1 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-xl p-1 shadow-xl"
           >
+            <div
+              role="group"
+              aria-label="Canvas Pan Controls"
+              className="flex items-center gap-0.5"
+            >
+              <button
+                type="button"
+                data-testid="pan-left-btn"
+                onClick={() => panCanvasBy(40, 0)}
+                aria-label="Pan Canvas Left"
+                title="Pan Left (Ctrl+ArrowLeft)"
+                className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
+              >
+                <ArrowLeft className="w-3 h-3" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                data-testid="pan-up-btn"
+                onClick={() => panCanvasBy(0, 40)}
+                aria-label="Pan Canvas Up"
+                title="Pan Up (Ctrl+ArrowUp)"
+                className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
+              >
+                <ArrowUp className="w-3 h-3" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                data-testid="pan-down-btn"
+                onClick={() => panCanvasBy(0, -40)}
+                aria-label="Pan Canvas Down"
+                title="Pan Down (Ctrl+ArrowDown)"
+                className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
+              >
+                <ArrowDown className="w-3 h-3" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                data-testid="pan-right-btn"
+                onClick={() => panCanvasBy(-40, 0)}
+                aria-label="Pan Canvas Right"
+                title="Pan Right (Ctrl+ArrowRight)"
+                className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
+              >
+                <ArrowRight className="w-3 h-3" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="h-3.5 w-px bg-slate-700/80 mx-0.5" />
+
             <div
               role="group"
               aria-label="Canvas Zoom Controls"
@@ -5244,11 +5526,17 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               type="button"
               data-testid="toggle-flow-minimap-btn"
               aria-label="Flowchart Minimap"
-              aria-pressed={showMinimap}
+              aria-pressed={isMinimapAutoHidden ? false : showMinimap}
+              disabled={isMinimapAutoHidden}
+              data-auto-hidden={isMinimapAutoHidden ? 'true' : 'false'}
               onClick={() => setShowMinimap((prev) => !prev)}
-              title="Toggle Interactive Flowchart Minimap Radar"
-              className={`w-6 h-6 flex items-center justify-center rounded-lg transition ${
-                showMinimap
+              title={
+                isMinimapAutoHidden
+                  ? 'Minimap auto-hidden below 190px canvas height'
+                  : 'Toggle Interactive Flowchart Minimap Radar'
+              }
+              className={`w-6 h-6 flex items-center justify-center rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed ${
+                !isMinimapAutoHidden && showMinimap
                   ? 'bg-indigo-600/30 border border-indigo-500/50 text-indigo-300'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
               }`}
@@ -5605,7 +5893,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                       <button
                         type="button"
                         data-testid={`subgraph-title-${bounds.id}`}
-                        aria-label={`Subgraph ${bounds.title} (press F2 or double-click to rename)`}
+                        aria-label={`Subgraph ${bounds.title} (press F2 to rename, Arrow keys to move)`}
                         onDoubleClick={(e) => {
                           e.stopPropagation();
                           setEditingSubgraphId(bounds.id);
@@ -5617,15 +5905,125 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                             e.stopPropagation();
                             setEditingSubgraphId(bounds.id);
                             setEditingSubgraphTitle(bounds.title);
+                            return;
+                          }
+                          if (
+                            [
+                              'ArrowUp',
+                              'ArrowDown',
+                              'ArrowLeft',
+                              'ArrowRight',
+                            ].includes(e.key)
+                          ) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const step = e.shiftKey ? 24 : 8;
+                            const dx =
+                              e.key === 'ArrowRight'
+                                ? step
+                                : e.key === 'ArrowLeft'
+                                  ? -step
+                                  : 0;
+                            const dy =
+                              e.key === 'ArrowDown'
+                                ? step
+                                : e.key === 'ArrowUp'
+                                  ? -step
+                                  : 0;
+                            nudgeSubgraphBy(bounds.id, dx, dy);
                           }
                         }}
-                        title="Double-click or press F2 to rename subgraph • Drag header to move group"
+                        title="Double-click or press F2 to rename • Arrow keys (Shift+Arrow = 24px) or Drag header to move"
                         className="min-h-[24px] px-1 rounded text-left text-[10px] font-semibold uppercase tracking-wider text-indigo-300/90 hover:text-indigo-200 truncate"
                       >
                         {bounds.title}
                       </button>
                     )}
                     <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid={`subgraph-nudge-toggle-${bounds.id}`}
+                        aria-label={`Nudge position of subgraph ${bounds.title}`}
+                        aria-expanded={openSubgraphNudgeId === bounds.id}
+                        title="Move subgraph position by 8px steps"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenSubgraphNudgeId((prev) =>
+                            prev === bounds.id ? null : bounds.id
+                          );
+                        }}
+                        className={`w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded transition ${
+                          openSubgraphNudgeId === bounds.id
+                            ? 'bg-indigo-600/40 text-indigo-100'
+                            : 'hover:bg-slate-800 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Move className="w-3 h-3" aria-hidden="true" />
+                      </button>
+                      {openSubgraphNudgeId === bounds.id && (
+                        <div
+                          role="group"
+                          aria-label={`Move subgraph ${bounds.title}`}
+                          className="flex items-center gap-0.5 bg-slate-950/90 border border-slate-700 rounded-lg p-0.5"
+                        >
+                          <button
+                            type="button"
+                            data-testid={`subgraph-nudge-left-${bounds.id}`}
+                            aria-label={`Move subgraph ${bounds.title} left`}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              nudgeSubgraphBy(bounds.id, -8, 0);
+                            }}
+                            className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-200"
+                          >
+                            <ArrowLeft className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`subgraph-nudge-up-${bounds.id}`}
+                            aria-label={`Move subgraph ${bounds.title} up`}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              nudgeSubgraphBy(bounds.id, 0, -8);
+                            }}
+                            className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-200"
+                          >
+                            <ArrowUp className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`subgraph-nudge-down-${bounds.id}`}
+                            aria-label={`Move subgraph ${bounds.title} down`}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              nudgeSubgraphBy(bounds.id, 0, 8);
+                            }}
+                            className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-200"
+                          >
+                            <ArrowDown className="w-3 h-3" aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`subgraph-nudge-right-${bounds.id}`}
+                            aria-label={`Move subgraph ${bounds.title} right`}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              nudgeSubgraphBy(bounds.id, 8, 0);
+                            }}
+                            className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-200"
+                          >
+                            <ArrowRight
+                              className="w-3 h-3"
+                              aria-hidden="true"
+                            />
+                          </button>
+                        </div>
+                      )}
                       <div
                         role="group"
                         aria-label={`Color theme for subgraph ${bounds.title}`}
@@ -6772,7 +7170,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         <button
                           key={`port-${node.id}-${dir}`}
                           type="button"
-                          tabIndex={-1}
+                          tabIndex={isSelected ? 0 : -1}
                           data-testid={`quick-add-${dir}-${node.id}`}
                           aria-label={`Quick add ${dir} from ${node.text}`}
                           title={title}
@@ -6890,27 +7288,26 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                       </div>
                     )}
 
-                    <button
-                      type="button"
-                      tabIndex={
-                        isSelected && selectedNodeIds.length <= 1 ? 0 : -1
-                      }
-                      aria-label={`Cycle color for ${node.text}`}
-                      title="Cycle node accent color (Mermaid style)"
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onDoubleClick={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleCycleNodeColor(node.id);
-                      }}
-                      className={`absolute -top-2.5 -left-2.5 w-6 h-6 rounded-full bg-slate-800 border border-slate-600 text-slate-200 hover:text-indigo-300 flex items-center justify-center shadow z-20 transition-opacity ${
-                        isSelected && selectedNodeIds.length <= 1
-                          ? 'opacity-95'
-                          : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100'
-                      }`}
-                    >
-                      <Palette className="w-3 h-3" aria-hidden="true" />
-                    </button>
+                    {(!isSelected ||
+                      selectedNodeIds.length > 1 ||
+                      connectMode ||
+                      compartmentNodeId === node.id) && (
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label={`Cycle color for ${node.text}`}
+                        title="Cycle node accent color (Mermaid style)"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCycleNodeColor(node.id);
+                        }}
+                        className="absolute -top-2.5 -left-2.5 w-6 h-6 rounded-full bg-slate-800 border border-slate-600 text-slate-200 hover:text-indigo-300 flex items-center justify-center shadow z-20 transition-opacity opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100"
+                      >
+                        <Palette className="w-3 h-3" aria-hidden="true" />
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -7187,22 +7584,169 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           </div>
         </div>
 
-        {/* Collapsible Live Mermaid Code Split-Drawer (Docks side-by-side when in Expanded mode) */}
-        {isLiveCodeOpen && layoutMode === 'expanded' && (
+        {/* Collapsible Live Mermaid Code Split-Drawer (Docks side-by-side when Expanded & >= 320px canvas remains) */}
+        {isLiveCodeOpen && !shouldDockMermaidBottom && (
           <div
             id="live-mermaid-drawer"
             data-testid="live-mermaid-drawer"
             aria-label="Live Mermaid Code Drawer"
-            className="w-80 border-l border-slate-800 bg-slate-950/95 p-3 flex flex-col gap-2 shrink-0"
+            className="w-64 border-l border-slate-800 bg-slate-950/95 p-3 flex flex-col gap-2 shrink-0"
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5 truncate">
                 <Code2
-                  className="w-3.5 h-3.5 text-emerald-400"
+                  className="w-3.5 h-3.5 text-emerald-400 shrink-0"
                   aria-hidden="true"
                 />
-                Live Mermaid Syntax
+                <span className="truncate">Live Mermaid</span>
               </span>
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleApplyLiveMermaid}
+                  className="min-h-[26px] px-2 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-semibold flex items-center gap-1 transition"
+                >
+                  <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                  <span>Apply &amp; Layout</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="close-live-mermaid-drawer-btn"
+                  aria-label="Close Live Mermaid Drawer"
+                  onClick={requestCloseLiveMermaidDrawer}
+                  className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            {hasExternalCanvasUpdate && (
+              <div
+                data-testid="live-mermaid-canvas-changed-banner"
+                role="status"
+                className="rounded-lg bg-indigo-950/70 border border-indigo-400/50 px-2 py-1.5 text-[10px] text-indigo-100 flex items-center justify-between gap-1.5"
+              >
+                <button
+                  type="button"
+                  onClick={handleReloadLiveMermaidFromCanvas}
+                  className="text-left font-medium underline hover:text-white"
+                >
+                  Canvas changed — Reload from Canvas
+                </button>
+              </div>
+            )}
+            {showLiveDrawerDirtyWarning && (
+              <div
+                data-testid="live-mermaid-dirty-warning"
+                role="alert"
+                className="rounded-lg bg-amber-950/70 border border-amber-500/50 px-2 py-1.5 text-[10px] text-amber-100 space-y-1.5"
+              >
+                <div className="font-medium">
+                  Unapplied Mermaid edits. Discard changes?
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowLiveDrawerDirtyWarning(false)}
+                    className="min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-slate-100"
+                  >
+                    Keep Editing
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowLiveDrawerDirtyWarning(false);
+                      setIsLiveCodeOpen(false);
+                    }}
+                    className="min-h-[24px] px-2 py-0.5 rounded bg-rose-700 hover:bg-rose-600 text-white font-semibold"
+                  >
+                    Discard Changes
+                  </button>
+                </div>
+              </div>
+            )}
+            <textarea
+              aria-label="Live Mermaid Code Input"
+              aria-invalid={Boolean(liveParseError)}
+              aria-describedby={
+                [
+                  liveParseError ? 'live-mermaid-error' : null,
+                  liveParseWarnings.length > 0 ? 'live-mermaid-warnings' : null,
+                ]
+                  .filter(Boolean)
+                  .join(' ') || undefined
+              }
+              value={liveMermaidInput}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setLiveMermaidInput(nextVal);
+                if (liveParseError) setLiveParseError(null);
+                if (showLiveDrawerDirtyWarning) {
+                  setShowLiveDrawerDirtyWarning(false);
+                }
+                setLiveParseWarnings(
+                  nextVal.trim()
+                    ? parseMermaidCodeWithWarnings(nextVal, flowData.nodes)
+                        .warnings
+                    : []
+                );
+              }}
+              className="flex-1 w-full bg-slate-900 border border-slate-500/80 rounded-xl p-2.5 font-mono text-[11px] text-emerald-300 placeholder-slate-400 focus:outline-none focus:border-indigo-500 resize-none"
+            />
+            {liveParseError && (
+              <p
+                id="live-mermaid-error"
+                role="alert"
+                className="text-[11px] text-rose-400"
+              >
+                {liveParseError}
+              </p>
+            )}
+            {liveParseWarnings.length > 0 && (
+              <div
+                id="live-mermaid-warnings"
+                data-testid="live-mermaid-warnings"
+                role="status"
+                className="text-[10px] text-amber-200 bg-amber-950/45 border border-amber-500/40 rounded-lg px-2 py-1 space-y-0.5 max-h-20 overflow-y-auto"
+              >
+                <div className="font-semibold text-amber-300">
+                  Skipped {liveParseWarnings.length} unrecognized line
+                  {liveParseWarnings.length === 1 ? '' : 's'}:
+                </div>
+                {liveParseWarnings.slice(0, 4).map((w) => (
+                  <div
+                    key={`${w.lineNumber}-${w.lineText}`}
+                    className="font-mono truncate"
+                  >
+                    Line {w.lineNumber}: {w.reason}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Collapsible Live Mermaid Code Split-Drawer (When Compact/Standard or canvas width < 320px) */}
+      {isLiveCodeOpen && shouldDockMermaidBottom && (
+        <div
+          id="live-mermaid-drawer"
+          data-testid="live-mermaid-drawer"
+          aria-label="Live Mermaid Code Drawer"
+          className="h-32 border-t border-slate-800 bg-slate-950/95 p-2.5 flex flex-col gap-1.5 overflow-y-auto shrink-0"
+        >
+          <div className="flex items-center justify-between gap-2 shrink-0">
+            <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5 truncate">
+              <Code2
+                className="w-3.5 h-3.5 text-emerald-400 shrink-0"
+                aria-hidden="true"
+              />
+              <span className="truncate">
+                Live Mermaid Syntax (flowchart, stateDiagram-v2,
+                sequenceDiagram, classDiagram, erDiagram)
+              </span>
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={handleApplyLiveMermaid}
@@ -7211,64 +7755,119 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 <RefreshCw className="w-3 h-3" aria-hidden="true" />
                 <span>Apply &amp; Layout</span>
               </button>
+              <button
+                type="button"
+                data-testid="close-live-mermaid-drawer-btn"
+                aria-label="Close Live Mermaid Drawer"
+                onClick={requestCloseLiveMermaidDrawer}
+                className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
             </div>
-            <textarea
-              aria-label="Live Mermaid Code Input"
-              value={liveMermaidInput}
-              onChange={(e) => {
-                setLiveMermaidInput(e.target.value);
-                if (liveParseError) setLiveParseError(null);
-              }}
-              className="flex-1 w-full bg-slate-900 border border-slate-500/80 rounded-xl p-2.5 font-mono text-[11px] text-emerald-300 placeholder-slate-400 focus:outline-none focus:border-indigo-500 resize-none"
-            />
-            {liveParseError && (
-              <p role="alert" className="text-[11px] text-rose-400">
-                {liveParseError}
-              </p>
-            )}
           </div>
-        )}
-      </div>
-
-      {/* Bottom Collapsible Live Mermaid Code Split-Drawer (When not in Expanded mode) */}
-      {isLiveCodeOpen && layoutMode !== 'expanded' && (
-        <div
-          id="live-mermaid-drawer"
-          data-testid="live-mermaid-drawer"
-          aria-label="Live Mermaid Code Drawer"
-          className="border-t border-slate-800 bg-slate-950/95 p-3 space-y-2"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
-              <Code2
-                className="w-3.5 h-3.5 text-emerald-400"
-                aria-hidden="true"
-              />
-              Live Mermaid Syntax (flowchart, stateDiagram-v2, sequenceDiagram,
-              classDiagram, erDiagram)
-            </span>
-            <button
-              type="button"
-              onClick={handleApplyLiveMermaid}
-              className="min-h-[26px] px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-semibold flex items-center gap-1 transition"
+          {hasExternalCanvasUpdate && (
+            <div
+              data-testid="live-mermaid-canvas-changed-banner"
+              role="status"
+              className="rounded-lg bg-indigo-950/70 border border-indigo-400/50 px-2 py-1 text-[10px] text-indigo-100 flex items-center justify-between gap-1.5 shrink-0"
             >
-              <RefreshCw className="w-3 h-3" aria-hidden="true" />
-              <span>Apply &amp; Layout</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={handleReloadLiveMermaidFromCanvas}
+                className="text-left font-medium underline hover:text-white"
+              >
+                Canvas changed — Reload from Canvas
+              </button>
+            </div>
+          )}
+          {showLiveDrawerDirtyWarning && (
+            <div
+              data-testid="live-mermaid-dirty-warning"
+              role="alert"
+              className="rounded-lg bg-amber-950/70 border border-amber-500/50 px-2 py-1 text-[10px] text-amber-100 flex flex-wrap items-center justify-between gap-2 shrink-0"
+            >
+              <span className="font-medium">
+                Unapplied Mermaid edits. Discard changes?
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowLiveDrawerDirtyWarning(false)}
+                  className="min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-slate-100"
+                >
+                  Keep Editing
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowLiveDrawerDirtyWarning(false);
+                    setIsLiveCodeOpen(false);
+                  }}
+                  className="min-h-[24px] px-2 py-0.5 rounded bg-rose-700 hover:bg-rose-600 text-white font-semibold"
+                >
+                  Discard Changes
+                </button>
+              </div>
+            </div>
+          )}
           <textarea
             aria-label="Live Mermaid Code Input"
+            aria-invalid={Boolean(liveParseError)}
+            aria-describedby={
+              [
+                liveParseError ? 'live-mermaid-error' : null,
+                liveParseWarnings.length > 0 ? 'live-mermaid-warnings' : null,
+              ]
+                .filter(Boolean)
+                .join(' ') || undefined
+            }
             value={liveMermaidInput}
             onChange={(e) => {
-              setLiveMermaidInput(e.target.value);
+              const nextVal = e.target.value;
+              setLiveMermaidInput(nextVal);
               if (liveParseError) setLiveParseError(null);
+              if (showLiveDrawerDirtyWarning) {
+                setShowLiveDrawerDirtyWarning(false);
+              }
+              setLiveParseWarnings(
+                nextVal.trim()
+                  ? parseMermaidCodeWithWarnings(nextVal, flowData.nodes)
+                      .warnings
+                  : []
+              );
             }}
-            className="w-full h-28 bg-slate-900 border border-slate-500/80 rounded-xl p-2.5 font-mono text-[11px] text-emerald-300 placeholder-slate-400 focus:outline-none focus:border-indigo-500"
+            className="flex-1 min-h-[44px] w-full bg-slate-900 border border-slate-500/80 rounded-xl p-2 font-mono text-[11px] text-emerald-300 placeholder-slate-400 focus:outline-none focus:border-indigo-500 resize-none"
           />
           {liveParseError && (
-            <p role="alert" className="text-[11px] text-rose-400">
+            <p
+              id="live-mermaid-error"
+              role="alert"
+              className="text-[11px] text-rose-400 shrink-0"
+            >
               {liveParseError}
             </p>
+          )}
+          {liveParseWarnings.length > 0 && (
+            <div
+              id="live-mermaid-warnings"
+              data-testid="live-mermaid-warnings"
+              role="status"
+              className="text-[10px] text-amber-200 bg-amber-950/45 border border-amber-500/40 rounded-lg px-2 py-1 space-y-0.5 shrink-0"
+            >
+              <div className="font-semibold text-amber-300">
+                Skipped {liveParseWarnings.length} unrecognized line
+                {liveParseWarnings.length === 1 ? '' : 's'}:
+              </div>
+              {liveParseWarnings.slice(0, 4).map((w) => (
+                <div
+                  key={`${w.lineNumber}-${w.lineText}`}
+                  className="font-mono truncate"
+                >
+                  Line {w.lineNumber}: {w.reason}
+                </div>
+              ))}
+            </div>
           )}
         </div>
       )}

@@ -22,20 +22,33 @@ export const ElectronModal: React.FC<ElectronModalProps> = ({
       } else {
         const temp = document.createElement('textarea');
         temp.value = ELECTRON_WRAPPER_CODE;
+        temp.setAttribute('readonly', '');
+        temp.style.position = 'fixed';
+        temp.style.opacity = '0';
         document.body.appendChild(temp);
         temp.select();
-        document.execCommand('copy');
+        const copied = document.execCommand('copy');
         temp.remove();
+        if (!copied) {
+          throw new Error('Clipboard copy command was rejected');
+        }
       }
-    } catch {
-      // ignore
+      onNotify(
+        'Copied Electron main.ts',
+        'check',
+        'Ready for native System Tray deployment',
+        { variant: 'success' }
+      );
+    } catch (err) {
+      onNotify(
+        'Clipboard Copy Failed',
+        'zap',
+        err instanceof Error && err.message
+          ? err.message
+          : 'Unable to copy Electron main.ts to clipboard',
+        { variant: 'error' }
+      );
     }
-    onNotify(
-      'Copied Electron main.ts',
-      'check',
-      'Ready for native System Tray deployment',
-      { variant: 'success' }
-    );
   };
 
   return (
@@ -89,20 +102,25 @@ export const ElectronModal: React.FC<ElectronModalProps> = ({
         </p>
       </div>
 
-      <div className="relative flex-1 overflow-hidden flex flex-col">
-        <button
-          type="button"
-          onClick={handleCopyCode}
-          className="absolute top-2.5 right-2.5 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs flex items-center gap-1 z-10"
-        >
-          <Copy className="w-3 h-3" aria-hidden="true" /> Copy main.ts
-        </button>
+      <div className="flex-1 min-h-0 overflow-hidden flex flex-col bg-slate-950 border border-slate-800 rounded-xl">
+        <div className="px-3 py-2 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+          <span className="text-[11px] font-mono text-slate-300 truncate">
+            electron/main.ts
+          </span>
+          <button
+            type="button"
+            onClick={handleCopyCode}
+            className="min-h-[28px] px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs flex items-center gap-1 shrink-0 transition"
+          >
+            <Copy className="w-3 h-3" aria-hidden="true" /> Copy main.ts
+          </button>
+        </div>
         <pre
           id="electron-code-block"
           tabIndex={0}
           role="region"
           aria-label="Electron main.ts wrapper source code"
-          className="flex-1 overflow-y-auto bg-slate-950 border border-slate-800 rounded-xl p-4 font-mono text-[11px] text-sky-200 select-text leading-relaxed"
+          className="flex-1 overflow-auto bg-slate-950 p-4 font-mono text-[11px] text-sky-200 select-text leading-relaxed"
         >
           {ELECTRON_WRAPPER_CODE}
         </pre>

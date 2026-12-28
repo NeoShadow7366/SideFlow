@@ -170,9 +170,9 @@ function pickKey(
  * Validates and normalizes BOTH manual workspace JSON exports (`drawers`, `notes`, `flowData`, ...)
  * AND 7-day rolling store snapshots (`sideflow_drawers`, `sideflow_notes`, `sideflow_flow`, ...).
  */
-export function normalizeWorkspaceBackupPayload(
+export function normalizeWorkspaceBackupPayloadWithStats(
   rawInput: string | Record<string, unknown>
-): NormalizedWorkspaceBackup {
+): { normalized: NormalizedWorkspaceBackup; skippedUnsafeCommands: number } {
   let parsed: unknown;
   if (typeof rawInput === 'string') {
     if (rawInput.length > MAX_BACKUP_FILE_BYTES) {
@@ -190,6 +190,7 @@ export function normalizeWorkspaceBackupPayload(
   const obj = parsed as Record<string, unknown>;
   const out: NormalizedWorkspaceBackup = {};
   let restoredAny = false;
+  let skippedUnsafeCommands = 0;
 
   // 1. Drawers (supports empty array [])
   const rawDrawers = pickKey(obj, 'drawers', 'sideflow_drawers');
@@ -226,7 +227,13 @@ export function normalizeWorkspaceBackupPayload(
             ? { args: a.args.replace(/[\r\n\0]/g, '').trim().slice(0, 1024) }
             : {}),
         }))
-        .filter((a) => isSafeImportedCommand(a.cmd)),
+        .filter((a) => {
+          const safe = isSafeImportedCommand(a.cmd);
+          if (!safe) {
+            skippedUnsafeCommands += 1;
+          }
+          return safe;
+        }),
     }));
     restoredAny = true;
   }
@@ -499,5 +506,11 @@ export function normalizeWorkspaceBackupPayload(
     throw new Error('No SideFlow workspace keys found');
   }
 
-  return out;
+  return { normalized: out, skippedUnsafeCommands };
+}
+
+export function normalizeWorkspaceBackupPayload(
+  rawInput: string | Record<string, unknown>
+): NormalizedWorkspaceBackup {
+  return normalizeWorkspaceBackupPayloadWithStats(rawInput).normalized;
 }

@@ -1604,9 +1604,22 @@ function expandEdgeChain(expr: string): ExpandedEdgeChain {
   };
 }
 
+export interface MermaidParseWarning {
+  lineNumber: number;
+  lineText: string;
+  reason: string;
+}
+
+interface NumberedMermaidLine {
+  lineNumber: number;
+  text: string;
+  rawText: string;
+}
+
 function parseStateDiagramCode(
-  lines: string[],
-  existingById: Map<string, FlowNode>
+  lines: NumberedMermaidLine[],
+  existingById: Map<string, FlowNode>,
+  warnings: MermaidParseWarning[]
 ): FlowchartState | null {
   const nodesMap = new Map<string, FlowNode>();
   const edges: FlowEdge[] = [];
@@ -1654,7 +1667,7 @@ function parseStateDiagramCode(
     return cleanId;
   };
 
-  for (const line of lines) {
+  for (const { lineNumber, text: line, rawText } of lines) {
     if (/^stateDiagram(?:-v2)?\b/i.test(line)) continue;
 
     const dirMatch = line.match(/^direction\s+(TD|TB|BT|LR|RL)\b/i);
@@ -1666,7 +1679,15 @@ function parseStateDiagramCode(
 
     // End of composite state block
     if (line === '}' || /^end$/i.test(line)) {
-      subgraphStack.pop();
+      if (subgraphStack.length > 0) {
+        subgraphStack.pop();
+      } else {
+        warnings.push({
+          lineNumber,
+          lineText: rawText,
+          reason: 'Unmatched block terminator outside composite state',
+        });
+      }
       continue;
     }
 
@@ -1741,7 +1762,18 @@ function parseStateDiagramCode(
     if (stateDescMatch && !/^note\b/i.test(stateDescMatch[1])) {
       const [, stateId, desc] = stateDescMatch;
       ensureStateNode(stateId, undefined, desc.trim());
+      continue;
     }
+
+    if (/^note\s+(?:left|right)\s+of\b/i.test(line) || /^end\s+note$/i.test(line)) {
+      continue;
+    }
+
+    warnings.push({
+      lineNumber,
+      lineText: rawText,
+      reason: 'Unrecognized stateDiagram syntax',
+    });
   }
 
   if (nodesMap.size === 0) return null;
@@ -1762,8 +1794,9 @@ function parseStateDiagramCode(
 }
 
 function parseSequenceDiagramCode(
-  lines: string[],
-  existingById: Map<string, FlowNode>
+  lines: NumberedMermaidLine[],
+  existingById: Map<string, FlowNode>,
+  warnings: MermaidParseWarning[]
 ): FlowchartState | null {
   const nodesMap = new Map<string, FlowNode>();
   const edges: FlowEdge[] = [];
@@ -1794,7 +1827,7 @@ function parseSequenceDiagramCode(
     });
   };
 
-  for (const line of lines) {
+  for (const { lineNumber, text: line, rawText } of lines) {
     if (/^sequenceDiagram\b/i.test(line)) continue;
     if (
       /^(?:autonumber|activate|deactivate|note\s+|loop\b|alt\b|else\b|opt\b|par\b|rect\b|end\b)/i.test(
@@ -1840,7 +1873,14 @@ function parseSequenceDiagramCode(
         ...(style !== 'solid' ? { style } : {}),
         ...(arrow !== 'arrow' ? { arrow } : {}),
       });
+      continue;
     }
+
+    warnings.push({
+      lineNumber,
+      lineText: rawText,
+      reason: 'Unrecognized sequenceDiagram syntax',
+    });
   }
 
   if (nodesMap.size === 0) return null;
@@ -1868,8 +1908,9 @@ function inferNodeTypeFromStereotype(
 }
 
 function parseClassDiagramCode(
-  lines: string[],
-  existingById: Map<string, FlowNode>
+  lines: NumberedMermaidLine[],
+  existingById: Map<string, FlowNode>,
+  warnings: MermaidParseWarning[]
 ): FlowchartState | null {
   const nodesMap = new Map<string, FlowNode>();
   const edges: FlowEdge[] = [];
@@ -1940,7 +1981,7 @@ function parseClassDiagramCode(
     return cleanId;
   };
 
-  for (const line of lines) {
+  for (const { lineNumber, text: line, rawText } of lines) {
     if (/^classDiagram\b/i.test(line)) continue;
 
     // Inside a `class Foo { ... }` body
@@ -1966,7 +2007,15 @@ function parseClassDiagramCode(
     }
 
     if (line === '}' || /^end$/i.test(line)) {
-      subgraphStack.pop();
+      if (subgraphStack.length > 0) {
+        subgraphStack.pop();
+      } else {
+        warnings.push({
+          lineNumber,
+          lineText: rawText,
+          reason: 'Unmatched block terminator outside class/namespace',
+        });
+      }
       continue;
     }
 
@@ -2085,7 +2134,16 @@ function parseClassDiagramCode(
       } else {
         ensureClassNode(classId, { member: trimmedRhs });
       }
+      continue;
     }
+
+    if (/^note\s+/i.test(line)) continue;
+
+    warnings.push({
+      lineNumber,
+      lineText: rawText,
+      reason: 'Unrecognized classDiagram syntax',
+    });
   }
 
   if (nodesMap.size === 0) return null;
@@ -2106,8 +2164,9 @@ function parseClassDiagramCode(
 }
 
 function parseErDiagramCode(
-  lines: string[],
-  existingById: Map<string, FlowNode>
+  lines: NumberedMermaidLine[],
+  existingById: Map<string, FlowNode>,
+  warnings: MermaidParseWarning[]
 ): FlowchartState | null {
   const nodesMap = new Map<string, FlowNode>();
   const edges: FlowEdge[] = [];
@@ -2151,7 +2210,7 @@ function parseErDiagramCode(
     return cleanId;
   };
 
-  for (const line of lines) {
+  for (const { lineNumber, text: line, rawText } of lines) {
     if (/^erDiagram\b/i.test(line)) continue;
 
     if (activeEntityId !== null) {
@@ -2221,7 +2280,14 @@ function parseErDiagramCode(
       ensureEntityNode(standaloneEntityMatch[1], {
         text: standaloneEntityMatch[2],
       });
+      continue;
     }
+
+    warnings.push({
+      lineNumber,
+      lineText: rawText,
+      reason: 'Unrecognized erDiagram syntax',
+    });
   }
 
   if (nodesMap.size === 0) return null;
@@ -2236,46 +2302,67 @@ function parseErDiagramCode(
   };
 }
 
-export function parseMermaidCode(
+export function parseMermaidCodeWithWarnings(
   mermaidText: string,
   existingNodes?: FlowNode[]
-): FlowchartState | null {
+): { state: FlowchartState | null; warnings: MermaidParseWarning[] } {
   const layoutMeta = extractSideflowLayoutMetadata(mermaidText);
-  const lines = mermaidText
+  const warnings: MermaidParseWarning[] = [];
+  const lines: NumberedMermaidLine[] = mermaidText
     .split(/\r?\n/)
-    .map((l) => l.trim().replace(/;$/, '').trim())
-    .filter((l) => l && !l.startsWith('%%'));
+    .map((raw, idx) => {
+      const trimmed = raw.trim();
+      const cleaned = trimmed.replace(/;$/, '').trim();
+      return {
+        lineNumber: idx + 1,
+        text: cleaned,
+        rawText: trimmed,
+      };
+    })
+    .filter((entry) => entry.text && !entry.text.startsWith('%%'));
 
-  if (lines.length === 0) return null;
+  if (lines.length === 0) return { state: null, warnings };
 
   const existingById = new Map<string, FlowNode>(
     (existingNodes || []).map((n) => [n.id, n])
   );
 
   // Delegate State, Sequence, Class, or ER Diagram syntax to specialized parsers
-  if (/^stateDiagram(?:-v2)?\b/i.test(lines[0])) {
-    return applySideflowLayoutMetadata(
-      parseStateDiagramCode(lines, existingById),
-      layoutMeta
-    );
+  if (/^stateDiagram(?:-v2)?\b/i.test(lines[0].text)) {
+    return {
+      state: applySideflowLayoutMetadata(
+        parseStateDiagramCode(lines, existingById, warnings),
+        layoutMeta
+      ),
+      warnings,
+    };
   }
-  if (/^sequenceDiagram\b/i.test(lines[0])) {
-    return applySideflowLayoutMetadata(
-      parseSequenceDiagramCode(lines, existingById),
-      layoutMeta
-    );
+  if (/^sequenceDiagram\b/i.test(lines[0].text)) {
+    return {
+      state: applySideflowLayoutMetadata(
+        parseSequenceDiagramCode(lines, existingById, warnings),
+        layoutMeta
+      ),
+      warnings,
+    };
   }
-  if (/^classDiagram\b/i.test(lines[0])) {
-    return applySideflowLayoutMetadata(
-      parseClassDiagramCode(lines, existingById),
-      layoutMeta
-    );
+  if (/^classDiagram\b/i.test(lines[0].text)) {
+    return {
+      state: applySideflowLayoutMetadata(
+        parseClassDiagramCode(lines, existingById, warnings),
+        layoutMeta
+      ),
+      warnings,
+    };
   }
-  if (/^erDiagram\b/i.test(lines[0])) {
-    return applySideflowLayoutMetadata(
-      parseErDiagramCode(lines, existingById),
-      layoutMeta
-    );
+  if (/^erDiagram\b/i.test(lines[0].text)) {
+    return {
+      state: applySideflowLayoutMetadata(
+        parseErDiagramCode(lines, existingById, warnings),
+        layoutMeta
+      ),
+      warnings,
+    };
   }
 
   const nodesMap = new Map<string, FlowNode>();
@@ -2330,7 +2417,7 @@ export function parseMermaidCode(
     });
   };
 
-  for (const line of lines) {
+  for (const { lineNumber, text: line, rawText } of lines) {
     const headerMatch = line.match(/^(?:flowchart|graph)\s+(TD|TB|BT|LR|RL)\b/i);
     if (headerMatch) {
       const rawDir = headerMatch[1].toUpperCase();
@@ -2376,7 +2463,15 @@ export function parseMermaidCode(
 
     // Subgraph end
     if (/^end$/i.test(line)) {
-      subgraphStack.pop();
+      if (subgraphStack.length > 0) {
+        subgraphStack.pop();
+      } else {
+        warnings.push({
+          lineNumber,
+          lineText: rawText,
+          reason: 'Unmatched "end" outside subgraph block',
+        });
+      }
       continue;
     }
 
@@ -2453,6 +2548,12 @@ export function parseMermaidCode(
         }
         continue;
       }
+      warnings.push({
+        lineNumber,
+        lineText: rawText,
+        reason: 'Invalid node syntax in edge expression',
+      });
+      continue;
     }
 
     const standaloneNode = parseNodeToken(line);
@@ -2466,7 +2567,14 @@ export function parseMermaidCode(
         standaloneNode.text,
         standaloneNode.className
       );
+      continue;
     }
+
+    warnings.push({
+      lineNumber,
+      lineText: rawText,
+      reason: 'Unrecognized flowchart syntax',
+    });
   }
 
   // Apply resolved classDef / :::className / style colors to nodes
@@ -2487,23 +2595,33 @@ export function parseMermaidCode(
     }
   });
 
-  if (nodesMap.size === 0) return null;
+  if (nodesMap.size === 0) return { state: null, warnings };
 
   const nonEmptySubgraphs = Array.from(subgraphsMap.values()).filter(
     (sg) => sg.nodeIds.length > 0
   );
 
-  return applySideflowLayoutMetadata(
-    {
-      nodes: Array.from(nodesMap.values()),
-      edges,
-      ...(parsedDirection && parsedDirection !== 'TD'
-        ? { direction: parsedDirection }
-        : {}),
-      ...(nonEmptySubgraphs.length > 0 ? { subgraphs: nonEmptySubgraphs } : {}),
-    },
-    layoutMeta
-  );
+  return {
+    state: applySideflowLayoutMetadata(
+      {
+        nodes: Array.from(nodesMap.values()),
+        edges,
+        ...(parsedDirection && parsedDirection !== 'TD'
+          ? { direction: parsedDirection }
+          : {}),
+        ...(nonEmptySubgraphs.length > 0 ? { subgraphs: nonEmptySubgraphs } : {}),
+      },
+      layoutMeta
+    ),
+    warnings,
+  };
+}
+
+export function parseMermaidCode(
+  mermaidText: string,
+  existingNodes?: FlowNode[]
+): FlowchartState | null {
+  return parseMermaidCodeWithWarnings(mermaidText, existingNodes).state;
 }
 
 export function computeParallelEdgeOffsets(edges: FlowEdge[]): number[] {

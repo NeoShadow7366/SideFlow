@@ -1,5 +1,25 @@
 import { AccentColor, AppItem, DrawerSortMode } from '../types/sideflow';
 
+export const MAX_WATCHED_FOLDERS = 16;
+
+export function isUncFolderPath(dirPath: string): boolean {
+  if (!dirPath || typeof dirPath !== 'string') return false;
+  const trimmed = dirPath.trim().replace(/^["']|["']$/g, '').trim();
+  if (!trimmed) return false;
+  if (/^(\\\\|\/\/)/.test(trimmed)) return true;
+  if (/^file:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.hostname && parsed.hostname.toLowerCase() !== 'localhost') {
+        return true;
+      }
+    } catch {
+      return /^file:\/\/[^/\\]/i.test(trimmed);
+    }
+  }
+  return false;
+}
+
 export interface InferredAppMeta {
   name: string;
   icon: string;
@@ -385,38 +405,44 @@ export async function buildFolderDrawerApps(dirPath: string): Promise<AppItem[]>
   if (!cleanDir) return [];
 
   if (window.sideflow?.readDirectoryItems) {
+    let entries: Awaited<ReturnType<NonNullable<typeof window.sideflow.readDirectoryItems>>>;
     try {
-      const entries = await window.sideflow.readDirectoryItems(cleanDir);
-      if (Array.isArray(entries)) {
-        const items: AppItem[] = await Promise.all(
-          entries.map(async (entry, idx) => {
-            if (entry.isDirectory) {
-              return {
-                id: `folder-item-${Date.now()}-${idx}`,
-                name: entry.name,
-                cmd: entry.path,
-                icon: 'folder',
-                color: 'amber' as AccentColor,
-              };
-            }
-            const meta = inferAppMetaFromFilename(entry.name);
-            const customIconUrl =
-              entry.iconDataUrl || (await fetchNativeFileIcon(entry.path));
-            return {
-              id: `folder-item-${Date.now()}-${idx}`,
-              name: meta.name,
-              cmd: entry.path,
-              icon: meta.icon,
-              color: meta.color,
-              ...(customIconUrl ? { customIconUrl } : {}),
-            };
-          })
-        );
-        return items;
-      }
-    } catch {
-      // Fall through to simulated items
+      entries = await window.sideflow.readDirectoryItems(cleanDir);
+    } catch (err) {
+      const reason =
+        err instanceof Error && err.message ? err.message : String(err);
+      throw new Error(`Unable to read folder: ${reason}`);
     }
+    if (!Array.isArray(entries)) {
+      throw new Error(
+        `Unable to read folder: invalid directory response for "${cleanDir}"`
+      );
+    }
+    const items: AppItem[] = await Promise.all(
+      entries.map(async (entry, idx) => {
+        if (entry.isDirectory) {
+          return {
+            id: `folder-item-${Date.now()}-${idx}`,
+            name: entry.name,
+            cmd: entry.path,
+            icon: 'folder',
+            color: 'amber' as AccentColor,
+          };
+        }
+        const meta = inferAppMetaFromFilename(entry.name);
+        const customIconUrl =
+          entry.iconDataUrl || (await fetchNativeFileIcon(entry.path));
+        return {
+          id: `folder-item-${Date.now()}-${idx}`,
+          name: meta.name,
+          cmd: entry.path,
+          icon: meta.icon,
+          color: meta.color,
+          ...(customIconUrl ? { customIconUrl } : {}),
+        };
+      })
+    );
+    return items;
   }
 
   // Browser simulation fallback for Live Folder-View Drawers
@@ -492,7 +518,13 @@ export async function executeAppCommand(
         };
       }
       const proto = parsed.protocol.toLowerCase();
-      if (proto !== 'app:' && proto !== 'shell:') {
+      if (proto === 'shell:') {
+        return {
+          success: false,
+          error: 'Requires SideFlow Desktop App (.exe) to open OS shell folders',
+        };
+      }
+      if (proto !== 'app:') {
         const iframe = document.createElement('iframe');
         iframe.style.display = 'none';
         iframe.setAttribute('data-sideflow-uri-launch', 'true');

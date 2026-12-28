@@ -9,7 +9,12 @@ import {
   Zap,
   Users,
   Volume2,
+  HelpCircle,
+  AlertTriangle,
+  RefreshCw,
+  X,
 } from 'lucide-react';
+import type { PythonSttInstallProgress } from '../../../electron/ipcContract';
 import {
   DialogueSpeakerRole,
   LocalSttStatus,
@@ -23,12 +28,14 @@ import { useLocalStorage } from '../../hooks/useLocalStorage';
 import {
   computeRmsLevel,
   detectLocalSttCapabilities,
+  disposeWhisperWorkerNow,
   ExternalBleedState,
   getEffectiveExternalRms,
   mergeFloat32Chunks,
   mergeRecentFloat32Chunks,
   preloadLocalSttEngine,
   resampleTo16kHz,
+  resolveEffectiveModelSize,
   setWhisperProgressListener,
   shouldSuppressPrimaryMicBleed,
   transcribeAudioChunkHybrid,
@@ -172,6 +179,36 @@ registerProcessor('sideflow-pcm-processor', SideFlowPcmProcessor);
 
 const METER_WEIGHTS = [0.45, 0.75, 1.0, 0.85, 0.6, 0.4];
 
+function formatWhisperModelLabel(id: WhisperModelId): string {
+  switch (id) {
+    case 'moonshine-tiny':
+      return 'Moonshine Tiny';
+    case 'moonshine-base':
+      return 'Moonshine Base';
+    case 'tiny.en':
+      return 'Whisper Tiny.en';
+    case 'base.en':
+      return 'Whisper Base.en';
+    case 'distil-small.en':
+      return 'Distil-Small.en';
+    case 'distil-medium.en':
+      return 'Distil-Medium.en';
+    case 'small.en':
+      return 'Whisper Small.en';
+    case 'tiny':
+      return 'Whisper Tiny';
+    default:
+      return id;
+  }
+}
+
+interface SttErrorBannerState {
+  title: string;
+  cause: string;
+  recoveryLabel?: string;
+  onRecover?: () => void;
+}
+
 export const VoiceBar: React.FC<VoiceBarProps> = ({
   onTranscript,
   onInsertTimestamp,
@@ -212,6 +249,9 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
     key: K,
     value: SttSettings[K]
   ) => {
+    if (key === 'engineMode' || key === 'modelSize' || key === 'lang') {
+      setSttError(null);
+    }
     setSttSettings((prev) => ({
       ...DEFAULT_STT_SETTINGS,
       ...prev,
@@ -255,6 +295,29 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
     'CPU WASM (Moonshine)'
   );
   const [isInstallingPythonStt, setIsInstallingPythonStt] = useState(false);
+  const [pythonInstallProgress, setPythonInstallProgress] =
+    useState<PythonSttInstallProgress | null>(null);
+  const [showVoiceModesHelp, setShowVoiceModesHelp] = useState(false);
+  const [sttError, setSttError] = useState<SttErrorBannerState | null>(null);
+
+  useEffect(() => {
+    if (!isInstallingPythonStt) {
+      setPythonInstallProgress(null);
+      return;
+    }
+    setPythonInstallProgress({
+      step: 1,
+      totalSteps: 4,
+      percent: 10,
+      label: 'Preparing Python STT environment...',
+    });
+    const unsub = window.sideflow?.onInstallPythonSttProgress?.((prog) => {
+      setPythonInstallProgress(prog);
+    });
+    return () => {
+      if (typeof unsub === 'function') unsub();
+    };
+  }, [isInstallingPythonStt]);
 
   const handleInstallPythonStt = async () => {
     if (isInstallingPythonStt) return;
@@ -289,6 +352,13 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
           'Native Faster-Whisper Ready',
           'check',
           res.message || 'CTranslate2 local voice engine activated'
+        );
+      } else if (res.cancelled) {
+        onNotify(
+          'Python Setup Cancelled',
+          'info',
+          res.error || 'Python engine installation cancelled',
+          { variant: 'info' }
         );
       } else {
         onNotify(
@@ -448,13 +518,20 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       return;
     }
 
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      Boolean(
+        window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+      );
+    const minPaintIntervalMs = prefersReducedMotion ? 250 : 42;
+
     let lastPaint = 0;
     let active = true;
     const prevPrimScales = new Float32Array(METER_WEIGHTS.length);
     const prevExtScales = new Float32Array(METER_WEIGHTS.length);
     const tick = (now: number) => {
       if (!active) return;
-      if (now - lastPaint >= 42) {
+      if (now - lastPaint >= minPaintIntervalMs) {
         lastPaint = now;
         const primLevel = channelsRef.current.primary.audioLevel;
         const primActive = dialogueModeRef.current
@@ -469,10 +546,13 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
         for (let i = 0; i < METER_WEIGHTS.length; i++) {
           const bar = meterBarRefs.current[i];
           if (!bar) continue;
-          const scale = Math.max(
+          const rawScale = Math.max(
             0.18,
             Math.min(1, Number((primLevel * METER_WEIGHTS[i]).toFixed(3)))
           );
+          const scale = prefersReducedMotion
+            ? Math.max(0.18, Math.round(rawScale * 4) / 4)
+            : rawScale;
           if (Math.abs(scale - prevPrimScales[i]) >= 0.012) {
             prevPrimScales[i] = scale;
             bar.style.transform = `scaleY(${scale})`;
@@ -492,10 +572,13 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
           for (let i = 0; i < METER_WEIGHTS.length; i++) {
             const bar = extMeterBarRefs.current[i];
             if (!bar) continue;
-            const scale = Math.max(
+            const rawScale = Math.max(
               0.18,
               Math.min(1, Number((extLevel * METER_WEIGHTS[i]).toFixed(3)))
             );
+            const scale = prefersReducedMotion
+              ? Math.max(0.18, Math.round(rawScale * 4) / 4)
+              : rawScale;
             if (Math.abs(scale - prevExtScales[i]) >= 0.012) {
               prevExtScales[i] = scale;
               bar.style.transform = `scaleY(${scale})`;
@@ -553,6 +636,108 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
     }
   }, []);
 
+  const triggerWarmupRef = useRef<() => Promise<void>>(async () => {});
+
+  const buildSttErrorBanner = useCallback(
+    (rawError: string): SttErrorBannerState => {
+      const cause = rawError.trim() || 'Local speech engine failed.';
+      const hasElectronSapi = Boolean(window.sideflow?.transcribeAudioLocal);
+      const currentMode = engineModeRef.current;
+
+      if (/strict offline/i.test(cause)) {
+        if (hasElectronSapi && currentMode !== 'os-speech') {
+          return {
+            title: 'Offline Model Blocked',
+            cause,
+            recoveryLabel: 'Switch to OS Speech',
+            onRecover: () => {
+              setSttError(null);
+              updateSttSetting('engineMode', 'os-speech');
+            },
+          };
+        }
+        return {
+          title: 'Strict Offline Mode Active',
+          cause: `${cause} Disable Strict Offline Mode in Trust Center to cache this model first, or use a pre-cached engine.`,
+          recoveryLabel: 'Retry',
+          onRecover: () => {
+            setSttError(null);
+            warmupKeyRef.current = '';
+            void triggerWarmupRef.current();
+          },
+        };
+      }
+
+      if (/cuda|oom|faster-whisper|ctranslate2|native|python/i.test(cause)) {
+        if (currentMode === 'native-cuda' || currentMode === 'native-cpu') {
+          return {
+            title: 'Native Speech Engine Error',
+            cause,
+            recoveryLabel: 'Switch to In-App WASM',
+            onRecover: () => {
+              setSttError(null);
+              updateSttSetting('engineMode', 'webgpu-whisper');
+            },
+          };
+        }
+        if (hasElectronSapi && currentMode !== 'os-speech') {
+          return {
+            title: 'Native Speech Engine Error',
+            cause,
+            recoveryLabel: 'Switch to OS Speech',
+            onRecover: () => {
+              setSttError(null);
+              updateSttSetting('engineMode', 'os-speech');
+            },
+          };
+        }
+      }
+
+      if (/sapi|windows offline speech/i.test(cause)) {
+        return {
+          title: 'Windows Speech Engine Error',
+          cause,
+          recoveryLabel: 'Switch to In-App WASM',
+          onRecover: () => {
+            setSttError(null);
+            updateSttSetting('engineMode', 'webgpu-whisper');
+          },
+        };
+      }
+
+      if (hasElectronSapi && currentMode !== 'os-speech') {
+        return {
+          title: 'Speech Recognition Error',
+          cause,
+          recoveryLabel: 'Switch to OS Speech',
+          onRecover: () => {
+            setSttError(null);
+            updateSttSetting('engineMode', 'os-speech');
+          },
+        };
+      }
+
+      return {
+        title: 'Speech Recognition Error',
+        cause,
+        recoveryLabel: 'Retry',
+        onRecover: () => {
+          setSttError(null);
+          warmupKeyRef.current = '';
+          void triggerWarmupRef.current();
+        },
+      };
+    },
+    []
+  );
+
+  const handleCancelModelDownload = useCallback(() => {
+    warmupKeyRef.current = '';
+    setWarmupState('idle');
+    setModelProgress(null);
+    void disposeWhisperWorkerNow();
+  }, []);
+
   const triggerWarmup = useCallback(async () => {
     const isJsdom =
       typeof navigator !== 'undefined' &&
@@ -574,6 +759,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
         instantMode: instantModeRef.current,
       });
       if (res.success) {
+        setSttError(null);
         setWarmupState('hot');
         if (res.engineUsed) {
           setLastEngineLabel(res.engineUsed);
@@ -581,12 +767,24 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       } else {
         setWarmupState('idle');
         warmupKeyRef.current = '';
+        setModelProgress(null);
+        if (!res.cancelled && res.error) {
+          setSttError(buildSttErrorBanner(res.error));
+        }
       }
-    } catch {
+    } catch (err) {
       setWarmupState('idle');
       warmupKeyRef.current = '';
+      setModelProgress(null);
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Local speech engine warmup failed.';
+      setSttError(buildSttErrorBanner(msg));
     }
-  }, []);
+  }, [buildSttErrorBanner]);
+
+  triggerWarmupRef.current = triggerWarmup;
 
   useEffect(() => {
     if (!isActiveTab) return;
@@ -765,20 +963,29 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
           if (elapsed > 0) {
             setLastLatencyMs(elapsed);
           }
-          setWarmupState('hot');
-          if (res.success && res.text && res.text.trim()) {
-            hasReceivedSpeechRef.current = true;
-            if (res.engineUsed) {
-              setLastEngineLabel(res.engineUsed);
+          if (res.success) {
+            setSttError(null);
+            setWarmupState('hot');
+            if (res.text && res.text.trim()) {
+              hasReceivedSpeechRef.current = true;
+              if (res.engineUsed) {
+                setLastEngineLabel(res.engineUsed);
+              }
+              if (commitMeta) {
+                onTranscriptRef.current(res.text.trim(), commitMeta);
+              } else {
+                onTranscriptRef.current(res.text.trim());
+              }
             }
-            if (commitMeta) {
-              onTranscriptRef.current(res.text.trim(), commitMeta);
-            } else {
-              onTranscriptRef.current(res.text.trim());
-            }
+          } else if (!res.cancelled && res.error) {
+            setSttError(buildSttErrorBanner(res.error));
           }
-        } catch {
-          // ignore single chunk error
+        } catch (err) {
+          const msg =
+            err instanceof Error && err.message
+              ? err.message
+              : 'Local speech transcription failed.';
+          setSttError(buildSttErrorBanner(msg));
         } finally {
           finalInFlightCountRef.current = Math.max(
             0,
@@ -1614,6 +1821,61 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
     }
   };
 
+  const handleReconnectExternalSource = async () => {
+    if (!isDictatingRef.current || !dialogueModeRef.current) return;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+
+    const sessionId = captureSessionIdRef.current;
+    const targetExtId = secondarySourceIdRef.current;
+    const extRes = await acquireExternalMediaStream(targetExtId);
+    if (
+      !isDictatingRef.current ||
+      !dialogueModeRef.current ||
+      captureSessionIdRef.current !== sessionId
+    ) {
+      extRes.stream?.getTracks().forEach((t) => t.stop());
+      return;
+    }
+
+    if (extRes.stream) {
+      const attachedExt = await attachChannelWebAudio(
+        'external',
+        extRes.stream,
+        sessionId,
+        AudioCtx
+      );
+      setExternalStreamConnected(attachedExt);
+      if (attachedExt) {
+        onNotifyRef.current(
+          'External Source Connected',
+          'check',
+          `Now capturing ${secondarySpeakerLabelRef.current} alongside ${primarySpeakerLabelRef.current}`
+        );
+      }
+    } else {
+      setExternalStreamConnected(false);
+      if (extRes.reason === 'no-audio-track') {
+        onNotifyRef.current(
+          'External Audio Track Not Shared',
+          'zap',
+          'Check "Share system/tab audio" or pick a secondary audio input device.',
+          { variant: 'warning' }
+        );
+      } else {
+        onNotifyRef.current(
+          'External Audio Source Unavailable',
+          'zap',
+          'Continuing on primary mic — verify your secondary source in STT settings.',
+          { variant: 'warning' }
+        );
+      }
+    }
+  };
+
   const restartActiveCaptureIfRecording = (prevDialogueMode?: boolean) => {
     if (!isDictatingRef.current) return;
 
@@ -1772,6 +2034,19 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       : lastLatencyMs !== null && lastLatencyMs > 260
       ? 'bg-indigo-500/15 text-indigo-200 border-indigo-500/35'
       : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35';
+
+  const effectiveAutoModel = resolveEffectiveModelSize({
+    engineMode,
+    modelSize,
+    lang,
+    instantMode,
+    forWorker: !sttStatus?.fasterWhisperAvailable,
+    caps: sttStatus,
+  });
+  const isModelOverriddenByInstant =
+    engineMode === 'auto' &&
+    instantMode &&
+    effectiveAutoModel !== modelSize;
 
   const activeSpeakerDisplayName =
     activeSpeakerRole === 'external'
@@ -2118,9 +2393,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                 : 'text-slate-400'
             }`}
           >
-            {modelProgress
-              ? modelProgress.status
-              : isDictating && isSpeakingActive
+            {isDictating && isSpeakingActive
               ? dialogueMode
                 ? `${activeSpeakerDisplayName} speaking — streaming live…`
                 : 'Listening — streaming words live at cursor…'
@@ -2139,7 +2412,125 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
               : 'Click mic for instant local voice dictation at your cursor'}
           </p>
         )}
+
+        {dialogueMode && isDictating && !externalStreamConnected && (
+          <button
+            type="button"
+            data-testid="reconnect-external-source-btn"
+            onClick={() => {
+              void handleReconnectExternalSource();
+            }}
+            className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-[10px] font-semibold text-amber-200 inline-flex items-center gap-1 shrink-0 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+          >
+            <RefreshCw className="w-3 h-3" aria-hidden="true" />
+            <span>Reconnect Source 2</span>
+          </button>
+        )}
       </div>
+
+      {/* Persistent Speech Model Download Progress Bar + Cancel (Outside interimText branch) */}
+      {modelProgress !== null && (
+        <div
+          data-testid="stt-model-progressbar-container"
+          className="px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-amber-500/35 space-y-1.5"
+        >
+          <div className="flex items-center justify-between gap-2 text-[10px]">
+            <span className="text-amber-200 font-medium truncate">
+              {modelProgress.status || 'Downloading local speech model...'}
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="font-mono text-amber-300">
+                {Math.max(0, Math.min(100, Math.round(modelProgress.progress)))}%
+              </span>
+              <button
+                type="button"
+                data-testid="cancel-stt-download-btn"
+                onClick={handleCancelModelDownload}
+                className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-700/80 border border-slate-500/80 text-[10px] font-semibold text-slate-200 hover:text-white transition"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+          <div
+            role="progressbar"
+            aria-label="Speech model download progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.max(
+              0,
+              Math.min(100, Math.round(modelProgress.progress))
+            )}
+            className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"
+          >
+            <div
+              className="h-full bg-amber-400 transition-all duration-150"
+              style={{
+                width: `${Math.max(
+                  0,
+                  Math.min(100, Math.round(modelProgress.progress))
+                )}%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Dialogue Loopback Pre-Flight Hint */}
+      {dialogueMode && secondarySourceId === 'system-loopback' && (
+        <p
+          data-testid="dialogue-loopback-hint"
+          className="px-2.5 py-1 rounded-lg bg-cyan-950/35 border border-cyan-500/30 text-[10px] text-cyan-200"
+        >
+          Select your call window &amp; check &apos;Share audio&apos; when
+          prompted
+        </p>
+      )}
+
+      {/* Constructive 4-Part Inline STT Error Banner */}
+      {sttError && (
+        <div
+          role="alert"
+          data-testid="stt-error-banner"
+          className="px-2.5 py-2 rounded-xl bg-rose-950/60 border border-rose-500/45 text-[11px] flex items-start justify-between gap-2 flex-wrap"
+        >
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            <AlertTriangle
+              className="w-4 h-4 text-rose-400 shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+            <div className="min-w-0 space-y-0.5">
+              <div className="font-semibold text-rose-200">
+                {sttError.title}
+              </div>
+              <p className="text-[10px] text-rose-100/90 select-text break-words">
+                {sttError.cause}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {sttError.recoveryLabel && sttError.onRecover && (
+              <button
+                type="button"
+                data-testid="stt-error-recovery-btn"
+                onClick={sttError.onRecover}
+                className="min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[10px] font-semibold transition"
+              >
+                {sttError.recoveryLabel}
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="Dismiss speech error"
+              onClick={() => setSttError(null)}
+              className="w-6 h-6 min-w-[24px] min-h-[24px] rounded-lg hover:bg-rose-900/60 text-rose-200 hover:text-white flex items-center justify-center transition"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Collapsible Local STT Engine, Whisper/Moonshine Model, Microphone & Dual-Source Dialogue Drawer */}
       {showEngineConfig && (
@@ -2147,58 +2538,149 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
           data-testid="stt-config-drawer"
           className="pt-2 border-t border-slate-800/80 space-y-2.5 text-[11px]"
         >
-          <div className="px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2 text-[10px]">
-            <span className="text-slate-300">
-              {instantMode
-                ? '⚡ Instant Mode ON: Pre-warmed laptop engine, live streaming words & 380ms pause commits.'
-                : '🎯 Deep Accuracy Mode: Full-sentence 780ms pause window & multi-beam decoding.'}
-            </span>
+          <div className="px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800 space-y-1.5 text-[10px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-300">
+                {instantMode
+                  ? '⚡ Instant Mode ON: Pre-warmed laptop engine, live streaming words & 380ms pause commits.'
+                  : '🎯 Deep Accuracy Mode: Full-sentence 780ms pause window & multi-beam decoding.'}
+              </span>
+              <button
+                type="button"
+                data-testid="voice-modes-help-btn"
+                aria-label="Explain voice dictation modes and bleed gate"
+                aria-expanded={showVoiceModesHelp}
+                onClick={() => setShowVoiceModesHelp((prev) => !prev)}
+                className={`min-w-[28px] min-h-[28px] px-1.5 rounded-lg border inline-flex items-center justify-center gap-1 shrink-0 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                  showVoiceModesHelp
+                    ? 'bg-indigo-600/30 border-indigo-400/60 text-indigo-100'
+                    : 'bg-slate-800 hover:bg-slate-700 border-slate-500/80 text-slate-300'
+                }`}
+              >
+                <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>?</span>
+              </button>
+            </div>
+            {showVoiceModesHelp && (
+              <div
+                data-testid="voice-modes-help-popover"
+                role="region"
+                aria-label="Voice Dictation Modes Help"
+                className="p-2 rounded-lg bg-slate-950/90 border border-indigo-500/35 text-slate-200 space-y-1"
+              >
+                <div>
+                  <strong className="text-emerald-300">Instant Mode:</strong>{' '}
+                  Instant (380ms pause commit vs 780ms Deep) with live partial
+                  word streaming.
+                </div>
+                <div>
+                  <strong className="text-cyan-300">Bleed Gate:</strong> Bleed
+                  Gate (raises mic threshold while speaker audio plays, allowing
+                  louder barge-in).
+                </div>
+              </div>
+            )}
           </div>
 
           {/* 1-Click Local Python Faster-Whisper Provisioner */}
           <div
             data-testid="native-python-stt-card"
-            className="px-2.5 py-2 rounded-lg bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2 flex-wrap"
+            className="px-2.5 py-2 rounded-lg bg-slate-900/90 border border-slate-800 space-y-2"
           >
-            <div className="min-w-0">
-              <div className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
-                <span>Native Python Faster-Whisper (CTranslate2)</span>
-                <span
-                  data-testid="native-python-stt-badge"
-                  className={`px-1.5 py-0.5 rounded text-[9px] font-mono border ${
-                    sttStatus?.fasterWhisperAvailable
-                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
-                      : 'bg-slate-800 text-slate-400 border-slate-700'
-                  }`}
-                >
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
+                  <span>Native Python Faster-Whisper (CTranslate2)</span>
+                  <span
+                    data-testid="native-python-stt-badge"
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-mono border ${
+                      sttStatus?.fasterWhisperAvailable
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                        : 'bg-slate-800 text-slate-400 border-slate-700'
+                    }`}
+                  >
+                    {sttStatus?.fasterWhisperAvailable
+                      ? sttStatus.cudaAvailable
+                        ? `CUDA Ready (${sttStatus.gpuName || 'GPU'})`
+                        : `CPU INT8 Ready (${sttStatus.cpuThreads || 6}T)`
+                      : 'Not Installed'}
+                  </span>
+                </div>
+                <div className="text-[10px] text-slate-400">
                   {sttStatus?.fasterWhisperAvailable
-                    ? sttStatus.cudaAvailable
-                      ? `CUDA Ready (${sttStatus.gpuName || 'GPU'})`
-                      : `CPU INT8 Ready (${sttStatus.cpuThreads || 6}T)`
-                    : 'Not Installed'}
-                </span>
+                    ? 'Native CTranslate2 backend active for ultra-low-latency offline transcription.'
+                    : 'Optional: Auto-provision an isolated Python venv with faster-whisper for native CPU/CUDA speed.'}
+                </div>
               </div>
-              <div className="text-[10px] text-slate-400">
-                {sttStatus?.fasterWhisperAvailable
-                  ? 'Native CTranslate2 backend active for ultra-low-latency offline transcription.'
-                  : 'Optional: Auto-provision an isolated Python venv with faster-whisper for native CPU/CUDA speed.'}
-              </div>
+
+              {!sttStatus?.fasterWhisperAvailable && (
+                <button
+                  type="button"
+                  data-testid="install-python-stt-btn"
+                  disabled={isInstallingPythonStt}
+                  onClick={() => {
+                    void handleInstallPythonStt();
+                  }}
+                  className="min-h-[28px] px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-[10px] font-semibold text-white transition shrink-0"
+                >
+                  {isInstallingPythonStt
+                    ? 'Installing faster-whisper...'
+                    : window.sideflow?.installLocalPythonStt
+                    ? '1-Click Install Python Engine'
+                    : 'Copy pip install command'}
+                </button>
+              )}
             </div>
 
-            {!sttStatus?.fasterWhisperAvailable && (
-              <button
-                type="button"
-                data-testid="install-python-stt-btn"
-                disabled={isInstallingPythonStt}
-                onClick={() => {
-                  void handleInstallPythonStt();
-                }}
-                className="min-h-[28px] px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-[10px] font-semibold text-white transition shrink-0"
-              >
-                {isInstallingPythonStt
-                  ? 'Installing faster-whisper...'
-                  : '1-Click Install Python Engine'}
-              </button>
+            {isInstallingPythonStt && (
+              <div className="space-y-1 pt-1 border-t border-slate-800/80">
+                <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <span className="text-indigo-200 truncate">
+                    {pythonInstallProgress
+                      ? `Step ${pythonInstallProgress.step}/${pythonInstallProgress.totalSteps}: ${pythonInstallProgress.label}`
+                      : 'Installing Python STT engine...'}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono text-indigo-300">
+                      {Math.round(pythonInstallProgress?.percent ?? 10)}%
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="cancel-python-install-btn"
+                      onClick={() => {
+                        void window.sideflow?.cancelLocalPythonStt?.();
+                      }}
+                      className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-700/80 border border-slate-500/80 text-[10px] font-semibold text-slate-200 hover:text-white transition"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+                <div
+                  role="progressbar"
+                  data-testid="python-install-progressbar"
+                  aria-label="Python STT engine installation progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(
+                    pythonInstallProgress?.percent ?? 10
+                  )}
+                  className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"
+                >
+                  <div
+                    className="h-full bg-indigo-400 transition-all duration-150"
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(
+                          100,
+                          Math.round(pythonInstallProgress?.percent ?? 10)
+                        )
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
             )}
           </div>
 
@@ -2235,11 +2717,12 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
               </span>
               <select
                 aria-label="Whisper Model Size"
+                disabled={engineMode === 'os-speech'}
                 value={modelSize}
                 onChange={(e) =>
                   updateSttSetting('modelSize', e.target.value as WhisperModelId)
                 }
-                className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-500/80 text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-500/80 text-slate-200 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
                 <option value="moonshine-tiny">
                   Moonshine Tiny (Laptop Instant ~50ms)
@@ -2260,6 +2743,20 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                 </option>
                 <option value="tiny">Whisper Tiny Multilingual</option>
               </select>
+              {engineMode === 'os-speech' && (
+                <span className="text-[10px] text-amber-300/90">
+                  Model selection unused in Windows SAPI mode
+                </span>
+              )}
+              {isModelOverriddenByInstant && (
+                <span
+                  data-testid="stt-model-override-badge"
+                  className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-[10px] text-emerald-300 font-medium"
+                >
+                  Instant Mode active: using{' '}
+                  {formatWhisperModelLabel(effectiveAutoModel)}
+                </span>
+              )}
             </label>
 
             <label className="flex flex-col gap-1">
@@ -2364,6 +2861,11 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                 </button>
               </div>
             </div>
+
+            <p className="text-[10px] text-slate-400">
+              Instant (380ms pause commit vs 780ms Deep) • Bleed Gate (raises
+              mic threshold while speaker audio plays, allowing louder barge-in)
+            </p>
 
             <div className="cq-stt-grid">
               <label className="flex flex-col gap-1">

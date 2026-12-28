@@ -828,8 +828,8 @@ describe('SideFlow Application Integration Suite', () => {
       const pinBadge = screen.getByTestId('pin-badge');
       expect(pinBadge).toHaveTextContent('Pinned');
 
-      // Enable "Auto-Hide When Clicking Outside" checkbox
-      const autoHideCheckbox = screen.getByRole('checkbox', {
+      // Enable "Auto-Hide When Clicking Outside" switch
+      const autoHideCheckbox = screen.getByRole('switch', {
         name: /Auto-Hide When Clicking Outside/i,
       });
       expect(autoHideCheckbox).not.toBeChecked();
@@ -1512,75 +1512,98 @@ describe('SideFlow Application Integration Suite', () => {
     });
 
     it('renders ObjectDock Docklets Bar (System Meter, Recycle Bin drop-to-delete, Clock, Downloads), live running-process indicators, and Alt+1..9 quick-launch hotkeys', async () => {
-      render(<App />);
-
-      // 1. Verify ObjectDock Mini Docklets bar is visible and interactive
-      expect(
-        screen.getByTestId('objectdock-docklets-bar')
-      ).toBeInTheDocument();
-
-      fireEvent.click(screen.getByTestId('docklet-sys-meter'));
-      expect(
-        await screen.findByText(/System Load: CPU/i)
-      ).toBeInTheDocument();
-
-      fireEvent.click(screen.getByTestId('docklet-clock'));
-      expect(
-        await screen.findByText(/Copied System Timestamp/i)
-      ).toBeInTheDocument();
-
-      // 2. Verify live running-process indicator on VS Code (app-1) and hotkey badge Alt+1
-      expect(
-        screen.getByTestId('running-indicator-app-1')
-      ).toBeInTheDocument();
-      expect(screen.getByTestId('hotkey-badge-app-1')).toHaveTextContent(
-        'Alt+1'
+      const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
+        navigator,
+        'clipboard'
       );
-
-      // GitHub Desktop (app-2) is not running initially; pressing Alt+2 launches it and lights up its running indicator
-      expect(
-        screen.queryByTestId('running-indicator-app-2')
-      ).not.toBeInTheDocument();
-      fireEvent.keyDown(window, {
-        key: '2',
-        code: 'Digit2',
-        altKey: true,
+      const writeTextMock = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: writeTextMock },
       });
-      expect(
-        await screen.findByText(/Launching GitHub Desktop/i)
-      ).toBeInTheDocument();
-      expect(
-        screen.getByTestId('running-indicator-app-2')
-      ).toBeInTheDocument();
 
-      // 3. Drag & drop an app tile ('app-3' Localhost:3000) onto the Recycle Bin Docklet to delete it
-      const recycleBinDocklet = screen.getByTestId('docklet-recycle-bin');
-      fireEvent.drop(recycleBinDocklet, {
-        dataTransfer: {
-          getData: (type: string) =>
-            type === 'application/x-sideflow-app'
-              ? JSON.stringify({
-                  sourceDrawerId: 'drawer-dev',
-                  appId: 'app-3',
-                })
-              : '',
-        },
-      });
-      expect(
-        await screen.findByText(/Moved "Localhost:3000" to Recycle Bin/i)
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByTestId('app-tile-app-3')
-      ).not.toBeInTheDocument();
+      try {
+        render(<App />);
 
-      // 4. Toggle ObjectDock Docklets bar visibility
-      const toggleDockletsBtn = screen.getByRole('button', {
-        name: /Toggle ObjectDock Docklets/i,
-      });
-      fireEvent.click(toggleDockletsBtn);
-      expect(
-        screen.queryByTestId('objectdock-docklets-bar')
-      ).not.toBeInTheDocument();
+        // 1. Verify ObjectDock Mini Docklets bar is visible and interactive
+        expect(
+          screen.getByTestId('objectdock-docklets-bar')
+        ).toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId('docklet-sys-meter'));
+        expect(
+          await screen.findByText(/System Load: CPU/i)
+        ).toBeInTheDocument();
+
+        fireEvent.click(screen.getByTestId('docklet-clock'));
+        expect(
+          await screen.findByText(/Copied System Timestamp/i)
+        ).toBeInTheDocument();
+        expect(writeTextMock).toHaveBeenCalledTimes(1);
+
+        // 2. Verify live running-process indicator on VS Code (app-1) and hotkey badge Alt+1
+        expect(
+          screen.getByTestId('running-indicator-app-1')
+        ).toBeInTheDocument();
+        expect(screen.getByTestId('hotkey-badge-app-1')).toHaveTextContent(
+          'Alt+1'
+        );
+
+        // GitHub Desktop (app-2) is not running initially; pressing Alt+2 launches it and lights up its running indicator
+        expect(
+          screen.queryByTestId('running-indicator-app-2')
+        ).not.toBeInTheDocument();
+        fireEvent.keyDown(window, {
+          key: '2',
+          code: 'Digit2',
+          altKey: true,
+        });
+        expect(
+          await screen.findByText(/Launching GitHub Desktop/i)
+        ).toBeInTheDocument();
+        expect(
+          screen.getByTestId('running-indicator-app-2')
+        ).toBeInTheDocument();
+
+        // 3. Drag & drop an app tile ('app-3' Localhost:3000) onto the Recycle Bin Docklet to delete it
+        const recycleBinDocklet = screen.getByTestId('docklet-recycle-bin');
+        fireEvent.drop(recycleBinDocklet, {
+          dataTransfer: {
+            getData: (type: string) =>
+              type === 'application/x-sideflow-app'
+                ? JSON.stringify({
+                    sourceDrawerId: 'drawer-dev',
+                    appId: 'app-3',
+                  })
+                : '',
+          },
+        });
+        expect(
+          await screen.findByText(/Moved "Localhost:3000" to Recycle Bin/i)
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByTestId('app-tile-app-3')
+        ).not.toBeInTheDocument();
+
+        // 4. Toggle ObjectDock Docklets bar visibility
+        const toggleDockletsBtn = screen.getByRole('button', {
+          name: /Toggle ObjectDock Docklets/i,
+        });
+        fireEvent.click(toggleDockletsBtn);
+        expect(
+          screen.queryByTestId('objectdock-docklets-bar')
+        ).not.toBeInTheDocument();
+      } finally {
+        if (originalClipboardDescriptor) {
+          Object.defineProperty(
+            navigator,
+            'clipboard',
+            originalClipboardDescriptor
+          );
+        } else {
+          delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+        }
+      }
     });
 
     it('supports Taskbar & Start Menu shortcut drag-and-drop with icon image population, clicking Edit on a dock item, Drawer deletion confirmation prompt, and Collapse All / Expand All drawers', async () => {
