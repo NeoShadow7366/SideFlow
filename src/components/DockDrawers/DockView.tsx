@@ -146,6 +146,8 @@ export const DockView: React.FC<DockViewProps> = ({
   const [appColor, setAppColor] = useState<AccentColor>('indigo');
   const [appCustomIconUrl, setAppCustomIconUrl] = useState('');
   const [appHotkey, setAppHotkey] = useState('');
+  const [appFavorite, setAppFavorite] = useState(false);
+  const [liveAnnouncement, setLiveAnnouncement] = useState('');
 
   // New Drawer Modal state
   const [isDrawerModalOpen, setIsDrawerModalOpen] = useState(false);
@@ -692,6 +694,37 @@ export const DockView: React.FC<DockViewProps> = ({
     }
   };
 
+  const handleMoveAppInDrawer = (
+    drawerId: string,
+    appId: string,
+    direction: 'left' | 'right'
+  ) => {
+    if (isLocked) return;
+    const targetDrawer = drawersRef.current.find((d) => d.id === drawerId);
+    if (!targetDrawer) return;
+    const baseApps =
+      targetDrawer.sortBy && targetDrawer.sortBy !== 'manual'
+        ? sortDrawerApps(targetDrawer.apps, targetDrawer.sortBy)
+        : [...targetDrawer.apps];
+    const currentIdx = baseApps.findIndex((a) => a.id === appId);
+    if (currentIdx === -1) return;
+    const nextIdx = direction === 'left' ? currentIdx - 1 : currentIdx + 1;
+    if (nextIdx < 0 || nextIdx >= baseApps.length) return;
+
+    const nextApps = [...baseApps];
+    const [movedApp] = nextApps.splice(currentIdx, 1);
+    nextApps.splice(nextIdx, 0, movedApp);
+
+    onChangeDrawers((prev) =>
+      prev.map((d) =>
+        d.id === drawerId ? { ...d, sortBy: 'manual', apps: nextApps } : d
+      )
+    );
+    setLiveAnnouncement(
+      `Moved ${movedApp.name} to position ${nextIdx + 1} of ${nextApps.length}`
+    );
+  };
+
   const handleLaunchApp = useCallback(
     async (app: AppItem) => {
       setLaunchedAppIds((prev) =>
@@ -1002,6 +1035,7 @@ export const DockView: React.FC<DockViewProps> = ({
     setAppColor('indigo');
     setAppCustomIconUrl('');
     setAppHotkey('');
+    setAppFavorite(false);
     setIsRecordingAppHotkey(false);
     setIsAppModalOpen(true);
   };
@@ -1016,6 +1050,7 @@ export const DockView: React.FC<DockViewProps> = ({
     setAppColor(app.color || 'indigo');
     setAppCustomIconUrl(app.customIconUrl || '');
     setAppHotkey(app.hotkey || '');
+    setAppFavorite(Boolean(app.favorite));
     setIsRecordingAppHotkey(false);
     setIsAppModalOpen(true);
   };
@@ -1162,6 +1197,7 @@ export const DockView: React.FC<DockViewProps> = ({
                       color: appColor,
                       customIconUrl: finalCustomIcon,
                       hotkey: finalHotkey,
+                      favorite: appFavorite,
                     }
                   : a
               ),
@@ -1186,6 +1222,7 @@ export const DockView: React.FC<DockViewProps> = ({
                       color: appColor,
                       ...(finalCustomIcon ? { customIconUrl: finalCustomIcon } : {}),
                       ...(finalHotkey ? { hotkey: finalHotkey } : {}),
+                      ...(appFavorite ? { favorite: true } : {}),
                     },
                   ],
                 }
@@ -1205,6 +1242,7 @@ export const DockView: React.FC<DockViewProps> = ({
         color: appColor,
         ...(finalCustomIcon ? { customIconUrl: finalCustomIcon } : {}),
         ...(finalHotkey ? { hotkey: finalHotkey } : {}),
+        ...(appFavorite ? { favorite: true } : {}),
       };
       onChangeDrawers((prev) =>
         prev.map((d) =>
@@ -1313,8 +1351,16 @@ export const DockView: React.FC<DockViewProps> = ({
       aria-label="ObjectDock App Drawers"
       className="tab-content flex-1 flex flex-col overflow-hidden p-4 gap-4"
     >
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="dock-live-announcement"
+        className="sr-only"
+      >
+        {liveAnnouncement}
+      </div>
       {/* Search & Quick Add Bar */}
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <div className="relative flex-1 min-w-[110px]">
           <Search
             className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -1328,7 +1374,7 @@ export const DockView: React.FC<DockViewProps> = ({
             onKeyDown={handleSearchKeyDown}
             placeholder="Filter apps or type to launch..."
             aria-label="Filter apps or type to launch"
-            className="w-full bg-slate-950/70 border border-slate-800 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/40 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder-slate-400 outline-none transition"
+            className="w-full bg-slate-950/70 border border-slate-500/80 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/40 rounded-xl pl-9 pr-8 py-2 text-xs text-white placeholder-slate-400 outline-none transition"
           />
           {searchQuery && (
             <button
@@ -1352,10 +1398,10 @@ export const DockView: React.FC<DockViewProps> = ({
               : 'Show ObjectDock Docklets Bar'
           }
           onClick={() => setShowDocklets((prev) => !prev)}
-          className={`p-2 rounded-xl border text-xs font-medium flex items-center gap-1 transition shrink-0 ${
+          className={`min-w-[28px] min-h-[28px] p-2 rounded-xl border text-xs font-medium flex items-center gap-1 transition shrink-0 ${
             showDocklets
               ? 'bg-indigo-500/20 border-indigo-500/40 text-indigo-300'
-              : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
+              : 'bg-slate-800 hover:bg-slate-700 border-slate-500/80 text-slate-300'
           }`}
         >
           <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1370,10 +1416,10 @@ export const DockView: React.FC<DockViewProps> = ({
               : 'Lock icon dragging & deletion'
           }
           onClick={handleToggleLock}
-          className={`p-2 rounded-xl border text-xs font-medium flex items-center gap-1 transition shrink-0 ${
+          className={`min-w-[28px] min-h-[28px] p-2 rounded-xl border text-xs font-medium flex items-center gap-1 transition shrink-0 ${
             isLocked
               ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
-              : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
+              : 'bg-slate-800 hover:bg-slate-700 border-slate-500/80 text-slate-300'
           }`}
         >
           {isLocked ? (
@@ -1391,18 +1437,19 @@ export const DockView: React.FC<DockViewProps> = ({
             setNewDrawerFolder('');
             setIsDrawerModalOpen(true);
           }}
-          className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition shrink-0"
+          className="min-w-[28px] min-h-[28px] px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-xs font-medium text-slate-200 flex items-center gap-1.5 transition shrink-0"
         >
           <FolderPlus className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
           <span className="cq-show-440">New Drawer</span>
         </button>
         <button
           type="button"
+          aria-label="Add App"
           onClick={openAddAppModal}
-          className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white flex items-center gap-1.5 transition shrink-0 shadow-lg shadow-indigo-600/20"
+          className="min-w-[28px] min-h-[28px] px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white flex items-center gap-1.5 transition shrink-0 shadow-lg shadow-indigo-600/20"
         >
           <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Add App</span>
+          <span className="cq-hide-360">Add App</span>
         </button>
       </div>
 
@@ -1478,10 +1525,10 @@ export const DockView: React.FC<DockViewProps> = ({
               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="text-[10px] font-medium text-slate-200 truncate">
+              <div className="text-[10px] font-medium text-slate-200 break-words leading-tight">
                 Recycle Bin
               </div>
-              <div className="text-[10px] text-slate-400 truncate">
+              <div className="text-[10px] text-slate-400 break-words leading-tight">
                 {isTrashDragOver ? 'Drop tile to remove' : 'Open or drop tile'}
               </div>
             </div>
@@ -1507,10 +1554,10 @@ export const DockView: React.FC<DockViewProps> = ({
               <Clock className="w-3.5 h-3.5" aria-hidden="true" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="text-[10px] font-mono font-semibold text-slate-200 truncate">
+              <div className="text-[10px] font-mono font-semibold text-slate-200 break-words leading-tight">
                 {dockletTime}
               </div>
-              <div className="text-[10px] text-slate-400 truncate">
+              <div className="text-[10px] text-slate-400 break-words leading-tight">
                 Up {systemMetrics.uptimeHours}h • Copy
               </div>
             </div>
@@ -1535,10 +1582,10 @@ export const DockView: React.FC<DockViewProps> = ({
               <FolderDown className="w-3.5 h-3.5" aria-hidden="true" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="text-[10px] font-medium text-slate-200 truncate">
+              <div className="text-[10px] font-medium text-slate-200 break-words leading-tight">
                 Downloads
               </div>
-              <div className="text-[10px] text-slate-400 truncate">
+              <div className="text-[10px] text-slate-400 break-words leading-tight">
                 Quick OS Folder
               </div>
             </div>
@@ -1639,7 +1686,7 @@ export const DockView: React.FC<DockViewProps> = ({
               : 'Collapse all drawers'
           }
           onClick={handleToggleCollapseAllDrawers}
-          className="ml-auto px-2.5 py-1 rounded-full bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1 transition shrink-0"
+          className="ml-auto px-2.5 py-1 rounded-full bg-slate-800/90 hover:bg-slate-700 border border-slate-500/80 text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1 transition shrink-0"
         >
           {allDrawersCollapsed ? (
             <>
@@ -1675,7 +1722,7 @@ export const DockView: React.FC<DockViewProps> = ({
                 data-testid={`favorite-chip-${app.id}`}
                 onClick={() => handleLaunchApp(app)}
                 title={`Quick Launch ${app.name} (${app.cmd})`}
-                className="px-2.5 py-1 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 hover:border-amber-400/50 text-xs text-slate-100 flex items-center gap-1.5 transition shrink-0"
+                className="px-2.5 py-1 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-500/80 hover:border-amber-400/50 text-xs text-slate-100 flex items-center gap-1.5 transition shrink-0"
               >
                 <DynamicIcon
                   name={app.icon || 'app-window'}
@@ -1741,6 +1788,7 @@ export const DockView: React.FC<DockViewProps> = ({
               onLaunchApp={handleLaunchApp}
               onLaunchWithFile={handleLaunchWithFile}
               onReorderApp={handleReorderApp}
+              onMoveAppInDrawer={handleMoveAppInDrawer}
               onDeleteApp={handleDeleteApp}
               onEditApp={openEditAppModal}
               onLaunchAll={handleLaunchAllInDrawer}
@@ -1891,7 +1939,7 @@ export const DockView: React.FC<DockViewProps> = ({
                 if (e.key === 'Enter') handleSaveAppModal();
               }}
               placeholder="e.g., Visual Studio Code, Spotify, Obsidian"
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+              className="w-full bg-slate-950 border border-slate-500/80 rounded-xl px-3 py-2 text-xs text-white"
             />
           </div>
 
@@ -1906,7 +1954,7 @@ export const DockView: React.FC<DockViewProps> = ({
               id="new-app-drawer"
               value={appDrawerId}
               onChange={(e) => setAppDrawerId(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+              className="w-full bg-slate-950 border border-slate-500/80 rounded-xl px-3 py-2 text-xs text-white"
             >
               {drawers.map((d) => (
                 <option key={d.id} value={d.id}>
@@ -1923,7 +1971,7 @@ export const DockView: React.FC<DockViewProps> = ({
             >
               Executable Path / Custom URI Protocol / URL
             </label>
-            <div className="flex gap-1.5">
+            <div className="flex gap-1.5 min-w-0">
               <input
                 id="new-app-cmd"
                 type="text"
@@ -1933,13 +1981,13 @@ export const DockView: React.FC<DockViewProps> = ({
                   if (e.key === 'Enter') handleSaveAppModal();
                 }}
                 placeholder="vscode:// or C:\Program Files\App\app.exe or https://..."
-                className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-indigo-300"
+                className="flex-1 min-w-0 bg-slate-950 border border-slate-500/80 rounded-xl px-3 py-2 text-xs font-mono text-indigo-300"
               />
               <button
                 type="button"
                 onClick={handleModalBrowseClick}
                 title="Browse Local File"
-                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs text-slate-200 flex items-center gap-1 shrink-0"
+                className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-xs text-slate-200 flex items-center gap-1 shrink-0"
               >
                 <FolderSearch className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
                 <span>Browse</span>
@@ -1967,7 +2015,7 @@ export const DockView: React.FC<DockViewProps> = ({
                 id="new-app-icon"
                 value={appIcon}
                 onChange={(e) => setAppIcon(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+                className="w-full bg-slate-950 border border-slate-500/80 rounded-xl px-3 py-2 text-xs text-white"
               >
                 <option value="terminal">Terminal / Code</option>
                 <option value="globe">Browser / Web</option>
@@ -1992,7 +2040,7 @@ export const DockView: React.FC<DockViewProps> = ({
                 id="new-app-color"
                 value={appColor}
                 onChange={(e) => setAppColor(e.target.value as AccentColor)}
-                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+                className="w-full bg-slate-950 border border-slate-500/80 rounded-xl px-3 py-2 text-xs text-white"
               >
                 <option value="indigo">Indigo</option>
                 <option value="cyan">Cyan</option>
@@ -2034,7 +2082,7 @@ export const DockView: React.FC<DockViewProps> = ({
                   value={appCustomIconUrl}
                   onChange={(e) => setAppCustomIconUrl(e.target.value)}
                   placeholder="https://.../icon.png or data:image/..."
-                  className="flex-1 min-w-[140px] bg-slate-950 border border-slate-700 rounded-xl px-3 py-1.5 text-xs font-mono text-slate-300"
+                  className="flex-1 min-w-[140px] bg-slate-950 border border-slate-500/80 rounded-xl px-3 py-1.5 text-xs font-mono text-slate-300"
                 />
                 <button
                   type="button"
@@ -2056,7 +2104,7 @@ export const DockView: React.FC<DockViewProps> = ({
                     }
                   }}
                   title="Upload Custom PNG/ICO/SVG Image"
-                  className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs text-slate-200 flex items-center gap-1 shrink-0"
+                  className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-xs text-slate-200 flex items-center gap-1 shrink-0"
                 >
                   <ImageIcon className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
                   <span>Upload</span>
@@ -2091,7 +2139,7 @@ export const DockView: React.FC<DockViewProps> = ({
             >
               Quick-Launch Hotkey (Optional)
             </label>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
               <input
                 id="new-app-hotkey"
                 type="text"
@@ -2121,7 +2169,7 @@ export const DockView: React.FC<DockViewProps> = ({
                   setIsRecordingAppHotkey(false);
                 }}
                 placeholder="e.g., Alt+1 or Ctrl+Shift+V"
-                className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-indigo-300"
+                className="flex-1 min-w-0 bg-slate-950 border border-slate-500/80 rounded-xl px-3 py-2 text-xs font-mono text-indigo-300"
               />
               <button
                 type="button"
@@ -2133,8 +2181,8 @@ export const DockView: React.FC<DockViewProps> = ({
                 title="Click then press a modifier + key combination"
                 className={`px-2.5 py-2 rounded-xl border text-xs flex items-center gap-1 shrink-0 transition ${
                   isRecordingAppHotkey
-                    ? 'bg-rose-600 border-rose-400 text-white'
-                    : 'bg-slate-800 hover:bg-slate-700 border-slate-600 text-slate-200'
+                    ? 'bg-rose-700 hover:bg-rose-800 border-rose-400 text-white'
+                    : 'bg-slate-800 hover:bg-slate-700 border-slate-500/80 text-slate-200'
                 }`}
               >
                 <Keyboard className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2142,6 +2190,24 @@ export const DockView: React.FC<DockViewProps> = ({
               </button>
             </div>
           </div>
+
+          <label
+            htmlFor="new-app-favorite"
+            className="flex items-center gap-2.5 min-h-[28px] py-1 cursor-pointer select-none"
+          >
+            <input
+              id="new-app-favorite"
+              data-testid="new-app-favorite"
+              type="checkbox"
+              checked={appFavorite}
+              onChange={(e) => setAppFavorite(e.target.checked)}
+              className="w-4 h-4 rounded border border-slate-500/80 bg-slate-950 text-amber-400 accent-amber-400"
+            />
+            <span className="text-xs text-slate-200 flex items-center gap-1.5">
+              <Star className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+              <span>Pin to Favorites</span>
+            </span>
+          </label>
         </div>
 
         <div className="flex justify-end gap-2 pt-2">
@@ -2207,7 +2273,7 @@ export const DockView: React.FC<DockViewProps> = ({
                 if (e.key === 'Enter') handleSaveNewDrawer();
               }}
               placeholder="e.g., Daily Dev, Creative Suite, Gaming"
-              className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+              className="w-full bg-slate-950 border border-slate-500/80 rounded-xl px-3 py-2 text-xs text-white"
             />
           </div>
 
@@ -2218,7 +2284,7 @@ export const DockView: React.FC<DockViewProps> = ({
             >
               Live Folder Path (Optional — ObjectDock Folder-View)
             </label>
-            <div className="flex gap-1.5">
+            <div className="flex gap-1.5 min-w-0">
               <input
                 id="new-drawer-folder"
                 type="text"
@@ -2228,13 +2294,13 @@ export const DockView: React.FC<DockViewProps> = ({
                   if (e.key === 'Enter') handleSaveNewDrawer();
                 }}
                 placeholder="e.g., C:\Users\Dev\Projects"
-                className="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-emerald-300"
+                className="flex-1 min-w-0 bg-slate-950 border border-slate-500/80 rounded-xl px-3 py-2 text-xs font-mono text-emerald-300"
               />
               <button
                 type="button"
                 onClick={handleBrowseNewDrawerFolder}
                 title="Browse Local Directory"
-                className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-600 text-xs text-slate-200 flex items-center gap-1 shrink-0"
+                className="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-xs text-slate-200 flex items-center gap-1 shrink-0"
               >
                 <FolderSearch className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
                 <span>Folder</span>
@@ -2323,7 +2389,7 @@ export const DockView: React.FC<DockViewProps> = ({
                     type="button"
                     data-testid="confirm-delete-drawer-btn"
                     onClick={handleConfirmDeleteDrawer}
-                    className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-medium text-white transition shadow-lg shadow-rose-600/20"
+                    className="px-4 py-2 rounded-xl bg-rose-700 hover:bg-rose-800 text-xs font-medium text-white transition shadow-lg shadow-rose-700/20"
                   >
                     Delete Drawer
                   </button>

@@ -379,11 +379,27 @@ describe('SettingsView Work Laptop Startup & Auto-Update Controls', () => {
       );
     });
 
-    // Restore a snapshot
+    // Restore a snapshot (opens alertdialog confirmation first; Cancel aborts)
     fireEvent.click(
       screen.getByTestId('restore-snapshot-btn-sideflow-backup-2026-11-07.json')
     );
+    const restoreModal = screen.getByTestId('confirm-restore-snapshot-modal');
+    expect(restoreModal).toHaveAttribute('role', 'alertdialog');
+    expect(restoreModal).toHaveTextContent('sideflow-backup-2026-11-07.json');
+
+    fireEvent.click(screen.getByTestId('cancel-restore-snapshot-btn'));
+    expect(
+      screen.queryByTestId('confirm-restore-snapshot-modal')
+    ).not.toBeInTheDocument();
+    expect(restoreStoreBackup).not.toHaveBeenCalled();
+
+    // Re-open and confirm restore -> creates pre-restore safety snapshot then restores
+    fireEvent.click(
+      screen.getByTestId('restore-snapshot-btn-sideflow-backup-2026-11-07.json')
+    );
+    fireEvent.click(screen.getByTestId('confirm-restore-snapshot-btn'));
     await waitFor(() => {
+      expect(createStoreBackupNow).toHaveBeenCalledTimes(2);
       expect(restoreStoreBackup).toHaveBeenCalledWith(
         'sideflow-backup-2026-11-07.json'
       );

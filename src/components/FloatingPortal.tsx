@@ -16,6 +16,37 @@ export type FloatingPlacement =
   | 'top-center'
   | 'top-start';
 
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'summary',
+  'button:not([disabled])',
+  'textarea:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(', ');
+
+function getVisibleFocusables(container: HTMLElement): HTMLElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+  ).filter((el) => {
+    if (el.hasAttribute('disabled') || el.tabIndex === -1) return false;
+    if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') {
+      return false;
+    }
+    if (el.classList.contains('hidden')) return false;
+    const hiddenAncestor = el.closest('[hidden], [aria-hidden="true"], .hidden');
+    if (hiddenAncestor && container.contains(hiddenAncestor)) {
+      return false;
+    }
+    const parentDetails = el.closest('details');
+    if (parentDetails && !parentDetails.open && el.tagName !== 'SUMMARY') {
+      return false;
+    }
+    return true;
+  });
+}
+
 export interface FloatingPortalProps {
   isOpen: boolean;
   anchorRef?: React.RefObject<HTMLElement | null>;
@@ -26,6 +57,11 @@ export interface FloatingPortalProps {
   onClose?: () => void;
   closeOnEscape?: boolean;
   returnFocusRef?: React.RefObject<HTMLElement | null>;
+  initialFocusRef?: React.RefObject<HTMLElement | null>;
+  autoFocusFirst?: boolean;
+  trapFocus?: boolean;
+  closeOnTabOut?: boolean;
+  closeOnOutsidePointerDown?: boolean;
   role?: React.AriaRole;
   ariaLabel?: string;
   id?: string;
@@ -114,6 +150,11 @@ export const FloatingPortal = forwardRef<HTMLDivElement, FloatingPortalProps>(
       onClose,
       closeOnEscape = true,
       returnFocusRef,
+      initialFocusRef,
+      autoFocusFirst = false,
+      trapFocus = false,
+      closeOnTabOut = false,
+      closeOnOutsidePointerDown = false,
       role,
       ariaLabel,
       id,
@@ -137,6 +178,34 @@ export const FloatingPortal = forwardRef<HTMLDivElement, FloatingPortalProps>(
     onCloseRef.current = onClose;
     const returnFocusHolderRef = useRef(returnFocusRef);
     returnFocusHolderRef.current = returnFocusRef;
+    const initialFocusHolderRef = useRef(initialFocusRef);
+    initialFocusHolderRef.current = initialFocusRef;
+    const previousFocusRef = useRef<HTMLElement | null>(null);
+    const recentOutsidePointerRef = useRef(false);
+
+    const restoreFocus = useCallback(
+      (allowPrevFallback = false) => {
+        const focusTarget =
+          returnFocusHolderRef.current?.current ??
+          anchorRef?.current ??
+          (allowPrevFallback ? previousFocusRef.current : null);
+        if (
+          focusTarget &&
+          document.body.contains(focusTarget) &&
+          typeof focusTarget.focus === 'function'
+        ) {
+          focusTarget.focus();
+          if (document.activeElement !== focusTarget) {
+            window.requestAnimationFrame(() => {
+              if (document.body.contains(focusTarget)) {
+                focusTarget.focus();
+              }
+            });
+          }
+        }
+      },
+      [anchorRef]
+    );
 
     const [coords, setCoords] = useState<{
       left: number;
@@ -226,27 +295,149 @@ export const FloatingPortal = forwardRef<HTMLDivElement, FloatingPortalProps>(
     }, [isOpen, updatePosition]);
 
     useEffect(() => {
-      if (!isOpen || !closeOnEscape || !onCloseRef.current) return;
+      if (!isOpen || typeof document === 'undefined') return;
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+      if (!autoFocusFirst) return;
+
+      const container = innerRef.current;
+      if (!container) return;
+
+      const preferred = initialFocusHolderRef.current?.current;
+      if (preferred && container.contains(preferred)) {
+        preferred.focus();
+        return;
+      }
+      if (!container.contains(document.activeElement)) {
+        const focusables = getVisibleFocusables(container);
+        if (focusables.length > 0) {
+          focusables[0].focus();
+        } else {
+          container.focus();
+        }
+      }
+    }, [isOpen, autoFocusFirst]);
+
+    useEffect(() => {
+      if (!isOpen) return;
+      const needsEscape = Boolean(closeOnEscape && onCloseRef.current);
+      const needsTab = Boolean(
+        trapFocus || (closeOnTabOut && onCloseRef.current)
+      );
+      if (!needsEscape && !needsTab) return;
+
       const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') {
+        if (e.key === 'Escape' && needsEscape) {
           e.preventDefault();
           e.stopPropagation();
           onCloseRef.current?.();
-          const focusTarget =
-            returnFocusHolderRef.current?.current ?? anchorRef?.current;
-          if (focusTarget && typeof focusTarget.focus === 'function') {
-            focusTarget.focus();
-            if (document.activeElement !== focusTarget) {
-              window.requestAnimationFrame(() => {
-                focusTarget.focus();
-              });
+          restoreFocus(autoFocusFirst);
+          return;
+        }
+
+        if (e.key === 'Tab' && needsTab) {
+          const container = innerRef.current;
+          if (!container) return;
+          const active = document.activeElement as HTMLElement | null;
+          const focusInside = Boolean(active && container.contains(active));
+
+          if (!focusInside && !(trapFocus && active === document.body)) {
+            return;
+          }
+
+          const focusables = getVisibleFocusables(container);
+          if (trapFocus) {
+            if (focusables.length === 0) {
+              e.preventDefault();
+              container.focus();
+              return;
+            }
+            const first = focusables[0];
+            const last = focusables[focusables.length - 1];
+            if (e.shiftKey) {
+              if (
+                !active ||
+                !focusInside ||
+                active === container ||
+                active === first
+              ) {
+                e.preventDefault();
+                last.focus();
+              }
+            } else {
+              if (
+                !active ||
+                !focusInside ||
+                active === container ||
+                active === last
+              ) {
+                e.preventDefault();
+                first.focus();
+              }
+            }
+          } else if (closeOnTabOut && onCloseRef.current) {
+            const isBoundary =
+              focusables.length === 0 ||
+              (e.shiftKey &&
+                (active === container || active === focusables[0])) ||
+              (!e.shiftKey && active === focusables[focusables.length - 1]);
+            if (isBoundary) {
+              e.preventDefault();
+              onCloseRef.current?.();
+              restoreFocus(true);
             }
           }
         }
       };
+
       window.addEventListener('keydown', onKeyDown);
       return () => window.removeEventListener('keydown', onKeyDown);
-    }, [isOpen, closeOnEscape, anchorRef]);
+    }, [
+      isOpen,
+      closeOnEscape,
+      trapFocus,
+      closeOnTabOut,
+      autoFocusFirst,
+      restoreFocus,
+    ]);
+
+    useEffect(() => {
+      if (!isOpen || !closeOnOutsidePointerDown || !onCloseRef.current) return;
+      let sawPointerDown = false;
+      const handleOutside = (e: Event) => {
+        if (e.type === 'pointerdown') {
+          sawPointerDown = true;
+        } else if (e.type === 'mousedown' && sawPointerDown) {
+          sawPointerDown = false;
+          return;
+        }
+        const container = innerRef.current;
+        const target = e.target as Node | null;
+        if (!container || !target) return;
+        if (container.contains(target)) return;
+        if (anchorRef?.current && anchorRef.current.contains(target)) return;
+        recentOutsidePointerRef.current = true;
+        window.setTimeout(() => {
+          recentOutsidePointerRef.current = false;
+        }, 50);
+        onCloseRef.current?.();
+      };
+      window.addEventListener('pointerdown', handleOutside, true);
+      window.addEventListener('mousedown', handleOutside, true);
+      return () => {
+        window.removeEventListener('pointerdown', handleOutside, true);
+        window.removeEventListener('mousedown', handleOutside, true);
+      };
+    }, [isOpen, closeOnOutsidePointerDown, anchorRef]);
+
+    const handleBlur: React.FocusEventHandler<HTMLDivElement> = (e) => {
+      if (!closeOnTabOut || !onCloseRef.current) return;
+      const related = e.relatedTarget as Node | null;
+      if (related && e.currentTarget.contains(related)) return;
+      onCloseRef.current?.();
+      if (!related && !recentOutsidePointerRef.current) {
+        restoreFocus(true);
+      }
+    };
 
     if (!isOpen || typeof document === 'undefined') return null;
 
@@ -258,6 +449,8 @@ export const FloatingPortal = forwardRef<HTMLDivElement, FloatingPortalProps>(
         aria-label={ariaLabel}
         data-testid={dataTestId}
         data-sideflow-portal="true"
+        tabIndex={autoFocusFirst || trapFocus ? -1 : undefined}
+        onBlur={closeOnTabOut ? handleBlur : undefined}
         onMouseDown={onMouseDown}
         onClick={onClick}
         style={{

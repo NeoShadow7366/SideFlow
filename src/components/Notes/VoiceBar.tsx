@@ -1881,7 +1881,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
             className={`min-h-[28px] min-w-[28px] px-2 py-1 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
               dialogueMode
                 ? 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border-cyan-400/50'
-                : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-600'
+                : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-500/80'
             }`}
           >
             <Users
@@ -1909,7 +1909,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
             className={`min-h-[28px] min-w-[28px] px-2 py-1 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
               instantMode
                 ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-400/50'
-                : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-600'
+                : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-500/80'
             }`}
           >
             <Zap
@@ -1928,7 +1928,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
             aria-label="Dictation Language"
             value={lang}
             onChange={(e) => handleLangChange(e.target.value)}
-            className="min-h-[28px] text-[10px] font-mono px-1.5 py-1 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="min-h-[28px] text-[10px] font-mono px-1.5 py-1 rounded-lg bg-slate-800 text-slate-200 border border-slate-500/80 focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
             <option value="en-US">en-US</option>
             <option value="en-GB">en-GB</option>
@@ -2106,6 +2106,8 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
         ) : (
           <p
             id="voice-status-subtitle"
+            role="status"
+            aria-live="polite"
             className={`text-[11px] truncate basis-[110px] flex-1 min-w-0 ${
               isDictating && isSpeakingActive
                 ? dialogueMode
@@ -2209,7 +2211,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                 onChange={(e) =>
                   updateSttSetting('engineMode', e.target.value as SttEngineMode)
                 }
-                className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-500/80 text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
                 <option value="auto">Auto (Fast Laptop WASM / GPU)</option>
                 <option value="native-cpu">
@@ -2237,7 +2239,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                 onChange={(e) =>
                   updateSttSetting('modelSize', e.target.value as WhisperModelId)
                 }
-                className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-500/80 text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
                 <option value="moonshine-tiny">
                   Moonshine Tiny (Laptop Instant ~50ms)
@@ -2273,7 +2275,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                   updateSttSetting('selectedMicId', nextMicId);
                   restartActiveCaptureIfRecording();
                 }}
-                className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-500/80 text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
                 <option value="default">System Default Microphone</option>
                 {micDevices
@@ -2334,7 +2336,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                   className={`min-h-[28px] px-2.5 py-1 rounded-lg text-[10px] font-medium border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
                     bleedSuppression
                       ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-500/40'
-                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-600'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-500/80'
                   }`}
                 >
                   Bleed Gate: {bleedSuppression ? 'ON' : 'OFF'}
@@ -2355,7 +2357,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                   className={`min-h-[28px] px-2.5 py-1 rounded-lg text-[10px] font-medium border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                     dialogueTimestamps
                       ? 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border-indigo-400/40'
-                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-600'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-500/80'
                   }`}
                 >
                   Turn Timestamps: {dialogueTimestamps ? 'ON' : 'OFF'}
@@ -2380,7 +2382,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                       restartActiveCaptureIfRecording();
                     }
                   }}
-                  className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                  className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-500/80 text-slate-200 focus:outline-none focus:ring-2 focus:ring-cyan-500"
                 >
                   <option value="system-loopback">
                     PC System Audio (Calls / Speakers Loopback)
@@ -2416,7 +2418,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                   onChange={(e) =>
                     updateSttSetting('primarySpeakerLabel', e.target.value)
                   }
-                  className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-500/80 text-slate-200 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </label>
 
@@ -2434,7 +2436,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                   onChange={(e) =>
                     updateSttSetting('secondarySpeakerLabel', e.target.value)
                   }
-                  className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                  className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-500/80 text-slate-200 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-cyan-500"
                 />
               </label>
             </div>

@@ -22,13 +22,14 @@ import { PANEL_WIDTH_PRESETS } from '../utils/defaults';
 import { Modal } from './Modal';
 import { SideFlowIcon } from './SideFlowIcon';
 
-interface OnboardingModalProps {
+export interface OnboardingModalProps {
   isOpen: boolean;
   onClose: () => void;
   onComplete: () => void;
   shortcut: ShortcutConfig;
   isRecordingHotkey: boolean;
   onStartRecordingHotkey: () => void;
+  onCancelRecordingHotkey?: () => void;
   onSelectShortcutPreset: (preset: ShortcutConfig) => void;
   isPinned: boolean;
   onTogglePin: (forcePin?: boolean) => void;
@@ -92,6 +93,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   shortcut,
   isRecordingHotkey,
   onStartRecordingHotkey,
+  onCancelRecordingHotkey,
   onSelectShortcutPreset,
   isPinned,
   onTogglePin,
@@ -118,6 +120,13 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
+      onEscapeIntercept={() => {
+        if (isRecordingHotkey) {
+          onCancelRecordingHotkey?.();
+          return true;
+        }
+        return false;
+      }}
       ariaLabel="SideFlow First-Run Setup Wizard"
       dataTestId="onboarding-wizard-modal"
       initialFocusRef={nextBtnRef}
@@ -125,7 +134,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       panelClassName="border-indigo-500/40 space-y-4"
     >
       {/* Wizard Header */}
-      <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
         <div className="flex items-center gap-2.5">
           <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 via-blue-500 to-cyan-400 border border-cyan-300/30 flex items-center justify-center text-white shadow-md">
             <SideFlowIcon className="w-5 h-5" />
@@ -177,7 +186,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
       {step === 1 && (
         <div data-testid="onboarding-panel-step-1" className="space-y-3.5">
           <div className="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2.5">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
                 <Keyboard
                   className="w-4 h-4 text-indigo-400"
@@ -196,7 +205,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               Press this shortcut from any app to slide SideFlow open or closed:
             </p>
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               {SHORTCUT_PRESETS.map((preset) => {
                 const isSelected = shortcut.label === preset.config.label;
                 return (
@@ -230,7 +239,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               onClick={onStartRecordingHotkey}
               className={`w-full py-2 px-3 rounded-xl text-xs font-medium text-white transition flex items-center justify-center gap-1.5 ${
                 isRecordingHotkey
-                  ? 'bg-rose-600 hover:bg-rose-500'
+                  ? 'bg-rose-700 hover:bg-rose-700'
                   : 'bg-slate-800 hover:bg-slate-700 border border-slate-700'
               }`}
             >
@@ -241,6 +250,11 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   : 'Or Click to Record Custom Shortcut'}
               </span>
             </button>
+            {isRecordingHotkey && (
+              <div role="status" aria-live="polite" className="sr-only">
+                Listening for shortcut; press Escape to cancel
+              </div>
+            )}
           </div>
 
           <div className="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2.5">
@@ -290,7 +304,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
             <div className="text-xs font-semibold text-white">
               2. Screen Edge &amp; Multi-Monitor Behavior
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
                 type="button"
                 data-testid="onboarding-edge-left"
@@ -338,7 +352,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
               <button
                 type="button"
                 data-testid="onboarding-monitor-primary"
@@ -396,7 +410,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 {panelWidthPercent}% of screen
               </span>
             </div>
-            <div className="grid grid-cols-5 gap-1.5">
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
               {PANEL_WIDTH_PRESETS.map((pct) => (
                 <button
                   key={pct}
@@ -426,7 +440,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
               <span>Your SideFlow Workspace is Ready!</span>
             </div>
-            <div className="grid grid-cols-2 gap-2 text-[11px] pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] pt-1">
               <div className="px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800">
                 <span className="text-slate-400">Toggle Shortcut:</span>{' '}
                 <strong className="font-mono text-indigo-300">
@@ -444,7 +458,11 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 <strong className="text-white">
                   {monitorSettings.mode === 'all'
                     ? 'Follow Mouse'
-                    : 'Primary Only'}
+                    : monitorSettings.mode === 'single'
+                      ? 'Target Monitor'
+                      : monitorSettings.mode === 'custom'
+                        ? 'Custom Subset'
+                        : 'Primary Only'}
                 </strong>
               </div>
               <div className="px-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-800">
@@ -456,7 +474,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 text-[11px]">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
             <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1">
               <div className="flex items-center gap-1.5 font-semibold text-sky-300">
                 <Grid className="w-3.5 h-3.5" aria-hidden="true" />

@@ -342,14 +342,30 @@ export function filterSlashCommands(query: string): JiraSlashCommandDef[] {
 interface JiraSlashMenuProps {
   query: string;
   activeIndex: number;
+  anchorPoint?: { x: number; y: number; width?: number; height?: number } | null;
+  anchorElement?: HTMLElement | null;
   onHighlightIndex: (idx: number) => void;
   onSelect: (cmd: JiraSlashCommandDef) => void;
   onClose: () => void;
 }
 
+function isNonZeroRect(
+  rect?: { left: number; top: number; width: number; height: number } | null
+): rect is { left: number; top: number; width: number; height: number } {
+  if (!rect) return false;
+  return !(
+    rect.left === 0 &&
+    rect.top === 0 &&
+    rect.width === 0 &&
+    rect.height === 0
+  );
+}
+
 export const JiraSlashMenu: React.FC<JiraSlashMenuProps> = ({
   query,
   activeIndex,
+  anchorPoint,
+  anchorElement,
   onHighlightIndex,
   onSelect,
   onClose,
@@ -360,22 +376,53 @@ export const JiraSlashMenu: React.FC<JiraSlashMenuProps> = ({
       ? -1
       : Math.min(Math.max(0, activeIndex), matches.length - 1);
   const activeOptionRef = useRef<HTMLButtonElement | null>(null);
-  const anchorSpanRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
     activeOptionRef.current?.scrollIntoView?.({ block: 'nearest' });
   }, [safeIdx, query]);
 
+  const resolvedAnchorPoint = (() => {
+    if (
+      anchorPoint &&
+      !(
+        anchorPoint.x === 0 &&
+        anchorPoint.y === 0 &&
+        (anchorPoint.width ?? 0) === 0 &&
+        (anchorPoint.height ?? 0) === 0
+      )
+    ) {
+      return anchorPoint;
+    }
+    if (typeof window !== 'undefined') {
+      const sel = window.getSelection?.();
+      if (sel && sel.rangeCount > 0) {
+        const rangeRect = sel.getRangeAt(0)?.getBoundingClientRect?.();
+        if (isNonZeroRect(rangeRect)) {
+          return {
+            x: rangeRect.left,
+            y: rangeRect.top,
+            width: rangeRect.width,
+            height: rangeRect.height,
+          };
+        }
+      }
+    }
+    if (anchorElement) {
+      const elRect = anchorElement.getBoundingClientRect();
+      return {
+        x: elRect.left,
+        y: elRect.top,
+        width: elRect.width,
+        height: elRect.height,
+      };
+    }
+    return anchorPoint ?? null;
+  })();
+
   return (
-    <>
-      <span
-        ref={anchorSpanRef}
-        className="inline-block w-0 h-0 overflow-hidden pointer-events-none"
-        aria-hidden="true"
-      />
       <FloatingPortal
         isOpen={true}
-        anchorRef={anchorSpanRef}
+        anchorPoint={resolvedAnchorPoint}
         placement="bottom-start"
         offsetPx={6}
         onClose={onClose}
@@ -455,7 +502,6 @@ export const JiraSlashMenu: React.FC<JiraSlashMenuProps> = ({
           )}
         </div>
       </FloatingPortal>
-    </>
   );
 };
 
@@ -517,7 +563,7 @@ export const StatusEditorPopover: React.FC<StatusEditorPopoverProps> = ({
         value={text}
         onChange={(e) => setText(e.target.value)}
         placeholder="e.g. IN PROGRESS, BLOCKED, DONE"
-        className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs font-semibold uppercase text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+        className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-500/80 text-xs font-semibold uppercase text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
       />
 
       <div className="flex items-center justify-between gap-1">
@@ -544,7 +590,7 @@ export const StatusEditorPopover: React.FC<StatusEditorPopoverProps> = ({
             type="button"
             onClick={onRemove}
             aria-label="Remove status lozenge"
-            className="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[10px] flex items-center gap-1"
+            className="min-h-[24px] px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[10px] flex items-center gap-1"
           >
             <Trash2 className="w-3 h-3" /> Remove
           </button>
@@ -553,7 +599,7 @@ export const StatusEditorPopover: React.FC<StatusEditorPopoverProps> = ({
         )}
         <button
           type="submit"
-          className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold"
+          className="min-h-[24px] px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-semibold"
         >
           Apply Status
         </button>
@@ -627,7 +673,7 @@ export const LinkEditorPopover: React.FC<LinkEditorPopoverProps> = ({
         onChange={(e) => setUrl(e.target.value)}
         placeholder="https://your-domain.atlassian.net/browse/PROJ-123"
         autoFocus
-        className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+        className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-500/80 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
       />
 
       {displayMode === 'link' && (
@@ -637,12 +683,12 @@ export const LinkEditorPopover: React.FC<LinkEditorPopoverProps> = ({
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Display text (optional)"
-          className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white focus:outline-none focus:ring-2 focus:ring-sky-500"
+          className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-500/80 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
         />
       )}
 
       <div
-        className="grid grid-cols-3 gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[10px]"
+        className="grid grid-cols-3 gap-1 bg-slate-950 p-0.5 rounded-lg border border-slate-500/80 text-[10px]"
         role="group"
         aria-label="Jira Link Display Style"
       >
@@ -650,9 +696,9 @@ export const LinkEditorPopover: React.FC<LinkEditorPopoverProps> = ({
           type="button"
           aria-pressed={displayMode === 'link'}
           onClick={() => setDisplayMode('link')}
-          className={`py-1 rounded font-medium ${
+          className={`min-h-[24px] py-1 rounded font-medium ${
             displayMode === 'link'
-              ? 'bg-sky-600 text-white'
+              ? 'bg-sky-700 text-white'
               : 'text-slate-400 hover:text-white'
           }`}
         >
@@ -662,9 +708,9 @@ export const LinkEditorPopover: React.FC<LinkEditorPopoverProps> = ({
           type="button"
           aria-pressed={displayMode === 'inlineCard'}
           onClick={() => setDisplayMode('inlineCard')}
-          className={`py-1 rounded font-medium ${
+          className={`min-h-[24px] py-1 rounded font-medium ${
             displayMode === 'inlineCard'
-              ? 'bg-sky-600 text-white'
+              ? 'bg-sky-700 text-white'
               : 'text-slate-400 hover:text-white'
           }`}
         >
@@ -674,9 +720,9 @@ export const LinkEditorPopover: React.FC<LinkEditorPopoverProps> = ({
           type="button"
           aria-pressed={displayMode === 'blockCard'}
           onClick={() => setDisplayMode('blockCard')}
-          className={`py-1 rounded font-medium ${
+          className={`min-h-[24px] py-1 rounded font-medium ${
             displayMode === 'blockCard'
-              ? 'bg-sky-600 text-white'
+              ? 'bg-sky-700 text-white'
               : 'text-slate-400 hover:text-white'
           }`}
         >
@@ -687,7 +733,7 @@ export const LinkEditorPopover: React.FC<LinkEditorPopoverProps> = ({
       <div className="flex justify-end">
         <button
           type="submit"
-          className="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold"
+          className="min-h-[24px] px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-semibold"
         >
           Insert
         </button>
@@ -697,12 +743,16 @@ export const LinkEditorPopover: React.FC<LinkEditorPopoverProps> = ({
 };
 
 interface ColorPickerPopoverProps {
+  activeTextColor?: string;
+  activeHighlightColor?: string;
   onSelectTextColor: (hex: string) => void;
   onSelectHighlightColor: (hex: string) => void;
   onClose: () => void;
 }
 
 export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
+  activeTextColor = '',
+  activeHighlightColor = '',
   onSelectTextColor,
   onSelectHighlightColor,
   onClose,
@@ -712,7 +762,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
       data-testid="jira-color-popover"
       role="dialog"
       aria-label="Jira Text and Highlight Colors"
-      className="p-2.5 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl flex flex-col gap-2 w-[15.5rem] max-w-[calc(100vw-16px)] z-30"
+      className="p-2.5 rounded-xl bg-slate-900 border border-slate-500/80 shadow-2xl flex flex-col gap-2 w-[15.5rem] max-w-[calc(100vw-16px)] z-30"
     >
       <div className="flex items-center justify-between">
         <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-300">
@@ -728,38 +778,68 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
         </button>
       </div>
       <div className="grid grid-cols-8 gap-1">
-        {JIRA_TEXT_COLORS.map((c) => (
-          <button
-            key={c.label}
-            type="button"
-            title={`Text: ${c.label}`}
-            aria-label={`Text color ${c.label}`}
-            onClick={() => {
-              onSelectTextColor(c.value);
-              onClose();
-            }}
-            className={`w-6 h-6 min-w-[24px] min-h-[24px] rounded border border-slate-600 hover:scale-110 transition ${c.swatchClass}`}
-          />
-        ))}
+        {JIRA_TEXT_COLORS.map((c) => {
+          const isPressed = (activeTextColor || '') === c.value;
+          return (
+            <button
+              key={c.label}
+              type="button"
+              title={`Text: ${c.label}`}
+              aria-label={`Text color ${c.label}`}
+              aria-pressed={isPressed}
+              onClick={() => {
+                onSelectTextColor(c.value);
+                onClose();
+              }}
+              className={`w-6 h-6 min-w-[24px] min-h-[24px] rounded border border-slate-500/80 hover:scale-110 motion-reduce:hover:scale-100 transition ${
+                isPressed ? 'ring-2 ring-white' : ''
+              } ${c.swatchClass}`}
+            />
+          );
+        })}
       </div>
 
       <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-300 pt-1">
         Highlight Background
       </span>
       <div className="grid grid-cols-6 gap-1">
-        {JIRA_HIGHLIGHT_COLORS.map((c) => (
-          <button
-            key={c.label}
-            type="button"
-            title={`Highlight: ${c.label}`}
-            aria-label={`Highlight ${c.label}`}
-            onClick={() => {
-              onSelectHighlightColor(c.value);
-              onClose();
-            }}
-            className={`w-6 h-6 min-w-[24px] min-h-[24px] rounded border border-slate-600 hover:scale-110 transition ${c.swatchClass}`}
-          />
-        ))}
+        {JIRA_HIGHLIGHT_COLORS.map((c) => {
+          const isPressed = (activeHighlightColor || '') === c.value;
+          const isNone = !c.value;
+          return (
+            <button
+              key={c.label}
+              type="button"
+              title={`Highlight: ${c.label}`}
+              aria-label={`Highlight ${c.label}`}
+              aria-pressed={isPressed}
+              onClick={() => {
+                onSelectHighlightColor(c.value);
+                onClose();
+              }}
+              className={`relative overflow-hidden w-6 h-6 min-w-[24px] min-h-[24px] rounded border border-slate-500/80 hover:scale-110 motion-reduce:hover:scale-100 transition flex items-center justify-center ${
+                isPressed ? 'ring-2 ring-white' : ''
+              } ${c.swatchClass}`}
+            >
+              {isNone && (
+                <svg
+                  viewBox="0 0 24 24"
+                  className="w-full h-full pointer-events-none"
+                  aria-hidden="true"
+                >
+                  <line
+                    x1="2"
+                    y1="22"
+                    x2="22"
+                    y2="2"
+                    stroke="#94a3b8"
+                    strokeWidth="2"
+                  />
+                </svg>
+              )}
+            </button>
+          );
+        })}
       </div>
     </div>
   );

@@ -182,13 +182,13 @@ export const Modal: React.FC<ModalProps> = ({
       aria-modal="true"
       aria-label={ariaLabel}
       onClick={onClose}
-      className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto"
     >
       <div
         ref={panelRef}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className={`bg-slate-900 border rounded-2xl ${maxWidthClass} w-full p-5 shadow-2xl focus:outline-none ${panelClassName}`}
+        className={`bg-slate-900 border rounded-2xl ${maxWidthClass} w-full max-h-[90vh] overflow-y-auto p-5 shadow-2xl focus:outline-none ${panelClassName}`}
       >
         {children}
       </div>

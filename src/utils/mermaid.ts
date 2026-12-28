@@ -2612,7 +2612,7 @@ export function generateStandaloneSVG(flowData: FlowchartState): string {
     .map((b) => {
       const palette = b.color ? ACCENT_HEX_PALETTE[b.color] : undefined;
       const sgFill = palette ? palette.fill : '#0f172a';
-      const sgStroke = palette ? palette.stroke : '#475569';
+      const sgStroke = palette ? palette.stroke : '#64748b';
       const titleSuffix = b.collapsed ? ` (${b.memberCount} collapsed)` : '';
       return `<g id="subgraph-${escapeXml(b.id)}" transform="translate(${b.x}, ${b.y})">
       <rect width="${b.width}" height="${b.height}" rx="14" fill="${sgFill}" fill-opacity="0.65" stroke="${sgStroke}" stroke-width="1.5" stroke-dasharray="6,4" />
@@ -2627,7 +2627,7 @@ export function generateStandaloneSVG(flowData: FlowchartState): string {
           const cx = n.x + 72;
           const topY = n.y + 52;
           const bottomY = Math.max(topY + 80, seqMinBottom);
-          return `<line x1="${cx}" y1="${topY}" x2="${cx}" y2="${bottomY}" stroke="#475569" stroke-width="1.5" stroke-dasharray="5,5" />`;
+          return `<line x1="${cx}" y1="${topY}" x2="${cx}" y2="${bottomY}" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5,5" />`;
         })
         .join('\n    ')
     : '';

@@ -39,13 +39,13 @@
       .edge-btn {
         pointer-events: auto;
         appearance: none;
-        border: 1px solid rgba(199, 210, 254, 0.45);
-        background: rgba(79, 70, 229, 0.72);
-        color: #ffffff;
+        border: 1.5px solid #818cf8;
+        background: rgba(30, 41, 59, 0.94);
+        color: #f8fafc;
         min-width: 24px;
         min-height: 24px;
         padding: 20px 5px;
-        opacity: 0.45;
+        opacity: 1;
         cursor: pointer;
         display: flex;
         flex-direction: column;
@@ -53,8 +53,8 @@
         justify-content: center;
         gap: 8px;
         box-shadow:
-          0 0 0 1px rgba(15, 23, 42, 0.65),
-          0 6px 14px -3px rgba(0, 0, 0, 0.4);
+          0 0 0 1px rgba(15, 23, 42, 0.75),
+          0 6px 14px -3px rgba(0, 0, 0, 0.45);
         transition:
           padding 0.2s ease,
           background-color 0.2s ease,
@@ -74,7 +74,8 @@
         opacity: 1;
         padding-left: 10px;
         padding-right: 10px;
-        background: rgb(99, 102, 241);
+        background: rgb(79, 70, 229);
+        color: #ffffff;
       }
       .edge-btn:active {
         background: rgb(67, 56, 202);
@@ -83,25 +84,28 @@
         opacity: 1;
         padding-left: 10px;
         padding-right: 10px;
-        background: rgb(99, 102, 241);
+        background: rgb(79, 70, 229);
+        color: #ffffff;
+        outline: 2px solid #ffffff;
+        outline-offset: -3px;
         box-shadow:
-          inset 0 0 0 2px #ffffff,
           0 0 0 1px rgba(15, 23, 42, 0.9),
           0 10px 15px -3px rgba(0, 0, 0, 0.45);
       }
       .edge-btn.dictating {
-        opacity: 0.95;
+        opacity: 1;
         padding-left: 7px;
         padding-right: 7px;
-        background: rgba(225, 29, 72, 0.92);
-        border-color: rgba(253, 164, 175, 0.7);
+        background: rgba(190, 18, 60, 0.96);
+        border-color: #fda4af;
+        color: #ffffff;
       }
       .edge-btn.dictating:hover {
         opacity: 1;
-        background: rgb(244, 63, 94);
+        background: rgb(225, 29, 72);
       }
       .edge-btn.dictating:active {
-        background: rgb(190, 18, 60);
+        background: rgb(159, 18, 57);
       }
       .chevron {
         width: 14px;
@@ -153,6 +157,25 @@
         .ping {
           animation: none;
           opacity: 0.35;
+        }
+      }
+      @media (forced-colors: active) {
+        .edge-btn {
+          forced-color-adjust: auto;
+          background: Canvas;
+          color: ButtonText;
+          border: 2px solid ButtonText;
+          box-shadow: none;
+        }
+        .edge-btn:hover,
+        .edge-btn.dictating {
+          background: Highlight;
+          color: HighlightText;
+          border-color: Highlight;
+        }
+        .edge-btn:focus-visible {
+          outline: 2px solid Highlight;
+          outline-offset: -3px;
         }
       }
     </style>

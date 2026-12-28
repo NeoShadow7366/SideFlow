@@ -259,6 +259,12 @@ export const App: React.FC = () => {
   const userModifiedDisplayStateRef = useRef<boolean>(false);
   const isPinnedRef = useRef<boolean>(isPinned);
   isPinnedRef.current = isPinned;
+  const isPanelOpenRef = useRef<boolean>(isPanelOpen);
+  isPanelOpenRef.current = isPanelOpen;
+  const activeTabRef = useRef<TabId>(activeTab);
+  activeTabRef.current = activeTab;
+  const showEdgeHandleRef = useRef<boolean>(showEdgeHandle);
+  showEdgeHandleRef.current = showEdgeHandle;
   const isDictatingRef = useRef<boolean>(isDictating);
   isDictatingRef.current = isDictating;
   const isRecordingHotkeyRef = useRef<boolean>(
@@ -267,12 +273,15 @@ export const App: React.FC = () => {
   isRecordingHotkeyRef.current = isRecordingHotkey || isRecordingAppHotkey;
   const isCommandPaletteOpenRef = useRef<boolean>(isCommandPaletteOpen);
   isCommandPaletteOpenRef.current = isCommandPaletteOpen;
+  const commandPaletteOpenedFromClosedRef = useRef<boolean>(false);
+  const commandPaletteDidNavigateRef = useRef<boolean>(false);
   const effectivePanelWidthPercent = clampPanelWidthPercent(
     dragPanelWidthPercent ?? panelWidthPercent
   );
   const panelWidthPercentRef = useRef<number>(effectivePanelWidthPercent);
   panelWidthPercentRef.current = effectivePanelWidthPercent;
   const resizeIpcRafRef = useRef<number | null>(null);
+  const activePointerIdRef = useRef<number | null>(null);
   const resizeDragStartRef = useRef<{
     startX: number;
     startScreenX: number;
@@ -568,9 +577,14 @@ export const App: React.FC = () => {
     }
   }, [activeTab, isPanelOpen]);
 
-  // Dismiss simulated System Tray menu on outside click or Escape
+  // Dismiss simulated System Tray menu on outside click or Escape & route initial focus
   useEffect(() => {
     if (!isTrayMenuOpen) return;
+    const rafId = window.requestAnimationFrame(() => {
+      const menu = document.getElementById('tray-context-menu');
+      const firstItem = menu?.querySelector<HTMLElement>('[role="menuitem"]');
+      firstItem?.focus();
+    });
     const handleMouseDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -584,15 +598,37 @@ export const App: React.FC = () => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setIsTrayMenuOpen(false);
+        window.requestAnimationFrame(() => {
+          document.getElementById('tray-toggle-btn')?.focus();
+        });
       }
     };
     window.addEventListener('mousedown', handleMouseDown);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
+      window.cancelAnimationFrame(rafId);
       window.removeEventListener('mousedown', handleMouseDown);
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [isTrayMenuOpen]);
+
+  // Deterministic Web-mode focus restoration when closing #side-panel
+  const prevIsPanelOpenRef = useRef<boolean>(isPanelOpen);
+  useEffect(() => {
+    const wasOpen = prevIsPanelOpenRef.current;
+    prevIsPanelOpenRef.current = isPanelOpen;
+    if (wasOpen && !isPanelOpen && !isElectronWindow) {
+      const rafId = window.requestAnimationFrame(() => {
+        if (document.body.hasAttribute('data-sideflow-modal-open')) return;
+        const targetId =
+          showEdgeHandleRef.current || isDictatingRef.current
+            ? 'edge-peek-handle'
+            : 'tray-toggle-btn';
+        document.getElementById(targetId)?.focus();
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+  }, [isPanelOpen, isElectronWindow]);
 
   const togglePanel = useCallback((forceState?: boolean) => {
     setIsPanelOpen((prev) => {
@@ -972,10 +1008,18 @@ export const App: React.FC = () => {
         }
         e.preventDefault();
         if (!isPanelOpen) {
+          commandPaletteOpenedFromClosedRef.current = true;
+          commandPaletteDidNavigateRef.current = false;
           togglePanel(true);
           setIsCommandPaletteOpen(true);
         } else {
-          setIsCommandPaletteOpen((prev) => !prev);
+          setIsCommandPaletteOpen((prev) => {
+            if (!prev) {
+              commandPaletteOpenedFromClosedRef.current = false;
+              commandPaletteDidNavigateRef.current = false;
+            }
+            return !prev;
+          });
         }
         return;
       }
@@ -1024,7 +1068,19 @@ export const App: React.FC = () => {
         };
         if (tabMap[e.key]) {
           e.preventDefault();
-          setActiveTab(tabMap[e.key]);
+          const nextTab = tabMap[e.key];
+          setActiveTab(nextTab);
+          window.requestAnimationFrame(() => {
+            const activeEl = document.activeElement;
+            const sidePanel = document.getElementById('side-panel');
+            if (
+              !activeEl ||
+              activeEl === document.body ||
+              (sidePanel && !sidePanel.contains(activeEl))
+            ) {
+              document.getElementById(`tab-btn-${nextTab}`)?.focus();
+            }
+          });
           return;
         }
         if (e.key.toLowerCase() === 'f') {
@@ -1100,11 +1156,11 @@ export const App: React.FC = () => {
     [setPanelWidthPercent, notify]
   );
 
-  // On-the-fly interactive drag resizing of the panel inner edge (coalesced via rAF, persisted once on mouseup)
+  // On-the-fly interactive drag resizing of the panel inner edge (coalesced via rAF, persisted once on pointerup/mouseup)
   useEffect(() => {
     if (!isResizingPanel) return;
 
-    const handleMouseMove = (e: MouseEvent) => {
+    const updateDragFromCoords = (clientX: number, screenX: number) => {
       const dragState = resizeDragStartRef.current;
       if (!dragState) return;
 
@@ -1112,7 +1168,7 @@ export const App: React.FC = () => {
 
       if (
         isElectronWindow &&
-        (e.screenX !== 0 || dragState.startScreenX !== 0)
+        (screenX !== 0 || dragState.startScreenX !== 0)
       ) {
         const screenWidth = Math.max(
           320,
@@ -1122,14 +1178,14 @@ export const App: React.FC = () => {
             window.innerWidth ||
             1920
         );
-        const deltaX = e.screenX - dragState.startScreenX;
+        const deltaX = screenX - dragState.startScreenX;
         const signedDelta = activeEffectiveEdge === 'left' ? deltaX : -deltaX;
         const deltaPct = (signedDelta / screenWidth) * 100;
         nextPercent = clampPanelWidthPercent(dragState.startPercent + deltaPct);
       } else {
         const viewportWidth = Math.max(320, window.innerWidth || 1024);
-        if (dragState.startX > 0 && e.clientX > 0) {
-          const deltaX = e.clientX - dragState.startX;
+        if (dragState.startX > 0 && clientX > 0) {
+          const deltaX = clientX - dragState.startX;
           const signedDelta = activeEffectiveEdge === 'left' ? deltaX : -deltaX;
           const deltaPct = (signedDelta / viewportWidth) * 100;
           nextPercent = clampPanelWidthPercent(
@@ -1137,7 +1193,7 @@ export const App: React.FC = () => {
           );
         } else {
           const widthPx =
-            activeEffectiveEdge === 'left' ? e.clientX : viewportWidth - e.clientX;
+            activeEffectiveEdge === 'left' ? clientX : viewportWidth - clientX;
           nextPercent = clampPanelWidthPercent(
             (widthPx / viewportWidth) * 100
           );
@@ -1159,13 +1215,14 @@ export const App: React.FC = () => {
       }
     };
 
-    const handleMouseUp = () => {
+    const finishDrag = () => {
       if (resizeIpcRafRef.current !== null) {
         window.cancelAnimationFrame(resizeIpcRafRef.current);
         resizeIpcRafRef.current = null;
       }
       const dragState = resizeDragStartRef.current;
       resizeDragStartRef.current = null;
+      activePointerIdRef.current = null;
       setIsResizingPanel(false);
       if (dragState?.hasChanged) {
         const finalPct = panelWidthPercentRef.current;
@@ -1182,6 +1239,41 @@ export const App: React.FC = () => {
       }
     };
 
+    const handlePointerMove = (e: PointerEvent) => {
+      if (
+        activePointerIdRef.current !== null &&
+        e.pointerId !== undefined &&
+        e.pointerId !== activePointerIdRef.current
+      ) {
+        return;
+      }
+      updateDragFromCoords(e.clientX, e.screenX);
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      if (
+        activePointerIdRef.current !== null &&
+        e.pointerId !== undefined &&
+        e.pointerId !== activePointerIdRef.current
+      ) {
+        return;
+      }
+      finishDrag();
+    };
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (activePointerIdRef.current !== null) return;
+      updateDragFromCoords(e.clientX, e.screenX);
+    };
+
+    const handleMouseUp = () => {
+      if (activePointerIdRef.current !== null) return;
+      finishDrag();
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
     return () => {
@@ -1189,6 +1281,10 @@ export const App: React.FC = () => {
         window.cancelAnimationFrame(resizeIpcRafRef.current);
         resizeIpcRafRef.current = null;
       }
+      activePointerIdRef.current = null;
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
@@ -1895,7 +1991,7 @@ export const App: React.FC = () => {
                       data-testid={`sim-cursor-monitor-${d.id}`}
                       aria-pressed={isCursorHere}
                       onClick={() => setSimulatedCursorDisplayId(d.id)}
-                      className={`px-2 py-0.5 rounded-lg text-[11px] font-mono border transition ${
+                      className={`min-h-[28px] px-2.5 py-1 rounded-lg text-[11px] font-mono border transition ${
                         isCursorHere
                           ? 'bg-indigo-600 text-white border-indigo-400/60'
                           : 'bg-slate-800/80 hover:bg-slate-700 text-slate-300 border-slate-700'
@@ -1923,7 +2019,7 @@ export const App: React.FC = () => {
                         data-testid={`companion-edge-tab-${d.id}`}
                         aria-label={`Open SideFlow on Monitor ${d.index} (${shortcut.label})`}
                         onClick={() => handleActivateDisplay(d.id, true)}
-                        className="px-2.5 py-0.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/40 text-[11px] text-indigo-200 font-medium transition"
+                        className="min-h-[28px] px-2.5 py-1 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/40 text-[11px] text-indigo-200 font-medium transition"
                       >
                         Click Monitor {d.index} {compEdge === 'left' ? 'Left' : 'Right'} Edge Tab
                       </button>
@@ -2001,6 +2097,44 @@ export const App: React.FC = () => {
                   id="tray-context-menu"
                   role="menu"
                   aria-label="SideFlow System Tray Menu"
+                  onKeyDown={(e) => {
+                    const items = Array.from(
+                      e.currentTarget.querySelectorAll<HTMLElement>(
+                        '[role="menuitem"]'
+                      )
+                    );
+                    if (items.length === 0) return;
+                    const currentIdx = items.indexOf(
+                      document.activeElement as HTMLElement
+                    );
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      const next = items[(currentIdx + 1) % items.length];
+                      next?.focus();
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      const prev =
+                        items[
+                          (currentIdx - 1 + items.length) % items.length
+                        ];
+                      prev?.focus();
+                    } else if (e.key === 'Home') {
+                      e.preventDefault();
+                      items[0]?.focus();
+                    } else if (e.key === 'End') {
+                      e.preventDefault();
+                      items[items.length - 1]?.focus();
+                    } else if (e.key === 'Tab') {
+                      setIsTrayMenuOpen(false);
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsTrayMenuOpen(false);
+                      window.requestAnimationFrame(() => {
+                        document.getElementById('tray-toggle-btn')?.focus();
+                      });
+                    }
+                  }}
                   className="absolute bottom-14 right-4 w-56 bg-slate-900/95 backdrop-blur-xl border border-slate-700 rounded-2xl p-2 shadow-2xl z-50"
                 >
                   <div className="px-3 py-2 border-b border-slate-800 mb-1">
@@ -2016,8 +2150,16 @@ export const App: React.FC = () => {
                     type="button"
                     role="menuitem"
                     onClick={() => {
+                      const willOpen = !isPanelOpen;
                       togglePanel();
                       setIsTrayMenuOpen(false);
+                      if (willOpen) {
+                        window.requestAnimationFrame(() => {
+                          document
+                            .getElementById(`tab-btn-${activeTabRef.current}`)
+                            ?.focus();
+                        });
+                      }
                     }}
                     className="w-full text-left px-3 py-2 text-xs rounded-xl hover:bg-slate-800 flex items-center justify-between text-slate-200"
                   >
@@ -2042,6 +2184,9 @@ export const App: React.FC = () => {
                       setActiveTab('drawers');
                       togglePanel(true);
                       setIsTrayMenuOpen(false);
+                      window.requestAnimationFrame(() => {
+                        document.getElementById('tab-btn-drawers')?.focus();
+                      });
                     }}
                     className="w-full text-left px-3 py-2 text-xs rounded-xl hover:bg-slate-800 flex items-center gap-2 text-slate-200"
                   >
@@ -2055,6 +2200,9 @@ export const App: React.FC = () => {
                       setActiveTab('flowchart');
                       togglePanel(true);
                       setIsTrayMenuOpen(false);
+                      window.requestAnimationFrame(() => {
+                        document.getElementById('tab-btn-flowchart')?.focus();
+                      });
                     }}
                     className="w-full text-left px-3 py-2 text-xs rounded-xl hover:bg-slate-800 flex items-center gap-2 text-slate-200"
                   >
@@ -2071,6 +2219,9 @@ export const App: React.FC = () => {
                       setActiveTab('notes');
                       togglePanel(true);
                       setIsTrayMenuOpen(false);
+                      window.requestAnimationFrame(() => {
+                        document.getElementById('tab-btn-notes')?.focus();
+                      });
                     }}
                     className="w-full text-left px-3 py-2 text-xs rounded-xl hover:bg-slate-800 flex items-center gap-2 text-slate-200"
                   >
@@ -2085,6 +2236,9 @@ export const App: React.FC = () => {
                       setActiveTab('settings');
                       togglePanel(true);
                       setIsTrayMenuOpen(false);
+                      window.requestAnimationFrame(() => {
+                        document.getElementById('tab-btn-settings')?.focus();
+                      });
                     }}
                     className="w-full text-left px-3 py-2 text-xs rounded-xl hover:bg-slate-800 flex items-center gap-2 text-slate-300"
                   >
@@ -2102,6 +2256,7 @@ export const App: React.FC = () => {
                 type="button"
                 id="tray-toggle-btn"
                 onClick={() => setIsTrayMenuOpen((prev) => !prev)}
+                aria-haspopup="menu"
                 aria-expanded={isTrayMenuOpen}
                 aria-controls="tray-context-menu"
                 title="SideFlow System Tray Icon (Click for menu)"
@@ -2270,7 +2425,12 @@ export const App: React.FC = () => {
             window.sideflow?.setIgnoreMouseEvents?.(true);
           }
         }}
-        onClick={() => togglePanel(true)}
+        onClick={() => {
+          togglePanel(true);
+          window.requestAnimationFrame(() => {
+            document.getElementById(`tab-btn-${activeTabRef.current}`)?.focus();
+          });
+        }}
         tabIndex={!isPanelOpen && (showEdgeHandle || isDictating) ? 0 : -1}
         aria-hidden={isPanelOpen || (!showEdgeHandle && !isDictating)}
         aria-label={
@@ -2285,17 +2445,15 @@ export const App: React.FC = () => {
         }
         className={`fixed ${
           activeEffectiveEdge === 'left'
-            ? 'left-0 rounded-r-xl border-y border-r'
-            : 'right-0 rounded-l-xl border-y border-l'
+            ? 'left-0 rounded-r-xl border-2 border-l-0'
+            : 'right-0 rounded-l-xl border-2 border-r-0'
         } top-[28%] -translate-y-1/2 z-30 ${
           isDictating
-            ? 'bg-rose-600/95 hover:bg-rose-500 border-rose-300/60'
-            : 'bg-indigo-600/80 hover:bg-indigo-500 border-indigo-300/40'
-        } text-white py-5 px-1 shadow-lg transition-all duration-300 motion-reduce:transition-none hover:px-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white focus-visible:px-2.5 group flex flex-col items-center gap-2 ${
+            ? 'bg-rose-700 hover:bg-rose-800 border-rose-300 text-white'
+            : 'bg-slate-800/95 hover:bg-slate-800 border-indigo-400 text-slate-50'
+        } py-5 px-1 shadow-lg transition-all duration-300 motion-reduce:transition-none hover:px-2.5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white focus-visible:px-2.5 group flex flex-col items-center gap-2 ${
           !isPanelOpen && (showEdgeHandle || isDictating)
-            ? isDictating
-              ? 'opacity-100'
-              : 'opacity-70 hover:opacity-100 focus-visible:opacity-100'
+            ? 'opacity-100'
             : 'opacity-0 pointer-events-none invisible'
         }`}
       >
@@ -2365,7 +2523,31 @@ export const App: React.FC = () => {
           aria-valuenow={effectivePanelWidthPercent}
           tabIndex={isPanelOpen ? 0 : -1}
           title={`Drag to resize panel (${effectivePanelWidthPercent}% of screen) • Double-click to reset`}
+          onPointerDown={(e) => {
+            if (e.button !== undefined && e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+            activePointerIdRef.current = e.pointerId ?? 1;
+            try {
+              (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+            } catch {
+              // ignore when synthetic PointerEvent is used in jsdom
+            }
+            resizeDragStartRef.current = {
+              startX: e.clientX,
+              startScreenX: e.screenX,
+              startPercent: panelWidthPercentRef.current,
+              hasChanged: false,
+            };
+            setIsResizingPanel(true);
+          }}
           onMouseDown={(e) => {
+            if (
+              activePointerIdRef.current !== null ||
+              resizeDragStartRef.current !== null
+            ) {
+              return;
+            }
             e.preventDefault();
             e.stopPropagation();
             resizeDragStartRef.current = {
@@ -2407,7 +2589,7 @@ export const App: React.FC = () => {
               : isElectronWindow
               ? 'left-0'
               : 'left-0 -translate-x-1/2'
-          } w-3 cursor-ew-resize z-40 group flex items-center justify-center select-none`}
+          } w-6 cursor-ew-resize z-40 group flex items-center justify-center select-none`}
         >
           <div
             className={`w-1 h-full transition-colors ${
@@ -2420,7 +2602,7 @@ export const App: React.FC = () => {
             className={`absolute top-1/2 -translate-y-1/2 w-2.5 h-12 rounded-full border flex flex-col items-center justify-center gap-0.5 transition-all ${
               isResizingPanel
                 ? 'bg-indigo-600 border-indigo-300 scale-110 shadow-lg'
-                : 'bg-slate-800/90 border-slate-600/80 group-hover:bg-indigo-600/90 group-hover:border-indigo-400'
+                : 'bg-slate-800/90 border-slate-400/90 group-hover:bg-indigo-600/90 group-hover:border-indigo-400'
             }`}
           >
             <span className="w-0.5 h-3 rounded-full bg-slate-300/80" />
@@ -2446,11 +2628,14 @@ export const App: React.FC = () => {
           onClosePanel={() => togglePanel(false)}
           onOpenCommandPalette={() => {
             setIsRecordingHotkey(false);
+            commandPaletteOpenedFromClosedRef.current = false;
+            commandPaletteDidNavigateRef.current = false;
             setIsCommandPaletteOpen(true);
           }}
           shortcutLabel={shortcut.label}
           isDictating={isDictating}
           effectiveEdge={activeEffectiveEdge}
+          isElectron={isElectronWindow}
           isWideStudio={effectivePanelWidthPercent >= 55}
           onToggleWideStudio={() => {
             const currentW = effectivePanelWidthPercent;
@@ -2465,7 +2650,11 @@ export const App: React.FC = () => {
             id="tabpanel-drawers"
             aria-labelledby="tab-btn-drawers"
             className={`flex-1 flex flex-col overflow-hidden ${
-              activeEffectiveEdge === 'left' ? 'pr-2.5' : ''
+              activeEffectiveEdge === 'left'
+                ? isElectronWindow
+                  ? 'pr-6'
+                  : 'pr-3'
+                : ''
             }`}
           >
             <DockView
@@ -2488,7 +2677,11 @@ export const App: React.FC = () => {
             id="tabpanel-flowchart"
             aria-labelledby="tab-btn-flowchart"
             className={`flex-1 flex flex-col overflow-hidden ${
-              activeEffectiveEdge === 'left' ? 'pr-2.5' : ''
+              activeEffectiveEdge === 'left'
+                ? isElectronWindow
+                  ? 'pr-6'
+                  : 'pr-3'
+                : ''
             }`}
           >
             <FlowCanvas
@@ -2581,7 +2774,11 @@ export const App: React.FC = () => {
             className={
               activeTab === 'notes'
                 ? `flex-1 flex flex-col overflow-hidden ${
-                    activeEffectiveEdge === 'left' ? 'pr-2.5' : ''
+                    activeEffectiveEdge === 'left'
+                      ? isElectronWindow
+                        ? 'pr-6'
+                        : 'pr-3'
+                      : ''
                   }`
                 : 'hidden'
             }
@@ -2692,7 +2889,11 @@ export const App: React.FC = () => {
             id="tabpanel-settings"
             aria-labelledby="tab-btn-settings"
             className={`flex-1 flex flex-col overflow-hidden ${
-              activeEffectiveEdge === 'left' ? 'pr-2.5' : ''
+              activeEffectiveEdge === 'left'
+                ? isElectronWindow
+                  ? 'pr-6'
+                  : 'pr-3'
+                : ''
             }`}
           >
             <SettingsView
@@ -2797,7 +2998,35 @@ export const App: React.FC = () => {
       {isCommandPaletteOpen && (
         <CommandPalette
           isOpen={isCommandPaletteOpen}
-          onClose={() => setIsCommandPaletteOpen(false)}
+          onClose={() => {
+            const openedFromClosed = commandPaletteOpenedFromClosedRef.current;
+            commandPaletteOpenedFromClosedRef.current = false;
+            setIsCommandPaletteOpen(false);
+            if (openedFromClosed) {
+              window.requestAnimationFrame(() => {
+                if (
+                  !isPanelOpenRef.current ||
+                  commandPaletteDidNavigateRef.current ||
+                  document.body.hasAttribute('data-sideflow-modal-open')
+                ) {
+                  commandPaletteDidNavigateRef.current = false;
+                  return;
+                }
+                const activeEl = document.activeElement;
+                const sidePanel = document.getElementById('side-panel');
+                if (
+                  !activeEl ||
+                  activeEl === document.body ||
+                  activeEl.id === 'edge-peek-handle' ||
+                  (sidePanel && !sidePanel.contains(activeEl))
+                ) {
+                  document
+                    .getElementById(`tab-btn-${activeTabRef.current}`)
+                    ?.focus();
+                }
+              });
+            }
+          }}
           drawers={drawers}
           notes={notes}
           activeNoteId={activeNoteId}
@@ -2818,6 +3047,7 @@ export const App: React.FC = () => {
             });
           }}
           onSelectDiagram={(diagram: FlowDiagramItem) => {
+            commandPaletteDidNavigateRef.current = true;
             try {
               const existingDiags = readSharedStorage<FlowDiagramItem[] | null>(
                 'sideflow_flow_diagrams_v1',
@@ -2857,6 +3087,7 @@ export const App: React.FC = () => {
             );
           }}
           onCreateDiagram={() => {
+            commandPaletteDidNavigateRef.current = true;
             let existing: FlowDiagramItem[] = [];
             const parsedDiags = readSharedStorage<unknown>(
               'sideflow_flow_diagrams_v1',
@@ -2919,6 +3150,7 @@ export const App: React.FC = () => {
             notify('Created New Flowchart', 'check', newDiag.title);
           }}
           onAutoLayoutFlow={() => {
+            commandPaletteDidNavigateRef.current = true;
             const applyDagLayout = (
               computeDagLayoutFn: (state: FlowchartState) => FlowNode[]
             ) => {
@@ -2971,6 +3203,7 @@ export const App: React.FC = () => {
             }
           }}
           onSelectNote={(noteId: string) => {
+            commandPaletteDidNavigateRef.current = true;
             setActiveNoteId(noteId);
             setActiveTab('notes');
             window.requestAnimationFrame(() => {
@@ -2978,6 +3211,7 @@ export const App: React.FC = () => {
             });
           }}
           onCreateNote={() => {
+            commandPaletteDidNavigateRef.current = true;
             const newNote: NoteItem = {
               id: `note-${Date.now()}`,
               title: `Quick Note ${notes.length + 1}`,
@@ -2993,6 +3227,7 @@ export const App: React.FC = () => {
             notify('Created New Scratchpad Note', 'check', newNote.title);
           }}
           onSelectTab={(tab: TabId) => {
+            commandPaletteDidNavigateRef.current = true;
             setActiveTab(tab);
             window.requestAnimationFrame(() => {
               document.getElementById(`tab-btn-${tab}`)?.focus();
@@ -3011,8 +3246,14 @@ export const App: React.FC = () => {
           }}
           onExportBackup={handleExportBackup}
           onCheckForUpdates={handleCheckForUpdates}
-          onOpenOnboardingWizard={() => setIsOnboardingModalOpen(true)}
-          onClosePanel={() => togglePanel(false)}
+          onOpenOnboardingWizard={() => {
+            commandPaletteDidNavigateRef.current = true;
+            setIsOnboardingModalOpen(true);
+          }}
+          onClosePanel={() => {
+            commandPaletteDidNavigateRef.current = true;
+            togglePanel(false);
+          }}
           clipboardEntries={clipboardHistory}
           clipboardSettings={clipboardSettingsRef.current}
           onCopyClipboardEntry={handleCopyClipboardEntry}
@@ -3090,6 +3331,7 @@ export const App: React.FC = () => {
           shortcut={shortcut}
           isRecordingHotkey={isRecordingHotkey}
           onStartRecordingHotkey={() => setIsRecordingHotkey((prev) => !prev)}
+          onCancelRecordingHotkey={() => setIsRecordingHotkey(false)}
           onSelectShortcutPreset={(preset) => {
             setIsRecordingHotkey(false);
             setShortcut(preset);

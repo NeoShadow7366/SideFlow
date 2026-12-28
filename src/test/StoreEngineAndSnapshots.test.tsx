@@ -281,8 +281,15 @@ describe('Phase 3 Authoritative StoreEngine, Disk Icon Cache & Rolling Snapshot 
     const restoreBtn = await screen.findByTestId(
       'restore-snapshot-btn-sideflow-backup-2026-11-13.json'
     );
+    fireEvent.click(restoreBtn);
+
+    const confirmModal = await screen.findByTestId(
+      'confirm-restore-snapshot-modal'
+    );
+    expect(confirmModal).toHaveAttribute('role', 'alertdialog');
+
     await act(async () => {
-      fireEvent.click(restoreBtn);
+      fireEvent.click(screen.getByTestId('confirm-restore-snapshot-btn'));
     });
 
     // Strict Offline Mode checkbox in Settings reflects restored `sideflow_strict_offline: true`

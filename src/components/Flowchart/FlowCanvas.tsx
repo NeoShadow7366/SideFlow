@@ -93,6 +93,7 @@ import {
 import { LucidModal } from './LucidModal';
 import { FlowMinimap } from './FlowMinimap';
 import { FloatingPortal } from '../FloatingPortal';
+import { Modal } from '../Modal';
 
 interface FlowCanvasProps {
   flowData: FlowchartState;
@@ -973,19 +974,69 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
   const [isHealthPopoverOpen, setIsHealthPopoverOpen] = useState<boolean>(false);
   const [isCompactToolsExpanded, setIsCompactToolsExpanded] =
     useState<boolean>(false);
+  const [liveStatusAnnouncement, setLiveStatusAnnouncement] =
+    useState<string>('');
+  const [pendingDeleteDiagramId, setPendingDeleteDiagramId] = useState<
+    string | null
+  >(null);
   const healthBtnRef = useRef<HTMLButtonElement | null>(null);
+  const shapePaletteToggleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const shapePalettePopoverRef = useRef<HTMLDivElement | null>(null);
+  const shapePaletteSearchRef = useRef<HTMLInputElement | null>(null);
+  const cancelDeleteDiagramBtnRef = useRef<HTMLButtonElement | null>(null);
+  const edgeLabelInputRef = useRef<HTMLInputElement | null>(null);
+  const edgeReturnFocusRef = useRef<HTMLElement | null>(null);
+  const edgeToolbarCancelOnCloseRef = useRef<boolean>(false);
+  const compartmentReturnFocusRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    if (!isHealthPopoverOpen) return;
-    const onMouseDownWindow = (ev: MouseEvent) => {
-      const target = ev.target as HTMLElement | null;
-      if (!target) return;
-      if (healthBtnRef.current?.contains(target)) return;
-      if (target.closest('[data-testid="flow-health-popover"]')) return;
-      setIsHealthPopoverOpen(false);
+    if (editingEdgeIdx === null) return;
+    edgeToolbarCancelOnCloseRef.current = false;
+    const idxAtOpen = editingEdgeIdx;
+    const handleEscapeCapture = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      edgeToolbarCancelOnCloseRef.current = true;
+      setEditingEdgeIdx(null);
+      const pill =
+        edgeReturnFocusRef.current &&
+        document.body.contains(edgeReturnFocusRef.current)
+          ? edgeReturnFocusRef.current
+          : document.querySelector<HTMLElement>(
+              `[data-testid="edge-label-pill-${idxAtOpen}"]`
+            );
+      pill?.focus();
     };
-    window.addEventListener('mousedown', onMouseDownWindow);
-    return () => window.removeEventListener('mousedown', onMouseDownWindow);
-  }, [isHealthPopoverOpen]);
+    window.addEventListener('keydown', handleEscapeCapture, true);
+    return () =>
+      window.removeEventListener('keydown', handleEscapeCapture, true);
+  }, [editingEdgeIdx]);
+
+  useEffect(() => {
+    if (!isShapePaletteOpen) return;
+    shapePaletteSearchRef.current?.focus();
+    let sawPointerDown = false;
+    const handleOutsidePointer = (ev: Event) => {
+      if (ev.type === 'pointerdown') {
+        sawPointerDown = true;
+      } else if (ev.type === 'mousedown' && sawPointerDown) {
+        sawPointerDown = false;
+        return;
+      }
+      const target = ev.target as Node | null;
+      if (!target) return;
+      if (shapePaletteToggleBtnRef.current?.contains(target)) return;
+      if (shapePalettePopoverRef.current?.contains(target)) return;
+      setIsShapePaletteOpen(false);
+    };
+    window.addEventListener('pointerdown', handleOutsidePointer, true);
+    window.addEventListener('mousedown', handleOutsidePointer, true);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutsidePointer, true);
+      window.removeEventListener('mousedown', handleOutsidePointer, true);
+    };
+  }, [isShapePaletteOpen]);
   const nodeElementRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const isCopyingPngRef = useRef<boolean>(false);
   const draggingWaypointRef = useRef<{ edgeIdx: number } | null>(null);
@@ -1038,10 +1089,19 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
   snapToGridRef.current = snapToGrid;
 
   const [, setHistoryTick] = useState<number>(0);
-  const historyRef = useRef<{
-    past: FlowchartState[];
-    future: FlowchartState[];
-  }>({ past: [], future: [] });
+  const historyMapRef = useRef<
+    Map<string, { past: FlowchartState[]; future: FlowchartState[] }>
+  >(new Map());
+
+  const getHistoryForDiagram = useCallback((diagramId: string) => {
+    const key = diagramId || 'default';
+    let entry = historyMapRef.current.get(key);
+    if (!entry) {
+      entry = { past: [], future: [] };
+      historyMapRef.current.set(key, entry);
+    }
+    return entry;
+  }, []);
 
   const flowDataRef = useRef<FlowchartState>(flowData);
   flowDataRef.current = flowData;
@@ -1174,11 +1234,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         const snapshot = JSON.parse(
           JSON.stringify(current)
         ) as FlowchartState;
-        historyRef.current.past = [
-          ...historyRef.current.past.slice(-29),
-          snapshot,
-        ];
-        historyRef.current.future = [];
+        const activeHist = getHistoryForDiagram(activeDiagramIdRef.current);
+        activeHist.past = [...activeHist.past.slice(-29), snapshot];
+        activeHist.future = [];
         flowDataRef.current = next;
         setHistoryTick((t) => t + 1);
         onChangeFlowData(next);
@@ -1191,22 +1249,23 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         );
       }
     },
-    [onChangeFlowData, setSavedDiagrams]
+    [onChangeFlowData, setSavedDiagrams, getHistoryForDiagram]
   );
 
   const handleUndo = useCallback(() => {
-    if (historyRef.current.past.length === 0) return;
+    const activeHist = getHistoryForDiagram(activeDiagramIdRef.current);
+    if (activeHist.past.length === 0) return;
     const current = flowDataRef.current;
-    const previous =
-      historyRef.current.past[historyRef.current.past.length - 1];
-    historyRef.current.past = historyRef.current.past.slice(0, -1);
-    historyRef.current.future = [
+    const previous = activeHist.past[activeHist.past.length - 1];
+    activeHist.past = activeHist.past.slice(0, -1);
+    activeHist.future = [
       JSON.parse(JSON.stringify(current)) as FlowchartState,
-      ...historyRef.current.future.slice(0, 29),
+      ...activeHist.future.slice(0, 29),
     ];
     flowDataRef.current = previous;
     setHistoryTick((t) => t + 1);
     onChangeFlowData(previous);
+    setLiveStatusAnnouncement('Undid flowchart change');
     setSavedDiagrams((prevDiagrams) =>
       prevDiagrams.map((d) =>
         d.id === activeDiagramIdRef.current
@@ -1214,20 +1273,22 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           : d
       )
     );
-  }, [onChangeFlowData, setSavedDiagrams]);
+  }, [onChangeFlowData, setSavedDiagrams, getHistoryForDiagram]);
 
   const handleRedo = useCallback(() => {
-    if (historyRef.current.future.length === 0) return;
+    const activeHist = getHistoryForDiagram(activeDiagramIdRef.current);
+    if (activeHist.future.length === 0) return;
     const current = flowDataRef.current;
-    const next = historyRef.current.future[0];
-    historyRef.current.future = historyRef.current.future.slice(1);
-    historyRef.current.past = [
-      ...historyRef.current.past.slice(-29),
+    const next = activeHist.future[0];
+    activeHist.future = activeHist.future.slice(1);
+    activeHist.past = [
+      ...activeHist.past.slice(-29),
       JSON.parse(JSON.stringify(current)) as FlowchartState,
     ];
     flowDataRef.current = next;
     setHistoryTick((t) => t + 1);
     onChangeFlowData(next);
+    setLiveStatusAnnouncement('Redid flowchart change');
     setSavedDiagrams((prevDiagrams) =>
       prevDiagrams.map((d) =>
         d.id === activeDiagramIdRef.current
@@ -1235,19 +1296,30 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           : d
       )
     );
-  }, [onChangeFlowData, setSavedDiagrams]);
+  }, [onChangeFlowData, setSavedDiagrams, getHistoryForDiagram]);
 
   const handleZoomIn = () => {
-    setZoomLevel((z) => Math.min(2.25, Math.round((z + 0.15) * 100) / 100));
+    const nextZoom = Math.min(
+      2.25,
+      Math.round((zoomRef.current + 0.15) * 100) / 100
+    );
+    setZoomLevel(nextZoom);
+    setLiveStatusAnnouncement(`Zoom ${Math.round(nextZoom * 100)}%`);
   };
 
   const handleZoomOut = () => {
-    setZoomLevel((z) => Math.max(0.35, Math.round((z - 0.15) * 100) / 100));
+    const nextZoom = Math.max(
+      0.35,
+      Math.round((zoomRef.current - 0.15) * 100) / 100
+    );
+    setZoomLevel(nextZoom);
+    setLiveStatusAnnouncement(`Zoom ${Math.round(nextZoom * 100)}%`);
   };
 
   const handleResetZoom = () => {
     setZoomLevel(1);
     setPanOffset({ x: 0, y: 0 });
+    setLiveStatusAnnouncement('Zoom 100%');
   };
 
   const handleFitView = useCallback(() => {
@@ -1283,6 +1355,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
 
     setZoomLevel(roundedZoom);
     setPanOffset({ x: nextPanX, y: nextPanY });
+    setLiveStatusAnnouncement(`Zoom ${Math.round(roundedZoom * 100)}%`);
   }, []);
 
   // Keep live Mermaid code drawer in sync when non-drag flowData changes on canvas
@@ -1968,6 +2041,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     });
     setSelectedNodeId(null);
     setSelectedNodeIds([]);
+    setLiveStatusAnnouncement(`Deleted ${idsToDelete.length} nodes`);
     onNotify(
       `Deleted ${idsToDelete.length} Nodes`,
       'check',
@@ -2116,12 +2190,18 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     [savedDiagrams, activeDiagramId]
   );
 
+  const pendingDeleteDiagram = useMemo(
+    () =>
+      savedDiagrams.find((d) => d.id === pendingDeleteDiagramId) || null,
+    [savedDiagrams, pendingDeleteDiagramId]
+  );
+
   const handleSelectDiagram = (diagramId: string) => {
     const target = savedDiagrams.find((d) => d.id === diagramId);
     if (!target) return;
     setActiveDiagramId(diagramId);
     activeDiagramIdRef.current = diagramId;
-    historyRef.current = { past: [], future: [] };
+    getHistoryForDiagram(diagramId);
     setHistoryTick((t) => t + 1);
     setSelectedNodeId(null);
     setSelectedNodeIds([]);
@@ -2156,7 +2236,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     setSavedDiagrams((prev) => [...prev, newItem]);
     setActiveDiagramId(newId);
     activeDiagramIdRef.current = newId;
-    historyRef.current = { past: [], future: [] };
+    getHistoryForDiagram(newId);
     setHistoryTick((t) => t + 1);
     setSelectedNodeId('n2');
     setSelectedNodeIds(['n2']);
@@ -2221,7 +2301,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             });
             setActiveDiagramId(deletedDiagram.id);
             activeDiagramIdRef.current = deletedDiagram.id;
-            historyRef.current = { past: [], future: [] };
+            getHistoryForDiagram(deletedDiagram.id);
             setHistoryTick((t) => t + 1);
             setSelectedNodeId(null);
             setSelectedNodeIds([]);
@@ -2357,10 +2437,16 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       }
 
       if (e.key === 'Escape') {
+        const wasShapePaletteOpen = isShapePaletteOpen;
+        const prevCompartmentNodeId = compartmentNodeId;
+        const prevEditingEdgeIdx = editingEdgeIdx;
+        const wasHealthOpen = isHealthPopoverOpen;
+
         const hasTransientOverlay =
           connectMode ||
           marqueeMode ||
           isShapePaletteOpen ||
+          isHealthPopoverOpen ||
           Boolean(editingNodeId) ||
           editingEdgeIdx !== null ||
           Boolean(editingSubgraphId) ||
@@ -2372,11 +2458,39 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         setMarqueeMode(false);
         setMarqueeBox(null);
         setIsShapePaletteOpen(false);
+        setIsHealthPopoverOpen(false);
         setEditingNodeId(null);
+        if (prevEditingEdgeIdx !== null) {
+          edgeToolbarCancelOnCloseRef.current = true;
+        }
         setEditingEdgeIdx(null);
         setEditingSubgraphId(null);
         setCompartmentNodeId(null);
         setDraftConnection(null);
+
+        if (wasShapePaletteOpen) {
+          window.requestAnimationFrame(() =>
+            shapePaletteToggleBtnRef.current?.focus()
+          );
+        } else if (wasHealthOpen) {
+          window.requestAnimationFrame(() => healthBtnRef.current?.focus());
+        } else if (prevCompartmentNodeId) {
+          window.requestAnimationFrame(() => {
+            document
+              .querySelector<HTMLElement>(
+                `[data-testid="edit-compartment-btn-${prevCompartmentNodeId}"]`
+              )
+              ?.focus();
+          });
+        } else if (prevEditingEdgeIdx !== null) {
+          window.requestAnimationFrame(() => {
+            document
+              .querySelector<HTMLElement>(
+                `[data-testid="edge-label-pill-${prevEditingEdgeIdx}"]`
+              )
+              ?.focus();
+          });
+        }
 
         if (!hasTransientOverlay) {
           setSelectedNodeIds([]);
@@ -2446,7 +2560,27 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         selectedNodeIdsRef.current.length > 1
       ) {
         e.preventDefault();
+        const delSet = new Set(selectedNodeIdsRef.current);
+        const hiddenIds = new Set<string>();
+        for (const sg of flowDataRef.current.subgraphs || []) {
+          if (sg.collapsed) {
+            for (const id of sg.nodeIds) hiddenIds.add(id);
+          }
+        }
+        const remainingVisible = flowDataRef.current.nodes.filter(
+          (n) => !delSet.has(n.id) && !hiddenIds.has(n.id)
+        );
+        const nextFocusNode = remainingVisible[0] || null;
         handleBatchDeleteSelected();
+        window.requestAnimationFrame(() => {
+          if (nextFocusNode) {
+            setSelectedNodeId(nextFocusNode.id);
+            setSelectedNodeIds([nextFocusNode.id]);
+            nodeElementRefs.current.get(nextFocusNode.id)?.focus();
+          } else {
+            canvasWrapperRef.current?.focus();
+          }
+        });
       }
     };
 
@@ -2456,6 +2590,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     connectMode,
     marqueeMode,
     isShapePaletteOpen,
+    isHealthPopoverOpen,
     editingNodeId,
     editingEdgeIdx,
     editingSubgraphId,
@@ -2996,6 +3131,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
   };
 
   const handleDeleteNode = (nodeId: string) => {
+    const deletedNode = flowDataRef.current.nodes.find((n) => n.id === nodeId);
     commitFlowUpdate((prev) => {
       const updatedSubgraphs = (prev.subgraphs || [])
         .map((sg) => ({
@@ -3017,6 +3153,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       }
       return nextState;
     });
+    if (deletedNode) {
+      setLiveStatusAnnouncement(`Deleted node ${deletedNode.text}`);
+    }
     if (connectSourceNodeId === nodeId) {
       setConnectSourceNodeId(null);
     }
@@ -3155,6 +3294,10 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     currentCardinality?: string,
     currentCurve?: FlowEdgeCurve
   ) => {
+    edgeToolbarCancelOnCloseRef.current = false;
+    edgeReturnFocusRef.current = document.querySelector<HTMLElement>(
+      `[data-testid="edge-label-pill-${index}"]`
+    );
     setEditingEdgeIdx(index);
     setEditingEdgeLabel(currentLabel || '');
     setEditingEdgeStyle(currentStyle || 'solid');
@@ -3189,26 +3332,58 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     const finalStyle = overrideStyle ?? inferredStyle ?? editingEdgeStyle;
     const finalArrow = overrideArrow ?? editingEdgeArrow;
     const finalCurve = overrideCurve ?? editingEdgeCurve;
-    commitFlowUpdate((prev) => ({
-      ...prev,
-      edges: prev.edges.map((edge, idx) => {
-        if (idx !== index) return edge;
-        const updated = {
-          from: edge.from,
-          to: edge.to,
-          ...(trimmed ? { label: trimmed } : {}),
-          ...(finalStyle !== 'solid' ? { style: finalStyle } : {}),
-          ...(finalArrow !== 'arrow' ? { arrow: finalArrow } : {}),
-          ...(finalCardinality ? { cardinality: finalCardinality } : {}),
-          ...(finalCurve && finalCurve !== 'bezier'
-            ? { curve: finalCurve }
-            : {}),
-          ...(edge.waypoint ? { waypoint: edge.waypoint } : {}),
-        };
-        return updated;
-      }),
-    }));
+    commitFlowUpdate((prev) => {
+      const targetEdge = prev.edges[index];
+      if (!targetEdge) return prev;
+      const unchanged =
+        trimmed === (targetEdge.label || '').trim() &&
+        finalStyle === (targetEdge.style || 'solid') &&
+        finalArrow === (targetEdge.arrow || 'arrow') &&
+        finalCardinality === (targetEdge.cardinality || '').trim() &&
+        finalCurve === (targetEdge.curve || prev.edgeCurve || 'bezier');
+      if (unchanged) return prev;
+      return {
+        ...prev,
+        edges: prev.edges.map((edge, idx) => {
+          if (idx !== index) return edge;
+          const updated = {
+            from: edge.from,
+            to: edge.to,
+            ...(trimmed ? { label: trimmed } : {}),
+            ...(finalStyle !== 'solid' ? { style: finalStyle } : {}),
+            ...(finalArrow !== 'arrow' ? { arrow: finalArrow } : {}),
+            ...(finalCardinality ? { cardinality: finalCardinality } : {}),
+            ...(finalCurve && finalCurve !== 'bezier'
+              ? { curve: finalCurve }
+              : {}),
+            ...(edge.waypoint ? { waypoint: edge.waypoint } : {}),
+          };
+          return updated;
+        }),
+      };
+    });
     if (!keepOpen) {
+      setEditingEdgeIdx(null);
+    }
+  };
+
+  const commitEditingEdgeIfDirty = (index: number) => {
+    const targetEdge = flowDataRef.current.edges[index];
+    if (!targetEdge) {
+      setEditingEdgeIdx(null);
+      return;
+    }
+    const trimmed = editingEdgeLabel.trim();
+    const finalCardinality = editingEdgeCardinality.trim();
+    const changed =
+      trimmed !== (targetEdge.label || '').trim() ||
+      editingEdgeStyle !== (targetEdge.style || 'solid') ||
+      editingEdgeArrow !== (targetEdge.arrow || 'arrow') ||
+      finalCardinality !== (targetEdge.cardinality || '').trim() ||
+      editingEdgeCurve !== (targetEdge.curve || currentEdgeCurve);
+    if (changed) {
+      commitEditingEdge(index);
+    } else {
       setEditingEdgeIdx(null);
     }
   };
@@ -3384,6 +3559,22 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       return;
     }
 
+    if (e.key === 'F6') {
+      e.preventDefault();
+      setSelectedNodeId(node.id);
+      setSelectedNodeIds([node.id]);
+      window.requestAnimationFrame(() => {
+        const toolbarEl = document.querySelector<HTMLElement>(
+          `[data-testid="selected-node-toolbar-${node.id}"]`
+        );
+        const firstBtn = toolbarEl?.querySelector<HTMLElement>(
+          'button:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        firstBtn?.focus();
+      });
+      return;
+    }
+
     const step = e.shiftKey ? 20 : 10;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
       e.preventDefault();
@@ -3391,6 +3582,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0;
       const dy =
         e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0;
+      const nextX = node.x + dx;
+      const nextY = node.y + dy;
       commitFlowUpdate((prev) => ({
         ...prev,
         nodes: prev.nodes.map((n) =>
@@ -3403,6 +3596,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             : n
         ),
       }));
+      setLiveStatusAnnouncement(`Moved ${node.text} to (${nextX}, ${nextY})`);
       return;
     }
 
@@ -3422,7 +3616,32 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
 
     if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
+      const hiddenIds = new Set<string>();
+      for (const sg of flowDataRef.current.subgraphs || []) {
+        if (sg.collapsed) {
+          for (const id of sg.nodeIds) hiddenIds.add(id);
+        }
+      }
+      const visibleBefore = flowDataRef.current.nodes.filter(
+        (n) => !hiddenIds.has(n.id)
+      );
+      const currIdx = visibleBefore.findIndex((n) => n.id === node.id);
+      const remaining = visibleBefore.filter((n) => n.id !== node.id);
+      const nextTarget =
+        remaining.length > 0
+          ? remaining[Math.min(Math.max(0, currIdx), remaining.length - 1)]
+          : null;
+
       handleDeleteNode(node.id);
+      window.requestAnimationFrame(() => {
+        if (nextTarget) {
+          setSelectedNodeId(nextTarget.id);
+          setSelectedNodeIds([nextTarget.id]);
+          nodeElementRefs.current.get(nextTarget.id)?.focus();
+        } else {
+          canvasWrapperRef.current?.focus();
+        }
+      });
       return;
     }
 
@@ -3488,6 +3707,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
   };
 
   const handleResetDemo = () => {
+    const previousState = JSON.parse(
+      JSON.stringify(flowDataRef.current)
+    ) as FlowchartState;
     commitFlowUpdate(JSON.parse(JSON.stringify(defaultFlowData)));
     setConnectMode(false);
     setConnectSourceNodeId(null);
@@ -3496,7 +3718,14 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     setEditingEdgeIdx(null);
     setZoomLevel(1);
     setPanOffset({ x: 0, y: 0 });
-    onNotify('Restored Demo Flowchart', 'check', '4 nodes • 3 connections');
+    onNotify('Restored Demo Flowchart', 'check', '4 nodes • 3 connections', {
+      variant: 'info',
+      undoLabel: 'Undo',
+      durationMs: 6000,
+      onUndo: () => {
+        commitFlowUpdate(previousState);
+      },
+    });
   };
 
   const handleClearCanvas = () => {
@@ -3562,6 +3791,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         }));
       }
       setZoomLevel(nextZoom);
+      setLiveStatusAnnouncement(`Zoom ${Math.round(nextZoom * 100)}%`);
     } else {
       setPanOffset((prev) => ({
         x: Math.round(prev.x - e.deltaX),
@@ -3586,7 +3816,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     ? sourceNode
       ? `Selected "${sourceNode.text}". Click destination node (${activeOpPreview}) or Esc to cancel.`
       : `Click source node first, then destination node (${activeOpPreview}, Esc to cancel).`
-    : "Click '+' on any node or press Alt+Enter to quick-branch • Drag ports to connect";
+    : liveStatusAnnouncement ||
+      "Click '+' on any node or press Alt+Enter to quick-branch • Drag ports to connect";
 
   const subgraphBoundsList = useMemo(
     () =>
@@ -3727,8 +3958,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     }
   };
 
-  const canUndo = historyRef.current.past.length > 0;
-  const canRedo = historyRef.current.future.length > 0;
+  const activeHistory = getHistoryForDiagram(activeDiagramId);
+  const canUndo = activeHistory.past.length > 0;
+  const canRedo = activeHistory.future.length > 0;
 
   // Compute live rubber-band SVG path during port drag
   const draftConnectionPath = useMemo(() => {
@@ -3796,7 +4028,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           <button
             type="button"
             data-testid="toggle-diagram-switcher-btn"
-            aria-label="Toggle Flowchart Diagrams Workspace"
+            aria-label={`${activeDiagram?.title || 'Flowcharts'} — Switch Flowchart Diagrams`}
             aria-pressed={isDiagramSwitcherOpen}
             onClick={() => setIsDiagramSwitcherOpen((prev) => !prev)}
             title="Switch, Create, Duplicate or Rename Saved Flowcharts"
@@ -3818,9 +4050,10 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             </span>
           </button>
           <button
+            ref={shapePaletteToggleBtnRef}
             type="button"
             data-testid="toggle-shape-palette-btn"
-            aria-label="Toggle Quick Shape Palette"
+            aria-label="Shapes — Toggle Quick Shape Palette"
             aria-pressed={isShapePaletteOpen}
             onClick={() => setIsShapePaletteOpen((prev) => !prev)}
             title="Open Lucidchart-Style Shape Stencil Palette (Search & Drag to Canvas)"
@@ -4009,7 +4242,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 value={activeDiagram?.title || ''}
                 onChange={(e) => handleRenameDiagram(e.target.value)}
                 placeholder="Flowchart title..."
-                className="flex-1 max-w-xs bg-slate-900 border border-slate-700 focus:border-indigo-500 rounded-md px-2 py-1 text-xs text-white focus:outline-none"
+                className="flex-1 max-w-xs bg-slate-900 border border-slate-500/80 focus:border-indigo-500 rounded-md px-2 py-1 text-xs text-white placeholder-slate-400 focus:outline-none"
               />
             </div>
             <div className="flex items-center gap-1.5">
@@ -4037,9 +4270,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               return (
                 <div
                   key={d.id}
-                  data-testid={`flow-diagram-card-${d.id}`}
-                  onClick={() => handleSelectDiagram(d.id)}
-                  className={`group flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border shrink-0 cursor-pointer transition ${
+                  className={`relative group flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border shrink-0 transition ${
                     isCurrent
                       ? 'bg-indigo-600/25 border-indigo-400 text-white'
                       : 'bg-slate-900/90 hover:bg-slate-800 border-slate-800 text-slate-300'
@@ -4047,12 +4278,10 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 >
                   <button
                     type="button"
+                    data-testid={`flow-diagram-card-${d.id}`}
                     aria-pressed={isCurrent}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleSelectDiagram(d.id);
-                    }}
-                    className="min-w-0 flex-1 text-left rounded px-0.5 cursor-pointer"
+                    onClick={() => handleSelectDiagram(d.id)}
+                    className="min-w-0 flex-1 text-left rounded px-0.5 cursor-pointer after:content-[''] after:absolute after:inset-0"
                   >
                     <div className="text-[11px] font-medium truncate max-w-[140px]">
                       {d.title}
@@ -4069,9 +4298,13 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                       aria-label={`Delete flowchart ${d.title}`}
                       onClick={(e) => {
                         e.stopPropagation();
-                        handleDeleteDiagram(d.id);
+                        if (d.flowData.nodes.length > 0) {
+                          setPendingDeleteDiagramId(d.id);
+                        } else {
+                          handleDeleteDiagram(d.id);
+                        }
                       }}
-                      className="w-6 h-6 flex items-center justify-center rounded hover:bg-rose-600/80 text-slate-400 hover:text-white transition"
+                      className="relative z-10 w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-rose-600/80 text-slate-400 hover:text-white transition"
                     >
                       <Trash2 className="w-3 h-3" aria-hidden="true" />
                     </button>
@@ -4163,7 +4396,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               handleSelectTemplate(e.target.value);
               e.target.value = '';
             }}
-            className="min-h-[24px] bg-slate-800 border border-slate-700 text-slate-200 rounded-md px-1.5 py-0.5 text-[11px] focus:outline-none focus:border-indigo-500"
+            className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-slate-200 rounded-md px-1.5 py-0.5 text-[11px] focus:outline-none focus:border-indigo-500"
           >
             <option value="" disabled>
               Templates...
@@ -4183,7 +4416,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             onChange={(e) =>
               handleSetGlobalEdgeCurve(e.target.value as FlowEdgeCurve)
             }
-            className="min-h-[24px] bg-slate-800 border border-slate-700 text-cyan-200 rounded-md px-1.5 py-0.5 text-[11px] focus:outline-none focus:border-indigo-500"
+            className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-cyan-200 rounded-md px-1.5 py-0.5 text-[11px] focus:outline-none focus:border-indigo-500"
           >
             <option value="bezier">Curved (Bezier)</option>
             <option value="orthogonal">Orthogonal (Elbow)</option>
@@ -4197,7 +4430,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             onChange={(e) =>
               setActiveEdgeStyle(e.target.value as FlowEdgeStyle)
             }
-            className="min-h-[24px] bg-slate-800 border border-slate-700 text-slate-200 rounded-md px-1.5 py-0.5 text-[11px] focus:outline-none focus:border-indigo-500"
+            className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-slate-200 rounded-md px-1.5 py-0.5 text-[11px] focus:outline-none focus:border-indigo-500"
           >
             <option value="solid">Solid (---)</option>
             <option value="dotted">Dotted (-.-)</option>
@@ -4211,7 +4444,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             onChange={(e) =>
               setActiveEdgeArrow(e.target.value as FlowEdgeArrow)
             }
-            className="min-h-[24px] bg-slate-800 border border-slate-700 text-slate-200 rounded-md px-1.5 py-0.5 text-[11px] focus:outline-none focus:border-indigo-500"
+            className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-slate-200 rounded-md px-1.5 py-0.5 text-[11px] focus:outline-none focus:border-indigo-500"
           >
             <option value="arrow">Arrow (--&gt;)</option>
             <option value="bidirectional">Bi-Dir (&lt;--&gt;)</option>
@@ -4300,10 +4533,10 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 }
               }}
               placeholder="Find node (Ctrl+F)..."
-              className="min-h-[24px] w-32 sm:w-40 bg-slate-900/90 border border-indigo-500/30 focus:border-cyan-400 rounded-md pl-6 pr-6 py-0.5 text-[11px] text-white placeholder-indigo-300/50 focus:outline-none"
+              className="min-h-[24px] w-32 sm:w-40 bg-slate-900/90 border border-slate-500/80 focus:border-cyan-400 rounded-md pl-6 pr-6 py-0.5 text-[11px] text-white placeholder-slate-400 focus:outline-none"
             />
             {nodeSearchQuery && (
-              <div className="flex items-center gap-1 ml-1">
+              <div className="flex items-center gap-1.5 ml-1">
                 <span
                   data-testid="flow-search-match-count"
                   className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-[10px] font-mono text-cyan-200"
@@ -4316,7 +4549,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     data-testid="flow-search-focus-btn"
                     onClick={handleFocusNextSearchMatch}
                     title="Center and select next matching node (Enter)"
-                    className="min-h-[22px] px-1.5 py-0.5 rounded bg-cyan-600/40 hover:bg-cyan-500/60 text-cyan-100 text-[10px] font-medium transition"
+                    className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-cyan-600/40 hover:bg-cyan-500/60 text-cyan-100 text-[10px] font-medium transition"
                   >
                     Jump
                   </button>
@@ -4372,6 +4605,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 returnFocusRef={healthBtnRef}
                 placement="bottom-end"
                 offsetPx={6}
+                autoFocusFirst={true}
+                trapFocus={true}
+                closeOnOutsidePointerDown={true}
                 onClose={() => setIsHealthPopoverOpen(false)}
                 className="w-72 max-w-[calc(100vw-16px)]"
               >
@@ -4379,6 +4615,14 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   data-testid="flow-health-popover"
                   role="dialog"
                   aria-label="Diagram Health Inspector"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setIsHealthPopoverOpen(false);
+                      healthBtnRef.current?.focus();
+                    }
+                  }}
                   className="w-full bg-slate-950/95 border border-slate-700 rounded-xl p-2.5 shadow-2xl text-xs text-slate-200 space-y-2"
                 >
                   <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
@@ -4388,7 +4632,10 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     <button
                       type="button"
                       aria-label="Close Diagram Health Inspector"
-                      onClick={() => setIsHealthPopoverOpen(false)}
+                      onClick={() => {
+                        setIsHealthPopoverOpen(false);
+                        healthBtnRef.current?.focus();
+                      }}
                       className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded text-slate-400 hover:text-white"
                     >
                       ×
@@ -4447,7 +4694,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           {onInsertMermaidToNote && (
             <button
               type="button"
-              aria-label="Insert Mermaid into Note"
+              aria-label="To Note — Insert Mermaid into Note"
               onClick={() =>
                 onInsertMermaidToNote(generateMermaidCode(flowData))
               }
@@ -4462,7 +4709,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           <button
             type="button"
             data-testid="copy-png-btn"
-            aria-label="Copy Flowchart as PNG"
+            aria-label="Copy PNG — Copy Flowchart as PNG"
             onClick={handleCopyPNG}
             title="Copy 2x High-DPI PNG to Clipboard"
             className="min-h-[24px] flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/40 text-emerald-200 hover:text-white transition"
@@ -4504,12 +4751,12 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 value={shapeSearchQuery}
                 onChange={(e) => setShapeSearchQuery(e.target.value)}
                 placeholder="Filter shapes..."
-                className="w-full mb-1.5 bg-slate-900 border border-slate-800 focus:border-indigo-500 rounded-lg px-2 py-1 text-[11px] text-white placeholder-slate-500 focus:outline-none"
+                className="w-full mb-1.5 bg-slate-900 border border-slate-500/80 focus:border-indigo-500 rounded-lg px-2 py-1 text-[11px] text-white placeholder-slate-400 focus:outline-none"
               />
               <div
                 role="group"
                 aria-label="Shape Categories"
-                className="flex items-center gap-1 mb-2"
+                className="flex items-center gap-1.5 mb-2"
               >
                 {SHAPE_CATEGORIES.map((cat) => (
                   <button
@@ -4517,7 +4764,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     type="button"
                     aria-pressed={shapeCategory === cat.id}
                     onClick={() => setShapeCategory(cat.id)}
-                    className={`flex-1 py-0.5 rounded text-[10px] font-medium transition ${
+                    className={`flex-1 min-w-[24px] min-h-[24px] py-0.5 rounded text-[10px] font-medium transition ${
                       shapeCategory === cat.id
                         ? 'bg-indigo-600 text-white'
                         : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
@@ -4582,7 +4829,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         e.target.value as FlowNodeType
                       )
                     }
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white"
+                    className="w-full bg-slate-950 border border-slate-500/80 rounded-lg px-2 py-1 text-[11px] text-white"
                   >
                     {ALL_NODE_SHAPES.map((s) => (
                       <option key={s.type} value={s.type}>
@@ -4701,6 +4948,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         <div
           ref={canvasWrapperRef}
           id="flow-canvas-wrapper"
+          tabIndex={-1}
           onWheel={handleCanvasWheel}
           onDragOver={(e) => {
             if (
@@ -4767,11 +5015,59 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           {/* Floating Lucidchart-Style Quick Shape Palette Popover (Available in all panel widths) */}
           {isShapePaletteOpen && (
             <div
+              ref={shapePalettePopoverRef}
               data-testid="quick-shape-palette-popover"
               role="dialog"
               aria-label="Quick Shape Palette"
               onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsShapePaletteOpen(false);
+                  shapePaletteToggleBtnRef.current?.focus();
+                  return;
+                }
+                if (e.key === 'Tab') {
+                  const container = shapePalettePopoverRef.current;
+                  if (!container) return;
+                  const focusables = Array.from(
+                    container.querySelectorAll<HTMLElement>(
+                      'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+                    )
+                  ).filter(
+                    (el) =>
+                      !el.hasAttribute('hidden') &&
+                      el.getAttribute('aria-hidden') !== 'true' &&
+                      !el.classList.contains('hidden')
+                  );
+                  if (focusables.length === 0) {
+                    e.preventDefault();
+                    return;
+                  }
+                  const first = focusables[0];
+                  const last = focusables[focusables.length - 1];
+                  const active = document.activeElement as HTMLElement | null;
+                  if (e.shiftKey) {
+                    if (
+                      !active ||
+                      !container.contains(active) ||
+                      active === first
+                    ) {
+                      e.preventDefault();
+                      last.focus();
+                    }
+                  } else if (
+                    !active ||
+                    !container.contains(active) ||
+                    active === last
+                  ) {
+                    e.preventDefault();
+                    first.focus();
+                  }
+                }
+              }}
               className="absolute top-3 left-3 z-40 w-64 max-h-[82%] bg-slate-950/95 backdrop-blur-md border border-indigo-500/40 rounded-2xl p-3 shadow-2xl flex flex-col gap-2 text-xs overflow-hidden"
             >
               <div className="flex items-center justify-between gap-2">
@@ -4791,27 +5087,31 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   type="button"
                   data-testid="close-shape-palette-btn"
                   aria-label="Close Quick Shape Palette"
-                  onClick={() => setIsShapePaletteOpen(false)}
-                  className="w-6 h-6 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center text-xs"
+                  onClick={() => {
+                    setIsShapePaletteOpen(false);
+                    shapePaletteToggleBtnRef.current?.focus();
+                  }}
+                  className="w-6 h-6 min-w-[24px] min-h-[24px] rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center text-xs"
                 >
                   ×
                 </button>
               </div>
 
               <input
+                ref={shapePaletteSearchRef}
                 type="text"
                 data-testid="shape-palette-search"
                 aria-label="Search shapes in palette"
                 value={shapeSearchQuery}
                 onChange={(e) => setShapeSearchQuery(e.target.value)}
                 placeholder="Search shapes (e.g. Doc, Note, DB)..."
-                className="w-full bg-slate-900 border border-slate-700 focus:border-indigo-500 rounded-lg px-2.5 py-1 text-[11px] text-white placeholder-slate-500 focus:outline-none"
+                className="w-full bg-slate-900 border border-slate-500/80 focus:border-indigo-500 rounded-lg px-2.5 py-1 text-[11px] text-white placeholder-slate-400 focus:outline-none"
               />
 
               <div
                 role="group"
                 aria-label="Palette Shape Categories"
-                className="flex items-center gap-1"
+                className="flex items-center gap-1.5"
               >
                 {SHAPE_CATEGORIES.map((cat) => (
                   <button
@@ -4820,7 +5120,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     data-testid={`palette-category-${cat.id}`}
                     aria-pressed={shapeCategory === cat.id}
                     onClick={() => setShapeCategory(cat.id)}
-                    className={`flex-1 py-1 rounded-md text-[10px] font-medium transition ${
+                    className={`flex-1 min-w-[24px] min-h-[24px] py-1 rounded-md text-[10px] font-medium transition ${
                       shapeCategory === cat.id
                         ? 'bg-indigo-600 text-white shadow'
                         : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
@@ -5004,14 +5304,14 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               <div
                 role="group"
                 aria-label="Precision Alignment"
-                className="flex items-center gap-0.5 bg-slate-950/80 border border-slate-800 rounded-lg p-0.5"
+                className="flex items-center gap-1.5 bg-slate-950/80 border border-slate-800 rounded-lg p-0.5"
               >
                 <button
                   type="button"
                   data-testid="multi-align-left"
                   onClick={() => handleAlignOrDistribute('align-left')}
                   title="Align Left Edges"
-                  className="px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition text-[10px]"
+                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition text-[10px]"
                 >
                   Left
                 </button>
@@ -5020,7 +5320,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   data-testid="multi-align-x"
                   onClick={() => handleAlignOrDistribute('align-x')}
                   title="Align Horizontal Center (same X column)"
-                  className="px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-200 hover:text-white transition text-[10px]"
+                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-200 hover:text-white transition text-[10px]"
                 >
                   Align X
                 </button>
@@ -5029,7 +5329,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   data-testid="multi-align-right"
                   onClick={() => handleAlignOrDistribute('align-right')}
                   title="Align Right Edges"
-                  className="px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition text-[10px]"
+                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition text-[10px]"
                 >
                   Right
                 </button>
@@ -5039,7 +5339,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   data-testid="multi-align-top"
                   onClick={() => handleAlignOrDistribute('align-top')}
                   title="Align Top Edges"
-                  className="px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition text-[10px]"
+                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition text-[10px]"
                 >
                   Top
                 </button>
@@ -5048,7 +5348,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   data-testid="multi-align-y"
                   onClick={() => handleAlignOrDistribute('align-y')}
                   title="Align Vertical Middle (same Y row)"
-                  className="px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-200 hover:text-white transition text-[10px]"
+                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-200 hover:text-white transition text-[10px]"
                 >
                   Align Y
                 </button>
@@ -5057,7 +5357,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   data-testid="multi-align-bottom"
                   onClick={() => handleAlignOrDistribute('align-bottom')}
                   title="Align Bottom Edges"
-                  className="px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition text-[10px]"
+                  className="min-w-[24px] min-h-[24px] px-1.5 py-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition text-[10px]"
                 >
                   Bottom
                 </button>
@@ -5068,7 +5368,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   data-testid="multi-distribute-btn"
                   onClick={() => handleAlignOrDistribute('distribute')}
                   title="Distribute selected nodes evenly"
-                  className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition"
+                  className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition"
                 >
                   Distribute
                 </button>
@@ -5083,7 +5383,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     e.target.value = '';
                   }
                 }}
-                className="min-h-[22px] bg-slate-800 border border-slate-700 text-slate-200 rounded px-1.5 py-0.5 text-[10px] focus:outline-none focus:border-cyan-400"
+                className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-slate-200 rounded px-1.5 py-0.5 text-[10px] focus:outline-none focus:border-cyan-400"
               >
                 <option value="" disabled>
                   Shape...
@@ -5097,7 +5397,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               <div
                 role="group"
                 aria-label="Batch Color Swatches"
-                className="flex items-center gap-1 px-1 py-0.5 rounded bg-slate-950/70 border border-slate-800"
+                className="flex items-center gap-1.5 px-1 py-0.5 rounded bg-slate-950/70 border border-slate-800"
               >
                 {(['emerald', 'amber', 'rose', 'purple', 'cyan'] as const).map(
                   (c) => (
@@ -5120,7 +5420,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   data-testid="multi-color-btn"
                   onClick={handleBatchCycleColor}
                   title="Cycle accent color for all selected nodes"
-                  className="p-0.5 rounded hover:bg-slate-800 text-slate-300 transition"
+                  className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-300 transition"
                 >
                   <Palette className="w-3 h-3" aria-hidden="true" />
                 </button>
@@ -5130,7 +5430,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 data-testid="multi-duplicate-btn"
                 onClick={handleBatchDuplicateSelected}
                 title="Duplicate all selected nodes and their internal connectors (Ctrl+D)"
-                className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-200 flex items-center gap-1 transition"
+                className="min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-200 flex items-center gap-1 transition"
               >
                 <Copy className="w-3 h-3" aria-hidden="true" />
                 <span>Clone</span>
@@ -5140,7 +5440,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 data-testid="multi-wrap-subgraph-btn"
                 onClick={() => handleAddSubgraph(selectedNodeIds)}
                 title="Wrap selected nodes in a Mermaid Subgraph"
-                className="px-2 py-0.5 rounded bg-indigo-600/40 hover:bg-indigo-600/60 border border-indigo-400/50 text-indigo-100 flex items-center gap-1 transition"
+                className="min-h-[24px] px-2 py-0.5 rounded bg-indigo-600/40 hover:bg-indigo-600/60 border border-indigo-400/50 text-indigo-100 flex items-center gap-1 transition"
               >
                 <BoxSelect className="w-3 h-3" aria-hidden="true" />
                 <span>Wrap Subgraph</span>
@@ -5150,7 +5450,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 data-testid="multi-delete-btn"
                 onClick={handleBatchDeleteSelected}
                 title="Delete all selected nodes (Delete)"
-                className="p-1 rounded bg-rose-950/80 hover:bg-rose-600 text-rose-300 hover:text-white transition"
+                className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded bg-rose-950/80 hover:bg-rose-600 text-rose-300 hover:text-white transition"
               >
                 <Trash2 className="w-3 h-3" aria-hidden="true" />
               </button>
@@ -5325,11 +5625,11 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         {bounds.title}
                       </button>
                     )}
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1.5">
                       <div
                         role="group"
                         aria-label={`Color theme for subgraph ${bounds.title}`}
-                        className="flex items-center gap-0.5 mr-0.5"
+                        className="flex items-center gap-1.5 mr-0.5"
                       >
                         {(
                           ['indigo', 'cyan', 'emerald', 'amber', 'rose'] as const
@@ -5375,7 +5675,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                           e.stopPropagation();
                           handleAutoFitSubgraph(bounds.id);
                         }}
-                        className="p-0.5 rounded hover:bg-slate-800 text-cyan-300 hover:text-white transition"
+                        className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-cyan-300 hover:text-white transition"
                       >
                         <Minimize2 className="w-3 h-3" aria-hidden="true" />
                       </button>
@@ -5394,7 +5694,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                           e.stopPropagation();
                           handleToggleCollapseSubgraph(bounds.id);
                         }}
-                        className="p-0.5 rounded hover:bg-slate-800 text-slate-300 hover:text-white transition"
+                        className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-300 hover:text-white transition"
                       >
                         {bounds.collapsed ? (
                           <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -5411,7 +5711,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                           e.stopPropagation();
                           handleRemoveSubgraph(bounds.id);
                         }}
-                        className="text-slate-400 hover:text-rose-400 text-xs leading-none px-1"
+                        className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-400 hover:text-rose-400 text-xs leading-none"
                       >
                         ×
                       </button>
@@ -5649,7 +5949,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         y1={topY}
                         x2={cx}
                         y2={bottomY}
-                        stroke="#475569"
+                        stroke="#64748b"
                         strokeWidth="1.5"
                         strokeDasharray="5,5"
                       />
@@ -5766,46 +6066,85 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         markerEnd={markerEnd}
                         className="transition-colors"
                       />
-                      {(isEdgeHovered || isEdgeSelected) && (
-                        <>
-                          <circle
-                            data-testid={`edge-anchor-start-${idx}`}
-                            cx={x1}
-                            cy={y1}
-                            r="3.2"
-                            fill="#020617"
-                            stroke={strokeColor}
-                            strokeWidth="1.8"
-                          />
-                          <circle
-                            data-testid={`edge-anchor-end-${idx}`}
-                            cx={x2}
-                            cy={y2}
-                            r="3.2"
-                            fill="#020617"
-                            stroke={strokeColor}
-                            strokeWidth="1.8"
-                          />
-                          <circle
-                            data-testid={`edge-waypoint-handle-${idx}`}
-                            cx={midX}
-                            cy={midY}
-                            r="5"
-                            fill="#22d3ee"
-                            stroke="#020617"
-                            strokeWidth="1.8"
-                            className="cursor-move"
-                            onMouseDown={(e) => {
-                              e.stopPropagation();
-                              if (canvasWrapperRef.current) {
-                                cachedWrapperRectRef.current =
-                                  canvasWrapperRef.current.getBoundingClientRect();
-                              }
-                              draggingWaypointRef.current = { edgeIdx: idx };
-                            }}
-                          />
-                        </>
-                      )}
+                      {(isEdgeHovered ||
+                        isEdgeSelected ||
+                        dragWaypoint?.edgeIdx === idx) && (() => {
+                        const dxEdge = x2 - x1;
+                        const dyEdge = y2 - y1;
+                        const edgeLen = Math.hypot(dxEdge, dyEdge) || 1;
+                        const perpX = -dyEdge / edgeLen;
+                        const perpY = dxEdge / edgeLen;
+                        const wpHandleX = Math.round(midX + perpX * 18);
+                        const wpHandleY = Math.round(midY + perpY * 18);
+                        return (
+                          <>
+                            <circle
+                              data-testid={`edge-anchor-start-${idx}`}
+                              cx={x1}
+                              cy={y1}
+                              r="3.2"
+                              fill="#020617"
+                              stroke={strokeColor}
+                              strokeWidth="1.8"
+                            />
+                            <circle
+                              data-testid={`edge-anchor-end-${idx}`}
+                              cx={x2}
+                              cy={y2}
+                              r="3.2"
+                              fill="#020617"
+                              stroke={strokeColor}
+                              strokeWidth="1.8"
+                            />
+                            <g
+                              data-testid={`edge-waypoint-handle-${idx}`}
+                              data-offset-x={wpHandleX}
+                              data-offset-y={wpHandleY}
+                              className="cursor-move"
+                              onMouseDown={(e) => {
+                                e.stopPropagation();
+                                if (canvasWrapperRef.current) {
+                                  cachedWrapperRectRef.current =
+                                    canvasWrapperRef.current.getBoundingClientRect();
+                                }
+                                draggingWaypointRef.current = { edgeIdx: idx };
+                                dragWaypointRef.current = {
+                                  edgeIdx: idx,
+                                  x: edge.waypoint?.x ?? midX,
+                                  y: edge.waypoint?.y ?? midY,
+                                };
+                                setDragWaypoint(dragWaypointRef.current);
+                              }}
+                            >
+                              <line
+                                x1={midX}
+                                y1={midY}
+                                x2={wpHandleX}
+                                y2={wpHandleY}
+                                stroke="#22d3ee"
+                                strokeOpacity="0.45"
+                                strokeWidth="1.2"
+                                strokeDasharray="2,2"
+                                className="pointer-events-none"
+                              />
+                              <circle
+                                cx={wpHandleX}
+                                cy={wpHandleY}
+                                r="12"
+                                fill="transparent"
+                              />
+                              <circle
+                                cx={wpHandleX}
+                                cy={wpHandleY}
+                                r="5"
+                                fill="#22d3ee"
+                                stroke="#020617"
+                                strokeWidth="1.8"
+                              />
+                            </g>
+                          </>
+                        );
+                      })()}
                     </g>
                   );
                 })}
@@ -5871,7 +6210,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                       className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 z-10 rounded-full transition ${
                         edge.label || edge.cardinality
                           ? 'min-h-[24px] px-2 py-0.5 bg-slate-900/95 border border-indigo-500/50 text-[10px] font-medium text-indigo-200 hover:border-indigo-400 shadow inline-flex items-center'
-                          : 'w-6 h-6 bg-slate-900/85 border border-slate-700 text-[10px] text-slate-300 opacity-0 hover:opacity-100 focus:opacity-100 flex items-center justify-center'
+                          : 'w-6 h-6 bg-slate-900/85 border border-slate-500/80 text-[10px] text-slate-300 sf-edge-pill-unlabeled flex items-center justify-center'
                       }`}
                     >
                       {badgeText}
@@ -5883,13 +6222,17 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         anchorPoint={getEdgeAnchorPoint(idx, midX, midY)}
                         placement="bottom-center"
                         offsetPx={6}
+                        autoFocusFirst={true}
+                        initialFocusRef={edgeLabelInputRef}
+                        closeOnTabOut={true}
+                        closeOnOutsidePointerDown={true}
+                        returnFocusRef={edgeReturnFocusRef}
                         onClose={() => {
-                          setEditingEdgeIdx(null);
-                          document
-                            .querySelector<HTMLElement>(
-                              `[data-testid="edge-label-pill-${idx}"]`
-                            )
-                            ?.focus();
+                          if (edgeToolbarCancelOnCloseRef.current) {
+                            setEditingEdgeIdx(null);
+                            return;
+                          }
+                          commitEditingEdgeIfDirty(idx);
                         }}
                       >
                         <div
@@ -5898,31 +6241,45 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                           aria-label="Edge Relationship Toolbar"
                           onMouseDown={(e) => e.stopPropagation()}
                           onClick={(e) => e.stopPropagation()}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              e.nativeEvent?.stopImmediatePropagation?.();
+                              edgeToolbarCancelOnCloseRef.current = true;
+                              setEditingEdgeIdx(null);
+                              document
+                                .querySelector<HTMLElement>(
+                                  `[data-testid="edge-label-pill-${idx}"]`
+                                )
+                                ?.focus();
+                            }
+                          }}
                           className="pointer-events-auto bg-slate-900/95 border border-indigo-400 rounded-xl p-2 shadow-2xl flex flex-col gap-1.5 items-center min-w-[205px] max-w-[calc(100vw-16px)]"
                         >
                           <div className="flex items-center gap-1 w-full">
                             <input
+                              ref={edgeLabelInputRef}
                               type="text"
                               aria-label="Edit connector label"
                               value={editingEdgeLabel}
                               onChange={(e) =>
                                 setEditingEdgeLabel(e.target.value)
                               }
-                              onBlur={(e) => {
-                                if (
-                                  e.relatedTarget &&
-                                  e.currentTarget.closest(
-                                    '[data-testid="uml-edge-toolbar"]'
-                                  )?.contains(e.relatedTarget as Node)
-                                ) {
-                                  return;
-                                }
-                                commitEditingEdge(idx);
-                              }}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter') commitEditingEdge(idx);
+                                if (e.key === 'Enter') {
+                                  commitEditingEdge(idx);
+                                  document
+                                    .querySelector<HTMLElement>(
+                                      `[data-testid="edge-label-pill-${idx}"]`
+                                    )
+                                    ?.focus();
+                                }
                                 if (e.key === 'Escape') {
+                                  e.preventDefault();
                                   e.stopPropagation();
+                                  e.nativeEvent?.stopImmediatePropagation?.();
+                                  edgeToolbarCancelOnCloseRef.current = true;
                                   setEditingEdgeIdx(null);
                                   document
                                     .querySelector<HTMLElement>(
@@ -5932,8 +6289,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 }
                               }}
                               placeholder="Label..."
-                              autoFocus
-                              className="flex-1 min-h-[24px] bg-slate-950 text-indigo-200 text-[10px] px-2 py-0.5 rounded-full border border-indigo-500/60 focus:outline-none text-center"
+                              className="flex-1 min-h-[24px] bg-slate-950 text-indigo-200 text-[10px] px-2 py-0.5 rounded-full border border-indigo-500/60 placeholder-slate-400 focus:outline-none text-center"
                             />
                           <button
                             type="button"
@@ -5994,7 +6350,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                             <button
                               type="button"
                               data-testid="edge-reset-waypoint-btn"
-                              aria-label="Reset connector waypoint"
+                              aria-label="Reset Bend — Reset connector waypoint"
                               title="Remove custom waypoint bend and restore automatic routing"
                               onClick={() => handleSetEdgeWaypoint(idx, undefined)}
                               className="min-h-[24px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-600 text-[10px] text-rose-200 hover:text-white transition"
@@ -6043,7 +6399,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 true
                               );
                             }}
-                            className="min-h-[24px] bg-slate-800 border border-slate-700 text-slate-200 rounded px-1 py-0.5 text-[10px]"
+                            className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-slate-200 rounded px-1 py-0.5 text-[10px]"
                           >
                             <option value="solid">Solid</option>
                             <option value="dotted">Dotted</option>
@@ -6066,7 +6422,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 true
                               );
                             }}
-                            className="min-h-[24px] bg-slate-800 border border-slate-700 text-slate-200 rounded px-1 py-0.5 text-[10px]"
+                            className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-slate-200 rounded px-1 py-0.5 text-[10px]"
                           >
                             <option value="arrow">--&gt;</option>
                             <option value="bidirectional">&lt;--&gt;</option>
@@ -6092,7 +6448,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 true
                               );
                             }}
-                            className="min-h-[24px] bg-slate-800 border border-slate-700 text-cyan-200 rounded px-1 py-0.5 text-[10px]"
+                            className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-cyan-200 rounded px-1 py-0.5 text-[10px]"
                           >
                             <option value="bezier">Curved</option>
                             <option value="orthogonal">Elbow</option>
@@ -6150,6 +6506,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               id="flow-nodes-layer"
               className="absolute inset-0 w-full h-full pointer-events-none"
             >
+              <span id="flow-node-shortcuts-hint" className="sr-only">
+                Use Arrow keys to nudge node, Enter or F2 to edit label, Alt+Enter to branch, F6 for node actions toolbar, Delete to remove node.
+              </span>
               {effectiveNodes.map((node) => {
                 if (collapsedSubgraphNodeIds.has(node.id)) {
                   return null;
@@ -6236,6 +6595,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     role="group"
                     tabIndex={node.id === rovingActiveNodeId ? 0 : -1}
                     aria-label={`Node: ${node.text}`}
+                    aria-selected={isSelected}
+                    aria-roledescription="flowchart node"
+                    aria-describedby="flow-node-shortcuts-hint"
                     data-id={node.id}
                     data-shape={node.type}
                     data-color={node.color || ''}
@@ -6274,10 +6636,20 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         >
                           <div
                             data-testid={`selected-node-toolbar-${node.id}`}
+                            role="toolbar"
+                            aria-label="Selected Node Actions"
                             onMouseDown={(e) => e.stopPropagation()}
                             onClick={(e) => e.stopPropagation()}
                             onDoubleClick={(e) => e.stopPropagation()}
-                            onKeyDown={(e) => e.stopPropagation()}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape' || e.key === 'F6') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                nodeElementRefs.current.get(node.id)?.focus();
+                                return;
+                              }
+                              e.stopPropagation();
+                            }}
                             className="pointer-events-auto bg-slate-900/95 border border-indigo-500/50 rounded-xl px-1.5 py-0.5 shadow-2xl flex items-center gap-0.5 flex-wrap max-w-[calc(100vw-16px)] text-xs"
                           >
                             {(
@@ -6324,7 +6696,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 )
                               }
                               title="Switch node shape in-place (14 shapes)"
-                              className="min-h-[24px] bg-slate-800 border border-slate-700 text-indigo-200 rounded px-1.5 py-0.5 text-[10px] focus:outline-none"
+                              className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-indigo-200 rounded px-1.5 py-0.5 text-[10px] focus:outline-none"
                             >
                               {ALL_NODE_SHAPES.map((s) => (
                                 <option key={s.type} value={s.type}>
@@ -6372,7 +6744,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                             <button
                               type="button"
                               data-testid={`split-yes-no-btn-${node.id}`}
-                              aria-label={`Split ${node.text} into Yes and No branches`}
+                              aria-label={`Yes/No — Split ${node.text} into Yes and No branches`}
                               title="1-Click Split Yes / No Branches (Alt+B)"
                               onClick={() => handleSplitDecisionYesNo(node.id)}
                               className="min-h-[24px] h-6 px-1.5 flex items-center gap-0.5 rounded bg-emerald-600/35 hover:bg-emerald-600/60 border border-emerald-400/50 text-[10px] font-medium text-emerald-100 transition"
@@ -6531,7 +6903,11 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         e.stopPropagation();
                         handleCycleNodeColor(node.id);
                       }}
-                      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 absolute -top-2.5 -left-2.5 w-6 h-6 rounded-full bg-slate-800 border border-slate-600 text-slate-200 hover:text-indigo-300 flex items-center justify-center shadow z-20"
+                      className={`absolute -top-2.5 -left-2.5 w-6 h-6 rounded-full bg-slate-800 border border-slate-600 text-slate-200 hover:text-indigo-300 flex items-center justify-center shadow z-20 transition-opacity ${
+                        isSelected && selectedNodeIds.length <= 1
+                          ? 'opacity-95'
+                          : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100'
+                      }`}
                     >
                       <Palette className="w-3 h-3" aria-hidden="true" />
                     </button>
@@ -6548,12 +6924,17 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                       onDoubleClick={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
+                        compartmentReturnFocusRef.current = e.currentTarget;
                         setCompartmentNodeId((prev) =>
                           prev === node.id ? null : node.id
                         );
                         setNewMemberInput('');
                       }}
-                      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 absolute -bottom-2.5 -left-2.5 w-6 h-6 rounded-full bg-slate-800 border border-slate-600 text-slate-200 hover:text-cyan-300 flex items-center justify-center shadow z-20"
+                      className={`absolute -bottom-2.5 -left-2.5 w-6 h-6 rounded-full bg-slate-800 border border-slate-600 text-slate-200 hover:text-cyan-300 flex items-center justify-center shadow z-20 transition-opacity ${
+                        isSelected && selectedNodeIds.length <= 1
+                          ? 'opacity-95'
+                          : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100'
+                      }`}
                     >
                       <ListPlus className="w-3 h-3" aria-hidden="true" />
                     </button>
@@ -6570,7 +6951,11 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         e.stopPropagation();
                         handleDeleteNode(node.id);
                       }}
-                      className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 absolute -top-2.5 -right-2.5 w-6 h-6 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center text-xs shadow z-20"
+                      className={`absolute -top-2.5 -right-2.5 w-6 h-6 rounded-full bg-rose-700 hover:bg-rose-600 text-white flex items-center justify-center text-xs shadow z-20 transition-opacity ${
+                        isSelected && selectedNodeIds.length <= 1
+                          ? 'opacity-95'
+                          : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100'
+                      }`}
                     >
                       ×
                     </button>
@@ -6581,13 +6966,19 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         anchorPoint={getNodeAnchorPoint(node)}
                         placement="bottom-center"
                         offsetPx={8}
+                        autoFocusFirst={true}
+                        trapFocus={true}
+                        closeOnOutsidePointerDown={true}
+                        returnFocusRef={compartmentReturnFocusRef}
                         onClose={() => {
                           setCompartmentNodeId(null);
-                          document
-                            .querySelector<HTMLElement>(
-                              `[data-testid="edit-compartment-btn-${node.id}"]`
-                            )
-                            ?.focus();
+                          window.requestAnimationFrame(() => {
+                            document
+                              .querySelector<HTMLElement>(
+                                `[data-testid="edit-compartment-btn-${node.id}"]`
+                              )
+                              ?.focus();
+                          });
                         }}
                         className="w-64 max-w-[calc(100vw-16px)]"
                       >
@@ -6601,6 +6992,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                           onKeyDown={(e) => {
                             e.stopPropagation();
                             if (e.key === 'Escape') {
+                              e.preventDefault();
                               setCompartmentNodeId(null);
                               document
                                 .querySelector<HTMLElement>(
@@ -6618,7 +7010,16 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                             <button
                               type="button"
                               aria-label="Close compartment editor"
-                              onClick={() => setCompartmentNodeId(null)}
+                              onClick={() => {
+                                setCompartmentNodeId(null);
+                                window.requestAnimationFrame(() => {
+                                  document
+                                    .querySelector<HTMLElement>(
+                                      `[data-testid="edit-compartment-btn-${node.id}"]`
+                                    )
+                                    ?.focus();
+                                });
+                              }}
                               className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-300 hover:text-white text-xs leading-none"
                             >
                               ×
@@ -6640,7 +7041,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                               onChange={(e) =>
                                 handleSetNodeStereotype(node.id, e.target.value)
                               }
-                              className="min-h-[24px] bg-slate-800 border border-slate-700 text-amber-300 font-mono rounded px-1.5 py-0.5 text-[10px] focus:outline-none focus:border-indigo-500"
+                              className="min-h-[24px] bg-slate-800 border border-slate-500/80 text-amber-300 font-mono rounded px-1.5 py-0.5 text-[10px] focus:outline-none focus:border-indigo-500"
                             >
                               <option value="">None</option>
                               <option value="interface">
@@ -6687,7 +7088,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                         e.target.value
                                       )
                                     }
-                                    className="flex-1 min-h-[24px] bg-slate-950 border border-slate-800 rounded px-1.5 py-0.5 font-mono text-[10px] text-slate-200 focus:outline-none focus:border-indigo-500"
+                                    className="flex-1 min-h-[24px] bg-slate-950 border border-slate-500/80 rounded px-1.5 py-0.5 font-mono text-[10px] text-slate-200 placeholder-slate-400 focus:outline-none focus:border-indigo-500"
                                   />
                                   <button
                                     type="button"
@@ -6723,7 +7124,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                   ? 'uuid user_id FK'
                                   : '+execute() bool'
                               }
-                              className="flex-1 min-h-[24px] bg-slate-950 border border-slate-700 rounded px-1.5 py-0.5 font-mono text-[10px] text-emerald-300 focus:outline-none focus:border-indigo-500"
+                              className="flex-1 min-h-[24px] bg-slate-950 border border-slate-500/80 rounded px-1.5 py-0.5 font-mono text-[10px] text-emerald-300 placeholder-slate-400 focus:outline-none focus:border-indigo-500"
                             />
                             <button
                               type="submit"
@@ -6818,7 +7219,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 setLiveMermaidInput(e.target.value);
                 if (liveParseError) setLiveParseError(null);
               }}
-              className="flex-1 w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 font-mono text-[11px] text-emerald-300 focus:outline-none focus:border-indigo-500 resize-none"
+              className="flex-1 w-full bg-slate-900 border border-slate-500/80 rounded-xl p-2.5 font-mono text-[11px] text-emerald-300 placeholder-slate-400 focus:outline-none focus:border-indigo-500 resize-none"
             />
             {liveParseError && (
               <p role="alert" className="text-[11px] text-rose-400">
@@ -6862,7 +7263,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               setLiveMermaidInput(e.target.value);
               if (liveParseError) setLiveParseError(null);
             }}
-            className="w-full h-28 bg-slate-900 border border-slate-800 rounded-xl p-2.5 font-mono text-[11px] text-emerald-300 focus:outline-none focus:border-indigo-500"
+            className="w-full h-28 bg-slate-900 border border-slate-500/80 rounded-xl p-2.5 font-mono text-[11px] text-emerald-300 placeholder-slate-400 focus:outline-none focus:border-indigo-500"
           />
           {liveParseError && (
             <p role="alert" className="text-[11px] text-rose-400">
@@ -6871,6 +7272,63 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           )}
         </div>
       )}
+
+      {/* Confirm Delete Diagram AlertDialog (P-310) */}
+      <Modal
+        isOpen={Boolean(pendingDeleteDiagram)}
+        onClose={() => setPendingDeleteDiagramId(null)}
+        ariaLabel="Delete Flowchart Confirmation"
+        role="alertdialog"
+        dataTestId="confirm-delete-diagram-modal"
+        initialFocusRef={cancelDeleteDiagramBtnRef}
+        maxWidthClass="max-w-sm"
+        panelClassName="border-rose-500/40 space-y-4"
+      >
+        {pendingDeleteDiagram && (
+          <>
+            <div className="space-y-1.5">
+              <h3 className="text-sm font-semibold text-white">
+                Delete &ldquo;{pendingDeleteDiagram.title}&rdquo;?
+              </h3>
+              <p className="text-xs text-slate-300">
+                This flowchart contains{' '}
+                <span className="font-semibold text-amber-300">
+                  {pendingDeleteDiagram.flowData.nodes.length} nodes
+                </span>{' '}
+                and{' '}
+                <span className="font-semibold text-amber-300">
+                  {pendingDeleteDiagram.flowData.edges.length} connections
+                </span>
+                . Deleting it removes the diagram from your workspace (you can
+                still restore it from the Undo toast).
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                ref={cancelDeleteDiagramBtnRef}
+                type="button"
+                data-testid="cancel-delete-diagram-btn"
+                onClick={() => setPendingDeleteDiagramId(null)}
+                className="min-h-[28px] px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-xs text-slate-200 transition"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-delete-diagram-btn"
+                onClick={() => {
+                  const targetId = pendingDeleteDiagram.id;
+                  setPendingDeleteDiagramId(null);
+                  handleDeleteDiagram(targetId);
+                }}
+                className="min-h-[28px] px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-xs font-semibold text-white transition"
+              >
+                Delete Flowchart
+              </button>
+            </div>
+          </>
+        )}
+      </Modal>
 
       {/* Lucidchart Integration Modal */}
       <LucidModal

@@ -1,5 +1,13 @@
-import React, { useState } from 'react';
-import { X, Pencil, Star } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import {
+  X,
+  Pencil,
+  Star,
+  MoreVertical,
+  Play,
+  ArrowLeft,
+  ArrowRight,
+} from 'lucide-react';
 import {
   AccentColor,
   AppItem,
@@ -7,6 +15,7 @@ import {
   DockIconSize,
 } from '../../types/sideflow';
 import { DynamicIcon } from '../DynamicIcon';
+import { FloatingPortal } from '../FloatingPortal';
 import { resolveDroppedFilePath } from '../../utils/fileMeta';
 
 export const colorMap: Record<AccentColor, string> = {
@@ -26,6 +35,8 @@ interface AppTileProps {
   hotkeyBadge?: string;
   dockEffect?: DockHoverEffect;
   dockIconSize?: DockIconSize;
+  canMoveLeft?: boolean;
+  canMoveRight?: boolean;
   onLaunch: (app: AppItem, drawerId: string) => void;
   onLaunchWithFile?: (
     app: AppItem,
@@ -37,6 +48,11 @@ interface AppTileProps {
     draggedAppId: string,
     targetDrawerId: string,
     targetAppId: string
+  ) => void;
+  onMoveAppInDrawer?: (
+    drawerId: string,
+    appId: string,
+    direction: 'left' | 'right'
   ) => void;
   onDelete: (drawerId: string, appId: string) => void;
   onEdit?: (app: AppItem, drawerId: string) => void;
@@ -51,14 +67,19 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
   hotkeyBadge,
   dockEffect = 'zoom',
   dockIconSize = 'normal',
+  canMoveLeft = false,
+  canMoveRight = false,
   onLaunch,
   onLaunchWithFile,
   onReorderApp,
+  onMoveAppInDrawer,
   onDelete,
   onEdit,
   onToggleFavorite,
 }) => {
   const [isDragOverTile, setIsDragOverTile] = useState(false);
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const moreBtnRef = useRef<HTMLButtonElement | null>(null);
   const styleClass = colorMap[app.color] || colorMap.indigo;
 
   const effectClass =
@@ -186,6 +207,8 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
       <button
         type="button"
         aria-label={`Launch ${app.name}`}
+        aria-describedby={isRunning ? `running-status-${app.id}` : undefined}
+        aria-keyshortcuts="Shift+F10 Delete f"
         title={`${app.name} — ${app.cmd}`}
         onClick={() => onLaunch(app, drawerId)}
         onKeyDown={(e) => {
@@ -200,6 +223,32 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
             e.preventDefault();
             e.stopPropagation();
             onDelete(drawerId, app.id);
+          } else if (
+            (e.key === 'f' || e.key === 'F') &&
+            !e.ctrlKey &&
+            !e.altKey &&
+            !e.metaKey &&
+            onToggleFavorite
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+            onToggleFavorite(drawerId, app.id);
+          } else if (
+            e.altKey &&
+            !e.ctrlKey &&
+            !e.shiftKey &&
+            !e.metaKey &&
+            (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+            onMoveAppInDrawer &&
+            !isLocked
+          ) {
+            e.preventDefault();
+            e.stopPropagation();
+            onMoveAppInDrawer(
+              drawerId,
+              app.id,
+              e.key === 'ArrowLeft' ? 'left' : 'right'
+            );
           }
         }}
         className="w-full flex flex-col items-center p-3 rounded-2xl text-center cursor-pointer focus:outline-none"
@@ -235,19 +284,25 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
 
         <div className="flex items-center justify-center gap-1 max-w-full">
           {isRunning && (
-            <span
-              data-testid={`running-indicator-${app.id}`}
-              title={`${app.name} is currently running`}
-              className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)] shrink-0"
-            />
+            <>
+              <span
+                data-testid={`running-indicator-${app.id}`}
+                aria-hidden="true"
+                title={`${app.name} is currently running`}
+                className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.9)] shrink-0"
+              />
+              <span id={`running-status-${app.id}`} className="sr-only">
+                Currently running
+              </span>
+            </>
           )}
-          <span className="text-xs font-medium text-slate-100 line-clamp-1">
+          <span className="text-xs font-medium text-slate-100 line-clamp-2 break-words">
             {app.name}
           </span>
         </div>
       </button>
 
-      {/* Sibling Quick-Action Overlay Buttons (Edit / Remove — >= 24x24px hit targets) */}
+      {/* Sibling Quick-Action Overlay Buttons (Edit / Remove — >= 28x28px hit targets) */}
       <div
         data-tile-actions="true"
         draggable={false}
@@ -257,7 +312,7 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
           e.preventDefault();
           e.stopPropagation();
         }}
-        className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 absolute top-1 right-1 flex items-center gap-1 transition z-30 pointer-events-auto"
+        className="sf-hover-reveal absolute top-1 right-1 flex items-center gap-1.5 z-30"
       >
         {onToggleFavorite && (
           <button
@@ -275,10 +330,10 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
             }}
             aria-label={`${app.favorite ? 'Unstar' : 'Star'} ${app.name}`}
             title={`${app.favorite ? 'Remove from' : 'Pin to'} Quick Favorites`}
-            className={`w-6 h-6 rounded-full bg-slate-950/95 border flex items-center justify-center shadow-md transition cursor-pointer ${
+            className={`min-w-[28px] min-h-[28px] sf-coarse-target rounded-full bg-slate-950/95 border flex items-center justify-center shadow-md transition cursor-pointer ${
               app.favorite
                 ? 'border-amber-400 text-amber-300 bg-amber-950/90'
-                : 'border-slate-700/80 hover:border-amber-400 text-slate-300 hover:text-amber-300 hover:bg-amber-950/90'
+                : 'border-slate-500/80 hover:border-amber-400 text-slate-300 hover:text-amber-300 hover:bg-amber-950/90'
             }`}
           >
             <Star
@@ -304,7 +359,7 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
             }}
             aria-label={`Edit ${app.name}`}
             title={`Edit ${app.name} (or right-click / Shift+F10)`}
-            className="w-6 h-6 rounded-full bg-slate-950/95 border border-slate-700/80 hover:border-indigo-400 text-slate-300 hover:text-indigo-300 hover:bg-indigo-950/90 flex items-center justify-center shadow-md transition cursor-pointer"
+            className="min-w-[28px] min-h-[28px] sf-coarse-target rounded-full bg-slate-950/95 border border-slate-500/80 hover:border-indigo-400 text-slate-300 hover:text-indigo-300 hover:bg-indigo-950/90 flex items-center justify-center shadow-md transition cursor-pointer"
           >
             <Pencil className="w-3 h-3 pointer-events-none" aria-hidden="true" />
           </button>
@@ -324,12 +379,138 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
             }}
             aria-label={`Remove ${app.name}`}
             title={`Remove ${app.name} (or press Delete)`}
-            className="w-6 h-6 rounded-full bg-slate-950/95 border border-slate-700/80 hover:border-rose-400 text-slate-300 hover:text-rose-300 hover:bg-rose-950/90 flex items-center justify-center shadow-md transition cursor-pointer"
+            className="min-w-[28px] min-h-[28px] sf-coarse-target rounded-full bg-slate-950/95 border border-slate-500/80 hover:border-rose-400 text-slate-300 hover:text-rose-300 hover:bg-rose-950/90 flex items-center justify-center shadow-md transition cursor-pointer"
           >
             <X className="w-3.5 h-3.5 pointer-events-none" aria-hidden="true" />
           </button>
         )}
       </div>
+
+      {/* Touch / Coarse-Pointer Overflow Actions Button + FloatingPortal Menu (P-202, P-203) */}
+      <button
+        ref={moreBtnRef}
+        type="button"
+        draggable={false}
+        data-testid={`app-more-btn-${app.id}`}
+        aria-label={`More actions for ${app.name}`}
+        aria-haspopup="menu"
+        aria-expanded={isMoreMenuOpen}
+        onMouseDown={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setIsMoreMenuOpen((prev) => !prev);
+        }}
+        className="sf-coarse-only sf-coarse-target min-w-[28px] min-h-[28px] absolute bottom-1 right-1 rounded-full bg-slate-950/95 border border-slate-500/80 hover:border-indigo-400 text-slate-200 hover:text-white items-center justify-center shadow-md transition z-30 cursor-pointer"
+      >
+        <MoreVertical className="w-3.5 h-3.5 pointer-events-none" aria-hidden="true" />
+      </button>
+
+      <FloatingPortal
+        isOpen={isMoreMenuOpen}
+        anchorRef={moreBtnRef}
+        returnFocusRef={moreBtnRef}
+        placement="bottom-end"
+        onClose={() => setIsMoreMenuOpen(false)}
+        autoFocusFirst
+        trapFocus
+        closeOnOutsidePointerDown
+        role="menu"
+        ariaLabel={`${app.name} actions`}
+        dataTestId={`app-more-menu-${app.id}`}
+        className="min-w-[164px] rounded-xl bg-slate-900 border border-slate-500/80 shadow-2xl p-1.5 space-y-0.5 text-xs"
+      >
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            setIsMoreMenuOpen(false);
+            onLaunch(app, drawerId);
+          }}
+          className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-indigo-600/30 flex items-center gap-2 transition"
+        >
+          <Play className="w-3.5 h-3.5 text-indigo-400 shrink-0" aria-hidden="true" />
+          <span>Launch</span>
+        </button>
+        {onToggleFavorite && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setIsMoreMenuOpen(false);
+              onToggleFavorite(drawerId, app.id);
+            }}
+            className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-amber-600/20 flex items-center gap-2 transition"
+          >
+            <Star
+              className={`w-3.5 h-3.5 text-amber-400 shrink-0 ${
+                app.favorite ? 'fill-current' : ''
+              }`}
+              aria-hidden="true"
+            />
+            <span>{app.favorite ? 'Unstar' : 'Star'}</span>
+          </button>
+        )}
+        {onEdit && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setIsMoreMenuOpen(false);
+              onEdit(app, drawerId);
+            }}
+            className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-slate-800 flex items-center gap-2 transition"
+          >
+            <Pencil className="w-3.5 h-3.5 text-indigo-300 shrink-0" aria-hidden="true" />
+            <span>Edit</span>
+          </button>
+        )}
+        {onMoveAppInDrawer && !isLocked && (
+          <>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!canMoveLeft}
+              onClick={() => {
+                setIsMoreMenuOpen(false);
+                onMoveAppInDrawer(drawerId, app.id, 'left');
+              }}
+              className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-cyan-300 shrink-0" aria-hidden="true" />
+              <span>Move Left</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!canMoveRight}
+              onClick={() => {
+                setIsMoreMenuOpen(false);
+                onMoveAppInDrawer(drawerId, app.id, 'right');
+              }}
+              className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 transition"
+            >
+              <ArrowRight className="w-3.5 h-3.5 text-cyan-300 shrink-0" aria-hidden="true" />
+              <span>Move Right</span>
+            </button>
+          </>
+        )}
+        {!isLocked && (
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setIsMoreMenuOpen(false);
+              onDelete(drawerId, app.id);
+            }}
+            className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-rose-300 hover:bg-rose-950/60 flex items-center gap-2 transition"
+          >
+            <X className="w-3.5 h-3.5 text-rose-400 shrink-0" aria-hidden="true" />
+            <span>Remove</span>
+          </button>
+        )}
+      </FloatingPortal>
     </div>
   );
 });

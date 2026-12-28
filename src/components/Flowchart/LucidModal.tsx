@@ -212,7 +212,7 @@ export const LucidModal: React.FC<LucidModalProps> = ({
             setMermaidText(e.target.value);
             if (parseError) setParseError(null);
           }}
-          className="w-full h-36 bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-xs text-emerald-300 focus:outline-none focus:border-indigo-500 select-text"
+          className="w-full h-36 bg-slate-950 border border-slate-500/80 rounded-xl p-3 font-mono text-xs text-emerald-300 focus:outline-none focus:border-indigo-500 select-text"
         />
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-400 font-mono">
           <span>{`Shapes: ["Box"] {"Dec"} (["Term"]) [("DB")] [["Sub"]] [/"IO"/] (("Circ")) {{"Hex"}} >"Flag"]`}</span>
@@ -261,7 +261,7 @@ export const LucidModal: React.FC<LucidModalProps> = ({
         >
           Or Launch / Open a Lucidchart Document directly
         </label>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <input
             id="lucid-url-input"
             type="text"
@@ -270,7 +270,7 @@ export const LucidModal: React.FC<LucidModalProps> = ({
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleOpenLucidchart();
             }}
-            className="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-white"
+            className="flex-1 min-w-0 bg-slate-900 border border-slate-500/80 rounded-xl px-3 py-1.5 text-xs text-white"
           />
           <button
             type="button"

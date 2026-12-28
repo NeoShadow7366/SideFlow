@@ -25,6 +25,7 @@ interface HeaderProps {
   shortcutLabel: string;
   isDictating?: boolean;
   effectiveEdge?: PanelEdge;
+  isElectron?: boolean;
   isWideStudio?: boolean;
   onToggleWideStudio?: () => void;
 }
@@ -40,6 +41,7 @@ export const Header: React.FC<HeaderProps> = ({
   shortcutLabel,
   isDictating = false,
   effectiveEdge = 'right',
+  isElectron = false,
   isWideStudio = false,
   onToggleWideStudio,
 }) => {
@@ -98,10 +100,19 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="panel-cq-header px-2.5 sm:px-3.5 py-2.5 border-b border-slate-800/80 flex items-center justify-between gap-1.5 sm:gap-2 bg-slate-950/50 min-w-0">
-      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1">
-        <div className="cq-brand-logo w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 via-blue-500 to-cyan-400 border border-cyan-300/30 flex items-center justify-center text-white shadow-md shadow-indigo-500/25 shrink-0">
-          <SideFlowIcon className="w-5 h-5" aria-hidden="true" />
+    <header
+      className={`panel-cq-header px-2 sm:px-3.5 py-2.5 border-b border-slate-800/80 flex items-center justify-between gap-1 sm:gap-2 bg-slate-950/50 min-w-0 ${
+        effectiveEdge === 'left' ? (isElectron ? 'pr-6' : 'pr-3') : ''
+      }`}
+      style={
+        effectiveEdge === 'left'
+          ? { paddingRight: isElectron ? '1.5rem' : '0.75rem' }
+          : undefined
+      }
+    >
+      <div className="flex items-center gap-1 sm:gap-2 min-w-0 flex-1">
+        <div className="cq-brand-logo w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-br from-indigo-600 via-blue-500 to-cyan-400 border border-cyan-300/30 flex items-center justify-center text-white shadow-md shadow-indigo-500/25 shrink-0">
+          <SideFlowIcon className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
         </div>
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -147,7 +158,7 @@ export const Header: React.FC<HeaderProps> = ({
       <nav
         role="tablist"
         aria-label="SideFlow Sections"
-        className="flex items-center bg-slate-950/85 p-1 rounded-xl border border-slate-800 shrink-0"
+        className="cq-header-nav flex items-center bg-slate-950/85 p-0.5 sm:p-1 rounded-xl border border-slate-800 shrink-0"
       >
         {navTabs.map((tab, idx) => {
           const isActive = activeTab === tab.id;
@@ -172,7 +183,7 @@ export const Header: React.FC<HeaderProps> = ({
               onFocus={() => onPrefetchTab?.(tab.id)}
               onClick={() => onSelectTab(tab.id)}
               onKeyDown={(e) => handleTabKeyDown(e, idx)}
-              className={`tab-btn min-h-[28px] px-2.5 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5 ${
+              className={`tab-btn min-h-[28px] px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1 ${
                 isActive
                   ? 'bg-indigo-600 text-white shadow'
                   : 'text-slate-400 hover:text-white'
@@ -208,7 +219,7 @@ export const Header: React.FC<HeaderProps> = ({
             aria-haspopup="dialog"
             aria-keyshortcuts="Control+K"
             title="Search Apps, Flows, Notes & Commands (Ctrl+K)"
-            className="min-h-[32px] min-w-[32px] px-2 rounded-xl flex items-center justify-center gap-1.5 bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/40 text-slate-300 hover:text-white transition"
+            className="cq-header-action-btn min-h-[28px] min-w-[28px] sm:min-h-[32px] sm:min-w-[32px] px-1.5 sm:px-2 rounded-xl flex items-center justify-center gap-1.5 bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/40 text-slate-300 hover:text-white transition"
           >
             <Search className="w-3.5 h-3.5 text-indigo-400 shrink-0" aria-hidden="true" />
             <kbd className="cq-header-cmdk font-mono text-[10px] text-slate-300 bg-slate-950/90 border border-slate-700/80 px-1.5 py-0.5 rounded-md">
@@ -232,7 +243,7 @@ export const Header: React.FC<HeaderProps> = ({
                 ? 'Switch to Compact Dock Width (35%)'
                 : 'Expand to Wide Studio Width (65%)'
             }
-            className={`w-8 h-8 rounded-xl flex items-center justify-center border transition ${
+            className={`cq-header-wide-studio w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center border transition ${
               isWideStudio
                 ? 'bg-indigo-600/25 border-indigo-500/50 text-indigo-200 hover:text-white'
                 : 'bg-slate-900/80 border-slate-800 text-slate-400 hover:text-white hover:bg-slate-800'
@@ -252,7 +263,7 @@ export const Header: React.FC<HeaderProps> = ({
           title={`Hide to ${
             effectiveEdge === 'left' ? 'Left' : 'Right'
           } Edge / System Tray (${shortcutLabel})`}
-          className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition"
+          className="cq-header-action-btn w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition"
         >
           {effectiveEdge === 'left' ? (
             <PanelLeftClose className="w-4 h-4" aria-hidden="true" />

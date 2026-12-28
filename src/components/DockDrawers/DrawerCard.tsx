@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Folder,
   FolderOpen,
@@ -13,6 +13,7 @@ import {
   Play,
   UploadCloud,
   SearchX,
+  MoreHorizontal,
 } from 'lucide-react';
 import {
   AppDrawer,
@@ -21,6 +22,7 @@ import {
   DockIconSize,
   DrawerSortMode,
 } from '../../types/sideflow';
+import { FloatingPortal } from '../FloatingPortal';
 import { AppTile } from './AppTile';
 import {
   isAppProcessRunning,
@@ -57,6 +59,11 @@ interface DrawerCardProps {
     targetDrawerId: string,
     targetAppId?: string
   ) => void;
+  onMoveAppInDrawer?: (
+    drawerId: string,
+    appId: string,
+    direction: 'left' | 'right'
+  ) => void;
   onDeleteApp: (drawerId: string, appId: string) => void;
   onEditApp: (app: AppItem, drawerId: string) => void;
   onLaunchAll?: (drawerId: string, apps: AppItem[]) => void;
@@ -87,6 +94,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
   onLaunchApp,
   onLaunchWithFile,
   onReorderApp,
+  onMoveAppInDrawer,
   onDeleteApp,
   onEditApp,
   onLaunchAll,
@@ -98,6 +106,8 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
   const [isDragOver, setIsDragOver] = useState(false);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(drawer.title);
+  const [isActionsMenuOpen, setIsActionsMenuOpen] = useState(false);
+  const actionsMenuBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -198,7 +208,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
       }`}
     >
       {/* Un-nested Drawer Header Row (WCAG 4.1.2) */}
-      <div className="px-3.5 py-2 bg-slate-900/60 border-b border-slate-800/60 flex items-center justify-between gap-2">
+      <div className="px-3.5 py-2 bg-slate-900/60 border-b border-slate-800/60 flex flex-wrap items-center justify-between gap-2">
         {isEditingTitle ? (
           <div className="flex items-center gap-2 min-w-0 flex-1">
             {drawer.collapsed ? (
@@ -260,7 +270,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
               }
             }}
             title="Click to expand/collapse • Double-click or F2 to rename"
-            className="flex items-center gap-2 min-w-0 flex-1 text-left py-0.5 rounded-lg hover:text-white transition cursor-pointer"
+            className="flex items-center gap-2 min-w-0 flex-1 text-left min-h-[28px] py-1 rounded-lg hover:text-white transition cursor-pointer"
           >
             {drawer.collapsed ? (
               <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
@@ -289,7 +299,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
           </button>
         )}
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {onLaunchAll && filteredApps.length > 0 && (
             <button
               type="button"
@@ -297,38 +307,10 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
               onClick={() => onLaunchAll(drawer.id, filteredApps)}
               aria-label={`Launch all apps in ${drawer.title}`}
               title={`Launch all ${filteredApps.length} apps in "${drawer.title}"`}
-              className="min-h-[24px] px-2 py-0.5 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-500/40 text-[10px] text-indigo-200 hover:text-white flex items-center gap-1 transition"
+              className="min-w-[28px] min-h-[28px] sf-coarse-target px-2 py-0.5 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-500/40 text-[10px] text-indigo-200 hover:text-white flex items-center justify-center gap-1 transition"
             >
               <Play className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
               <span className="cq-show-440">Launch All</span>
-            </button>
-          )}
-          {drawer.folderPath && onSyncFolder && (
-            <button
-              type="button"
-              onClick={() => onSyncFolder(drawer.id)}
-              aria-label={`Sync folder for ${drawer.title}`}
-              title={`Refresh Live Folder (${drawer.folderPath})`}
-              className="min-h-[24px] px-2 py-0.5 rounded-lg bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-500/30 text-[10px] text-emerald-300 flex items-center gap-1 transition"
-            >
-              <FolderSync className="w-3 h-3" aria-hidden="true" />
-              <span className="cq-show-440">Sync</span>
-            </button>
-          )}
-          {onChangeSort && (
-            <button
-              type="button"
-              onClick={cycleSortMode}
-              aria-label={`Sort ${drawer.title} drawer`}
-              title={`Sort order: ${currentSort.toUpperCase()} (Click to cycle Manual / Name / Type)`}
-              className={`min-h-[24px] px-2 py-0.5 rounded-lg border text-[10px] flex items-center gap-1 transition ${
-                currentSort !== 'manual'
-                  ? 'bg-indigo-600/25 border-indigo-500/40 text-indigo-200'
-                  : 'bg-slate-800/90 border-slate-700 text-slate-300 hover:text-indigo-200'
-              }`}
-            >
-              <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
-              <span className="capitalize">{currentSort}</span>
             </button>
           )}
           <button
@@ -336,72 +318,218 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
             onClick={() => onBrowseFiles(drawer.id)}
             aria-label={`Add files to ${drawer.title}`}
             title="Browse & Add Local Files or Shortcuts to this Drawer"
-            className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-800/90 hover:bg-indigo-600/30 border border-slate-700 hover:border-indigo-500/40 text-[10px] text-slate-200 hover:text-indigo-200 flex items-center gap-1 transition"
+            className="min-w-[28px] min-h-[28px] sf-coarse-target px-2 py-0.5 rounded-lg bg-slate-800/90 hover:bg-indigo-600/30 border border-slate-500/80 hover:border-indigo-500/40 text-[10px] text-slate-200 hover:text-indigo-200 flex items-center justify-center gap-1 transition"
           >
             <Plus className="w-3 h-3" aria-hidden="true" />
             <span className="cq-show-440">Add</span>
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setTitleDraft(drawer.title);
-              setIsEditingTitle(true);
-            }}
-            aria-label={`Rename ${drawer.title} drawer`}
-            title="Rename Drawer (F2)"
-            className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-300 hover:bg-slate-800 transition"
-          >
-            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-          {onMoveDrawer && !isLocked && (canMoveUp || canMoveDown) && (
-            <>
+
+          {/* Desktop-first secondary actions (hidden below 420px via .cq-hide-420; always visible in jsdom) */}
+          <div className="cq-hide-420 flex items-center gap-1.5">
+            {drawer.folderPath && onSyncFolder && (
               <button
                 type="button"
-                data-testid={`drawer-move-up-${drawer.id}`}
-                disabled={!canMoveUp}
-                onClick={() => onMoveDrawer(drawer.id, 'up')}
-                aria-label={`Move ${drawer.title} drawer up`}
-                title="Move Drawer Up"
-                className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-300 hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition"
+                onClick={() => onSyncFolder(drawer.id)}
+                aria-label={`Sync folder for ${drawer.title}`}
+                title={`Refresh Live Folder (${drawer.folderPath})`}
+                className="min-w-[28px] min-h-[28px] sf-coarse-target px-2 py-0.5 rounded-lg bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-500/30 text-[10px] text-emerald-300 flex items-center justify-center gap-1 transition"
               >
-                <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                <FolderSync className="w-3 h-3" aria-hidden="true" />
+                <span className="cq-show-440">Sync</span>
               </button>
+            )}
+            {onChangeSort && (
               <button
                 type="button"
-                data-testid={`drawer-move-down-${drawer.id}`}
-                disabled={!canMoveDown}
-                onClick={() => onMoveDrawer(drawer.id, 'down')}
-                aria-label={`Move ${drawer.title} drawer down`}
-                title="Move Drawer Down"
-                className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-300 hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition"
+                onClick={cycleSortMode}
+                aria-label={`Sort ${drawer.title} drawer`}
+                title={`Sort order: ${currentSort.toUpperCase()} (Click to cycle Manual / Name / Type)`}
+                className={`min-w-[28px] min-h-[28px] sf-coarse-target px-2 py-0.5 rounded-lg border text-[10px] flex items-center justify-center gap-1 transition ${
+                  currentSort !== 'manual'
+                    ? 'bg-indigo-600/25 border-indigo-500/40 text-indigo-200'
+                    : 'bg-slate-800/90 border-slate-500/80 text-slate-300 hover:text-indigo-200'
+                }`}
               >
-                <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                <ArrowUpDown className="w-3 h-3" aria-hidden="true" />
+                <span className="cq-show-440 capitalize">{currentSort}</span>
               </button>
-            </>
-          )}
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setTitleDraft(drawer.title);
+                setIsEditingTitle(true);
+              }}
+              aria-label={`Rename ${drawer.title} drawer`}
+              title="Rename Drawer (F2)"
+              className="min-w-[28px] min-h-[28px] sf-coarse-target rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-300 hover:bg-slate-800 border border-transparent hover:border-slate-500/80 transition"
+            >
+              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+            {onMoveDrawer && !isLocked && (canMoveUp || canMoveDown) && (
+              <>
+                <button
+                  type="button"
+                  data-testid={`drawer-move-up-${drawer.id}`}
+                  disabled={!canMoveUp}
+                  onClick={() => onMoveDrawer(drawer.id, 'up')}
+                  aria-label={`Move ${drawer.title} drawer up`}
+                  title="Move Drawer Up"
+                  className="min-w-[28px] min-h-[28px] sf-coarse-target rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-300 hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition"
+                >
+                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  data-testid={`drawer-move-down-${drawer.id}`}
+                  disabled={!canMoveDown}
+                  onClick={() => onMoveDrawer(drawer.id, 'down')}
+                  aria-label={`Move ${drawer.title} drawer down`}
+                  title="Move Drawer Down"
+                  className="min-w-[28px] min-h-[28px] sf-coarse-target rounded-lg flex items-center justify-center text-slate-400 hover:text-indigo-300 hover:bg-slate-800 disabled:opacity-30 disabled:pointer-events-none transition"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              disabled={!canDeleteDrawer || isLocked}
+              onClick={() => onDeleteDrawer(drawer.id)}
+              aria-label={`Delete ${drawer.title}`}
+              title={
+                isLocked
+                  ? 'Unlock dock icons to delete drawers'
+                  : canDeleteDrawer
+                  ? 'Delete Drawer'
+                  : 'Cannot delete the last remaining drawer'
+              }
+              className="min-w-[28px] min-h-[28px] sf-coarse-target rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-400 hover:bg-rose-950/40 disabled:opacity-30 disabled:pointer-events-none transition"
+            >
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* Narrow-Panel Drawer Overflow Menu Trigger (< 420px via .cq-show-below-420) */}
           <button
+            ref={actionsMenuBtnRef}
             type="button"
-            disabled={!canDeleteDrawer || isLocked}
-            onClick={() => onDeleteDrawer(drawer.id)}
-            aria-label={`Delete ${drawer.title}`}
-            title={
-              isLocked
-                ? 'Unlock dock icons to delete drawers'
-                : canDeleteDrawer
-                ? 'Delete Drawer'
-                : 'Cannot delete the last remaining drawer'
-            }
-            className="w-6 h-6 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-400 hover:bg-rose-950/40 disabled:opacity-30 disabled:pointer-events-none transition"
+            data-testid={`drawer-actions-menu-${drawer.id}`}
+            aria-label={`More actions for ${drawer.title} drawer`}
+            aria-haspopup="menu"
+            aria-expanded={isActionsMenuOpen}
+            onClick={() => setIsActionsMenuOpen((prev) => !prev)}
+            className="cq-show-below-420 min-w-[28px] min-h-[28px] sf-coarse-target rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-500/80 text-slate-200 hover:text-white items-center justify-center transition"
           >
-            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            <MoreHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
+
+          <FloatingPortal
+            isOpen={isActionsMenuOpen}
+            anchorRef={actionsMenuBtnRef}
+            returnFocusRef={actionsMenuBtnRef}
+            placement="bottom-end"
+            onClose={() => setIsActionsMenuOpen(false)}
+            autoFocusFirst
+            trapFocus
+            closeOnOutsidePointerDown
+            role="menu"
+            ariaLabel={`${drawer.title} drawer actions`}
+            dataTestId={`drawer-actions-popover-${drawer.id}`}
+            className="min-w-[172px] rounded-xl bg-slate-900 border border-slate-500/80 shadow-2xl p-1.5 space-y-0.5 text-xs"
+          >
+            {drawer.folderPath && onSyncFolder && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setIsActionsMenuOpen(false);
+                  onSyncFolder(drawer.id);
+                }}
+                className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-emerald-300 hover:bg-emerald-950/60 flex items-center gap-2 transition"
+              >
+                <FolderSync className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Sync Folder</span>
+              </button>
+            )}
+            {onChangeSort && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setIsActionsMenuOpen(false);
+                  cycleSortMode();
+                }}
+                className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-slate-800 flex items-center gap-2 transition"
+              >
+                <ArrowUpDown className="w-3.5 h-3.5 text-indigo-300 shrink-0" aria-hidden="true" />
+                <span>Sort ({currentSort})</span>
+              </button>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setIsActionsMenuOpen(false);
+                setTitleDraft(drawer.title);
+                setIsEditingTitle(true);
+              }}
+              className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-slate-800 flex items-center gap-2 transition"
+            >
+              <Pencil className="w-3.5 h-3.5 text-indigo-300 shrink-0" aria-hidden="true" />
+              <span>Rename Drawer</span>
+            </button>
+            {onMoveDrawer && !isLocked && (canMoveUp || canMoveDown) && (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!canMoveUp}
+                  onClick={() => {
+                    setIsActionsMenuOpen(false);
+                    onMoveDrawer(drawer.id, 'up');
+                  }}
+                  className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 transition"
+                >
+                  <ChevronUp className="w-3.5 h-3.5 text-cyan-300 shrink-0" aria-hidden="true" />
+                  <span>Move Up</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!canMoveDown}
+                  onClick={() => {
+                    setIsActionsMenuOpen(false);
+                    onMoveDrawer(drawer.id, 'down');
+                  }}
+                  className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 transition"
+                >
+                  <ChevronDown className="w-3.5 h-3.5 text-cyan-300 shrink-0" aria-hidden="true" />
+                  <span>Move Down</span>
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!canDeleteDrawer || isLocked}
+              onClick={() => {
+                setIsActionsMenuOpen(false);
+                onDeleteDrawer(drawer.id);
+              }}
+              className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-rose-300 hover:bg-rose-950/60 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 transition"
+            >
+              <Trash2 className="w-3.5 h-3.5 text-rose-400 shrink-0" aria-hidden="true" />
+              <span>Delete Drawer</span>
+            </button>
+          </FloatingPortal>
         </div>
       </div>
 
       {!drawer.collapsed && (
         <div className={`px-3 pt-4 pb-3 grid ${gridColsClass}`}>
           {filteredApps.length > 0 ? (
-            filteredApps.map((app) => (
+            filteredApps.map((app, idx) => (
               <AppTile
                 key={app.id}
                 app={app}
@@ -415,9 +543,12 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
                 hotkeyBadge={app.hotkey || quickHotkeyMap[app.id]}
                 dockEffect={dockEffect}
                 dockIconSize={dockIconSize}
+                canMoveLeft={idx > 0}
+                canMoveRight={idx < filteredApps.length - 1}
                 onLaunch={onLaunchApp}
                 onLaunchWithFile={onLaunchWithFile}
                 onReorderApp={onReorderApp}
+                onMoveAppInDrawer={onMoveAppInDrawer}
                 onDelete={onDeleteApp}
                 onEdit={onEditApp}
                 onToggleFavorite={onToggleFavoriteApp}

@@ -148,6 +148,7 @@ export interface JiraAdfEditorProps {
   canRedo?: boolean;
   onNotify: NotifyFn;
   onOpenMermaidInFlow?: (flowState: FlowchartState) => void;
+  isInterimBannerVisible?: boolean;
   spellCheckEnabled?: boolean;
   spellCheckLang?: string;
   customDictionary?: string[];
@@ -157,6 +158,15 @@ export interface JiraAdfEditorProps {
     payload: JiraAdfSpellcheckContextMenuPayload
   ) => void;
 }
+
+const TABLE_CELL_TINT_OPTIONS = [
+  { label: 'Default', value: '', dotClass: 'bg-slate-900 border-slate-500' },
+  { label: 'Info Blue', value: '#0c2748', dotClass: 'bg-[#0c2748] border-sky-400' },
+  { label: 'Success Green', value: '#0b3326', dotClass: 'bg-[#0b3326] border-emerald-400' },
+  { label: 'Warning Amber', value: '#3b2609', dotClass: 'bg-[#3b2609] border-amber-400' },
+  { label: 'Danger Rose', value: '#3d1414', dotClass: 'bg-[#3d1414] border-rose-400' },
+  { label: 'Note Purple', value: '#261b47', dotClass: 'bg-[#261b47] border-purple-400' },
+] as const;
 
 interface JiraSpellcheckContextValue {
   spellCheckEnabled: boolean;
@@ -298,9 +308,12 @@ interface RichInlineEditableProps {
       query: string;
       slashStart: number;
       slashEnd: number;
+      anchorPoint?: { x: number; y: number; width?: number; height?: number } | null;
+      anchorElement?: HTMLElement | null;
     } | null
   ) => void;
   slashMenuOpenForThisTarget: boolean;
+  activeSlashCmdId?: string;
   onSlashKeyDown: (e: React.KeyboardEvent<HTMLDivElement>) => boolean;
   onClickInlineWidget: (edit: ActiveInlineWidgetEdit) => void;
   onUndo?: () => void;
@@ -325,6 +338,7 @@ const RichInlineEditable: React.FC<RichInlineEditableProps> = ({
   onBackspaceAtStart,
   onSlashTriggerChange,
   slashMenuOpenForThisTarget,
+  activeSlashCmdId,
   onSlashKeyDown,
   onClickInlineWidget,
   onUndo,
@@ -547,11 +561,34 @@ const RichInlineEditable: React.FC<RichInlineEditableProps> = ({
       const query = slashMatch[1];
       const slashEnd = caret;
       const slashStart = caret - (query.length + 1);
+      let rect: DOMRect | undefined;
+      const sel = typeof window !== 'undefined' ? window.getSelection?.() : null;
+      if (sel && sel.rangeCount > 0) {
+        const rangeRect = sel.getRangeAt(0)?.getBoundingClientRect?.();
+        if (
+          rangeRect &&
+          !(
+            rangeRect.left === 0 &&
+            rangeRect.top === 0 &&
+            rangeRect.width === 0 &&
+            rangeRect.height === 0
+          )
+        ) {
+          rect = rangeRect;
+        }
+      }
+      if (!rect && elRef.current) {
+        rect = elRef.current.getBoundingClientRect();
+      }
       onSlashTriggerChange({
         targetId,
         query,
         slashStart,
         slashEnd,
+        anchorPoint: rect
+          ? { x: rect.left, y: rect.top, width: rect.width, height: rect.height }
+          : null,
+        anchorElement: elRef.current,
       });
     } else {
       onSlashTriggerChange(null);
@@ -851,8 +888,15 @@ const RichInlineEditable: React.FC<RichInlineEditableProps> = ({
       <div
         ref={elRef}
         role="textbox"
-        aria-multiline="false"
+        aria-multiline="true"
         aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={slashMenuOpenForThisTarget}
+        aria-activedescendant={
+          slashMenuOpenForThisTarget && activeSlashCmdId
+            ? `jira-slash-opt-${activeSlashCmdId}`
+            : undefined
+        }
         aria-controls={
           slashMenuOpenForThisTarget ? 'jira-slash-menu-listbox' : undefined
         }
@@ -920,6 +964,7 @@ export const JiraAdfEditor = forwardRef<
     onRedo,
     onNotify,
     onOpenMermaidInFlow,
+    isInterimBannerVisible = false,
     spellCheckEnabled = true,
     spellCheckLang = 'en-US',
     customDictionary = [],
@@ -935,6 +980,10 @@ export const JiraAdfEditor = forwardRef<
     start: number;
     end: number;
   }>({ start: 0, end: 0 });
+  const [activeTableCells, setActiveTableCells] = useState<
+    Record<number, { r: number; c: number }>
+  >({});
+  const [showMoreBlocks, setShowMoreBlocks] = useState<boolean>(false);
 
   // Toolbar dropdown & popover states
   const toolbarRef = useRef<HTMLDivElement | null>(null);
@@ -958,7 +1007,22 @@ export const JiraAdfEditor = forwardRef<
     slashStart: number;
     slashEnd: number;
     highlightIdx: number;
+    anchorPoint?: { x: number; y: number; width?: number; height?: number } | null;
+    anchorElement?: HTMLElement | null;
   } | null>(null);
+
+  const slashMatches = useMemo(
+    () => (slashState ? filterSlashCommands(slashState.query) : []),
+    [slashState]
+  );
+  const activeSlashCmdId = useMemo(() => {
+    if (!slashState || slashMatches.length === 0) return undefined;
+    const safeIdx = Math.min(
+      Math.max(0, slashState.highlightIdx),
+      slashMatches.length - 1
+    );
+    return slashMatches[safeIdx]?.id;
+  }, [slashState, slashMatches]);
 
   // Inline widget click-to-edit state (status, mention, date, inlineCard)
   const [editingWidget, setEditingWidget] =
@@ -1067,6 +1131,17 @@ export const JiraAdfEditor = forwardRef<
     (targetId: string, topIdx: number) => {
       setActiveTargetId(targetId);
       setActiveTopLevelIndex(topIdx);
+      const cellMatch = targetId.match(/^b-(\d+)-r(\d+)-c(\d+)(?:-|$)/);
+      if (cellMatch) {
+        const tableBlockIdx = Number(cellMatch[1]);
+        const r = Number(cellMatch[2]);
+        const c = Number(cellMatch[3]);
+        setActiveTableCells((prev) => {
+          const cur = prev[tableBlockIdx];
+          if (cur && cur.r === r && cur.c === c) return prev;
+          return { ...prev, [tableBlockIdx]: { r, c } };
+        });
+      }
     },
     []
   );
@@ -2051,6 +2126,11 @@ export const JiraAdfEditor = forwardRef<
                   slashMenuOpenForThisTarget={
                     slashState?.targetId === subTargetId
                   }
+                  activeSlashCmdId={
+                    slashState?.targetId === subTargetId
+                      ? activeSlashCmdId
+                      : undefined
+                  }
                   onSlashKeyDown={handleSlashKeyDown}
                   onClickInlineWidget={handleOpenWidgetEditor}
                   onUndo={onUndo}
@@ -2060,6 +2140,8 @@ export const JiraAdfEditor = forwardRef<
                   <JiraSlashMenu
                     query={slashState.query}
                     activeIndex={slashState.highlightIdx}
+                    anchorPoint={slashState.anchorPoint}
+                    anchorElement={slashState.anchorElement}
                     onHighlightIndex={(i) =>
                       setSlashState((p) => (p ? { ...p, highlightIdx: i } : null))
                     }
@@ -2166,6 +2248,11 @@ export const JiraAdfEditor = forwardRef<
                           slashMenuOpenForThisTarget={
                             slashState?.targetId === liTargetId
                           }
+                          activeSlashCmdId={
+                            slashState?.targetId === liTargetId
+                              ? activeSlashCmdId
+                              : undefined
+                          }
                           onSlashKeyDown={handleSlashKeyDown}
                           onClickInlineWidget={handleOpenWidgetEditor}
                           onUndo={onUndo}
@@ -2175,6 +2262,8 @@ export const JiraAdfEditor = forwardRef<
                           <JiraSlashMenu
                             query={slashState.query}
                             activeIndex={slashState.highlightIdx}
+                            anchorPoint={slashState.anchorPoint}
+                            anchorElement={slashState.anchorElement}
                             onHighlightIndex={(i) =>
                               setSlashState((p) =>
                                 p ? { ...p, highlightIdx: i } : null
@@ -2220,7 +2309,7 @@ export const JiraAdfEditor = forwardRef<
                   onChangeBlocks(updated);
                 }}
                 rows={Math.max(2, Math.min(8, nestedCode.split('\n').length))}
-                className="w-full rounded-lg bg-slate-950/90 border border-slate-800 p-2 font-mono text-[11px] text-emerald-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 resize-y"
+                className="w-full rounded-lg bg-slate-950/90 border border-slate-500/80 p-2 font-mono text-[11px] text-emerald-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60 resize-y"
               />
             );
           }
@@ -2472,6 +2561,11 @@ export const JiraAdfEditor = forwardRef<
                 setSlashState(payload ? { ...payload, highlightIdx: 0 } : null)
               }
               slashMenuOpenForThisTarget={slashState?.targetId === baseTargetId}
+              activeSlashCmdId={
+                slashState?.targetId === baseTargetId
+                  ? activeSlashCmdId
+                  : undefined
+              }
               onSlashKeyDown={handleSlashKeyDown}
               onClickInlineWidget={handleOpenWidgetEditor}
               onUndo={onUndo}
@@ -2482,6 +2576,8 @@ export const JiraAdfEditor = forwardRef<
               <JiraSlashMenu
                 query={slashState.query}
                 activeIndex={slashState.highlightIdx}
+                anchorPoint={slashState.anchorPoint}
+                anchorElement={slashState.anchorElement}
                 onHighlightIndex={(i) =>
                   setSlashState((p) => (p ? { ...p, highlightIdx: i } : null))
                 }
@@ -2634,6 +2730,11 @@ export const JiraAdfEditor = forwardRef<
                       slashMenuOpenForThisTarget={
                         slashState?.targetId === liTargetId
                       }
+                      activeSlashCmdId={
+                        slashState?.targetId === liTargetId
+                          ? activeSlashCmdId
+                          : undefined
+                      }
                       onSlashKeyDown={handleSlashKeyDown}
                       onClickInlineWidget={handleOpenWidgetEditor}
                       onUndo={onUndo}
@@ -2645,6 +2746,8 @@ export const JiraAdfEditor = forwardRef<
                       <JiraSlashMenu
                         query={slashState.query}
                         activeIndex={slashState.highlightIdx}
+                        anchorPoint={slashState.anchorPoint}
+                        anchorElement={slashState.anchorElement}
                         onHighlightIndex={(i) =>
                           setSlashState((p) =>
                             p ? { ...p, highlightIdx: i } : null
@@ -2709,26 +2812,31 @@ export const JiraAdfEditor = forwardRef<
                   key={item.attrs.localId || taskTargetId}
                   className="flex items-start gap-2 py-0.5"
                 >
-                  <input
-                    type="checkbox"
-                    checked={isDone}
-                    aria-label={`Jira Action Item ${tIdx + 1}`}
-                    onChange={() => {
-                      const nextItems = [...block.content];
-                      nextItems[tIdx] = {
-                        ...item,
-                        attrs: {
-                          ...item.attrs,
-                          state: isDone ? 'TODO' : 'DONE',
-                        },
-                      };
-                      updateBlockAtTopIndex(idx, {
-                        ...block,
-                        content: nextItems,
-                      });
-                    }}
-                    className="mt-1 w-3.5 h-3.5 rounded accent-sky-500 cursor-pointer shrink-0"
-                  />
+                  <label
+                    aria-label={`Toggle Jira Action Item ${tIdx + 1}`}
+                    className="min-w-[24px] min-h-[24px] inline-flex items-center justify-center cursor-pointer shrink-0"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isDone}
+                      aria-label={`Jira Action Item ${tIdx + 1}`}
+                      onChange={() => {
+                        const nextItems = [...block.content];
+                        nextItems[tIdx] = {
+                          ...item,
+                          attrs: {
+                            ...item.attrs,
+                            state: isDone ? 'TODO' : 'DONE',
+                          },
+                        };
+                        updateBlockAtTopIndex(idx, {
+                          ...block,
+                          content: nextItems,
+                        });
+                      }}
+                      className="w-3.5 h-3.5 rounded accent-sky-500 cursor-pointer shrink-0"
+                    />
+                  </label>
                   <RichInlineEditable
                     targetId={taskTargetId}
                     topLevelIndex={idx}
@@ -2833,6 +2941,11 @@ export const JiraAdfEditor = forwardRef<
                     slashMenuOpenForThisTarget={
                       slashState?.targetId === taskTargetId
                     }
+                    activeSlashCmdId={
+                      slashState?.targetId === taskTargetId
+                        ? activeSlashCmdId
+                        : undefined
+                    }
                     onSlashKeyDown={handleSlashKeyDown}
                     onClickInlineWidget={handleOpenWidgetEditor}
                     onUndo={onUndo}
@@ -2842,6 +2955,8 @@ export const JiraAdfEditor = forwardRef<
                     <JiraSlashMenu
                       query={slashState.query}
                       activeIndex={slashState.highlightIdx}
+                      anchorPoint={slashState.anchorPoint}
+                      anchorElement={slashState.anchorElement}
                       onHighlightIndex={(i) =>
                         setSlashState((p) =>
                           p ? { ...p, highlightIdx: i } : null
@@ -2902,10 +3017,10 @@ export const JiraAdfEditor = forwardRef<
                         content: nextItems,
                       });
                     }}
-                    className={`mt-0.5 w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition ${
+                    className={`mt-0.5 w-6 h-6 min-w-[24px] min-h-[24px] rounded-md flex items-center justify-center shrink-0 transition ${
                       isDecided
                         ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                        : 'bg-slate-800 text-slate-400 border border-slate-700'
+                        : 'bg-slate-800 text-slate-400 border border-slate-500/80'
                     }`}
                   >
                     <GitCommit className="w-3.5 h-3.5" />
@@ -3015,6 +3130,11 @@ export const JiraAdfEditor = forwardRef<
                       slashMenuOpenForThisTarget={
                         slashState?.targetId === decTargetId
                       }
+                      activeSlashCmdId={
+                        slashState?.targetId === decTargetId
+                          ? activeSlashCmdId
+                          : undefined
+                      }
                       onSlashKeyDown={handleSlashKeyDown}
                       onClickInlineWidget={handleOpenWidgetEditor}
                       onUndo={onUndo}
@@ -3024,6 +3144,8 @@ export const JiraAdfEditor = forwardRef<
                       <JiraSlashMenu
                         query={slashState.query}
                         activeIndex={slashState.highlightIdx}
+                        anchorPoint={slashState.anchorPoint}
+                        anchorElement={slashState.anchorElement}
                         onHighlightIndex={(i) =>
                           setSlashState((p) =>
                             p ? { ...p, highlightIdx: i } : null
@@ -3064,7 +3186,7 @@ export const JiraAdfEditor = forwardRef<
                 </span>
               </div>
 
-              <div className="flex items-center gap-1 flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 {(
                   ['info', 'note', 'success', 'warning', 'error'] as const
                 ).map((pt) => (
@@ -3080,10 +3202,10 @@ export const JiraAdfEditor = forwardRef<
                         attrs: { ...block.attrs, panelType: pt },
                       })
                     }
-                    className={`px-1.5 py-0.5 rounded text-[9px] font-semibold capitalize transition ${
+                    className={`min-w-[24px] min-h-[24px] px-2 py-0.5 rounded text-[9px] font-semibold capitalize inline-flex items-center justify-center transition ${
                       block.attrs.panelType === pt
                         ? 'bg-white/20 text-white'
-                        : 'text-slate-300/75 hover:bg-white/10 hover:text-white'
+                        : 'text-slate-300/85 hover:bg-white/10 hover:text-white'
                     }`}
                   >
                     {pt}
@@ -3104,7 +3226,7 @@ export const JiraAdfEditor = forwardRef<
                           : [{ type: 'paragraph', content: [] }],
                     });
                   }}
-                  className="p-1 rounded hover:bg-rose-500/25 text-slate-300 hover:text-rose-200 transition"
+                  className="min-w-[24px] min-h-[24px] p-1 rounded inline-flex items-center justify-center hover:bg-rose-500/25 text-slate-300 hover:text-rose-200 transition"
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
@@ -3164,7 +3286,7 @@ export const JiraAdfEditor = forwardRef<
                     [baseTargetId]: !prev[baseTargetId],
                   }))
                 }
-                className="w-6 h-6 rounded hover:bg-slate-800 flex items-center justify-center text-sky-400 shrink-0"
+                className="w-6 h-6 min-w-[24px] min-h-[24px] rounded hover:bg-slate-800 flex items-center justify-center text-sky-400 shrink-0"
               >
                 {isCollapsed ? (
                   <ChevronRight className="w-3.5 h-3.5" />
@@ -3199,7 +3321,7 @@ export const JiraAdfEditor = forwardRef<
                         : [{ type: 'paragraph', content: [] }],
                   });
                 }}
-                className="p-1 rounded text-slate-400 hover:text-rose-300 hover:bg-slate-800"
+                className="min-w-[24px] min-h-[24px] p-1 rounded inline-flex items-center justify-center text-slate-400 hover:text-rose-300 hover:bg-slate-800"
               >
                 <Trash2 className="w-3 h-3" />
               </button>
@@ -3301,6 +3423,51 @@ export const JiraAdfEditor = forwardRef<
           updateBlockAtTopIndex(idx, { ...block, content: nextRows });
         };
 
+        const targetCellMatch = activeTargetId.match(
+          new RegExp(`^b-${idx}-r(\\d+)-c(\\d+)(?:-|$)`)
+        );
+        const rawCellCoord =
+          activeTableCells[idx] ??
+          (targetCellMatch
+            ? { r: Number(targetCellMatch[1]), c: Number(targetCellMatch[2]) }
+            : { r: 0, c: 0 });
+        const activeCellR = Math.min(
+          Math.max(0, rawCellCoord.r),
+          Math.max(0, block.content.length - 1)
+        );
+        const activeCellC = Math.min(
+          Math.max(0, rawCellCoord.c),
+          Math.max(0, colCount - 1)
+        );
+        const activeCellObj =
+          block.content[activeCellR]?.content[activeCellC];
+        const activeCellBg = activeCellObj?.attrs?.background || '';
+        const activeTintOpt =
+          TABLE_CELL_TINT_OPTIONS.find((o) => o.value === activeCellBg) ||
+          TABLE_CELL_TINT_OPTIONS[0];
+
+        const applyCellTint = (rIdx: number, cIdx: number, bgValue: string) => {
+          const nextRows = [...block.content];
+          const row = nextRows[rIdx];
+          if (!row) return;
+          const nextCells = [...row.content];
+          const cell = nextCells[cIdx];
+          if (!cell) return;
+          nextCells[cIdx] = {
+            ...cell,
+            attrs: bgValue ? { ...cell.attrs, background: bgValue } : undefined,
+          };
+          nextRows[rIdx] = { ...row, content: nextCells };
+          setActiveTableCells((prev) => ({
+            ...prev,
+            [idx]: { r: rIdx, c: cIdx },
+          }));
+          updateBlockAtTopIndex(idx, {
+            ...block,
+            content: nextRows,
+          });
+        };
+
         return (
           <div
             key={baseTargetId}
@@ -3309,15 +3476,15 @@ export const JiraAdfEditor = forwardRef<
           >
             {/* Jira Floating/Contextual Table Controls Bar */}
             <div className="px-2.5 py-1 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between gap-1.5 flex-wrap text-[10px]">
-              <div className="flex items-center gap-1 flex-wrap">
+              <div className="flex items-center gap-1.5 flex-wrap">
                 <button
                   type="button"
                   onClick={toggleHeaderRow}
                   aria-pressed={hasHeaderRow}
-                  className={`px-1.5 py-0.5 rounded border transition ${
+                  className={`min-w-[24px] min-h-[24px] px-2 py-0.5 rounded border inline-flex items-center justify-center transition ${
                     hasHeaderRow
                       ? 'bg-sky-600/25 border-sky-500/50 text-sky-200'
-                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                      : 'bg-slate-950 border-slate-500/80 text-slate-300 hover:text-white'
                   }`}
                 >
                   Header row
@@ -3334,10 +3501,10 @@ export const JiraAdfEditor = forwardRef<
                     })
                   }
                   aria-pressed={isNumbered}
-                  className={`px-1.5 py-0.5 rounded border flex items-center gap-0.5 transition ${
+                  className={`min-w-[24px] min-h-[24px] px-2 py-0.5 rounded border flex items-center justify-center gap-1 transition ${
                     isNumbered
                       ? 'bg-sky-600/25 border-sky-500/50 text-sky-200'
-                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                      : 'bg-slate-950 border-slate-500/80 text-slate-300 hover:text-white'
                   }`}
                 >
                   <Hash className="w-2.5 h-2.5" /> Numbers
@@ -3346,7 +3513,7 @@ export const JiraAdfEditor = forwardRef<
                   type="button"
                   onClick={addRow}
                   aria-label="Add table row"
-                  className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
+                  className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 inline-flex items-center justify-center"
                 >
                   + Row
                 </button>
@@ -3356,7 +3523,7 @@ export const JiraAdfEditor = forwardRef<
                   disabled={block.content.length <= 1}
                   title="Remove last table row"
                   aria-label="Remove table row"
-                  className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 disabled:opacity-40"
+                  className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 disabled:opacity-40 inline-flex items-center justify-center"
                 >
                   - Row
                 </button>
@@ -3364,7 +3531,7 @@ export const JiraAdfEditor = forwardRef<
                   type="button"
                   onClick={addColumn}
                   aria-label="Add table column"
-                  className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
+                  className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 inline-flex items-center justify-center"
                 >
                   + Col
                 </button>
@@ -3374,10 +3541,35 @@ export const JiraAdfEditor = forwardRef<
                   disabled={colCount <= 1}
                   title="Remove last table column"
                   aria-label="Remove table column"
-                  className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 disabled:opacity-40"
+                  className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 disabled:opacity-40 inline-flex items-center justify-center"
                 >
                   - Col
                 </button>
+                <label className="inline-flex items-center gap-1.5 pl-1 text-slate-300">
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full border shrink-0 ${activeTintOpt.dotClass}`}
+                    aria-hidden="true"
+                  />
+                  <span className="font-mono text-[9px] text-sky-300">
+                    R{activeCellR + 1}C{activeCellC + 1}
+                  </span>
+                  <span className="sr-only">Cell Tint</span>
+                  <select
+                    aria-label="Cell Tint"
+                    data-testid="adf-table-cell-tint-select"
+                    value={activeCellBg}
+                    onChange={(e) =>
+                      applyCellTint(activeCellR, activeCellC, e.target.value)
+                    }
+                    className="min-h-[24px] bg-slate-950 text-slate-200 border border-slate-500/80 rounded px-1.5 py-0.5 text-[10px] focus:outline-none focus:ring-1 focus:ring-sky-500"
+                  >
+                    {TABLE_CELL_TINT_OPTIONS.map((opt) => (
+                      <option key={opt.label} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
               </div>
 
               <button
@@ -3394,7 +3586,7 @@ export const JiraAdfEditor = forwardRef<
                         : [{ type: 'paragraph', content: [] }],
                   });
                 }}
-                className="p-1 rounded text-slate-400 hover:text-rose-300 hover:bg-slate-800"
+                className="min-w-[24px] min-h-[24px] p-1 rounded inline-flex items-center justify-center text-slate-400 hover:text-rose-300 hover:bg-slate-800"
               >
                 <Trash2 className="w-3 h-3" />
               </button>
@@ -3425,6 +3617,18 @@ export const JiraAdfEditor = forwardRef<
                             key={cIdx}
                             scope={
                               cell.type === 'tableHeader' ? 'col' : undefined
+                            }
+                            onFocus={() =>
+                              setActiveTableCells((prev) => ({
+                                ...prev,
+                                [idx]: { r: rIdx, c: cIdx },
+                              }))
+                            }
+                            onClick={() =>
+                              setActiveTableCells((prev) => ({
+                                ...prev,
+                                [idx]: { r: rIdx, c: cIdx },
+                              }))
                             }
                             style={
                               customBg
@@ -3461,12 +3665,18 @@ export const JiraAdfEditor = forwardRef<
                               }
                             )}
 
-                            {/* Subtle cell background tint cycle button on hover */}
+                            {/* Keyboard & hover accessible cell background tint cycle button */}
                             <button
                               type="button"
-                              tabIndex={-1}
+                              tabIndex={0}
                               title="Cycle Jira table cell background tint"
                               aria-label={`Cycle cell R${rIdx + 1}C${cIdx + 1} tint`}
+                              onFocus={() =>
+                                setActiveTableCells((prev) => ({
+                                  ...prev,
+                                  [idx]: { r: rIdx, c: cIdx },
+                                }))
+                              }
                               onClick={() => {
                                 const curIdx = JIRA_TABLE_CELL_COLORS.findIndex(
                                   (opt) => opt.value === (customBg || '')
@@ -3475,21 +3685,9 @@ export const JiraAdfEditor = forwardRef<
                                   JIRA_TABLE_CELL_COLORS[
                                     (curIdx + 1) % JIRA_TABLE_CELL_COLORS.length
                                   ];
-                                const nextRows = [...block.content];
-                                const nextCells = [...row.content];
-                                nextCells[cIdx] = {
-                                  ...cell,
-                                  attrs: nextOpt.value
-                                    ? { ...cell.attrs, background: nextOpt.value }
-                                    : undefined,
-                                };
-                                nextRows[rIdx] = { ...row, content: nextCells };
-                                updateBlockAtTopIndex(idx, {
-                                  ...block,
-                                  content: nextRows,
-                                });
+                                applyCellTint(rIdx, cIdx, nextOpt.value);
                               }}
-                              className="opacity-0 group-hover/cell:opacity-100 focus:opacity-100 absolute top-0.5 right-0.5 w-6 h-6 rounded bg-slate-800/90 border border-slate-700 flex items-center justify-center text-[9px] text-slate-300 transition"
+                              className="opacity-0 group-hover/cell:opacity-100 group-focus-within/cell:opacity-100 focus:opacity-100 absolute top-0.5 right-0.5 w-6 h-6 min-w-[24px] min-h-[24px] rounded bg-slate-800/90 border border-slate-500/80 flex items-center justify-center text-[9px] text-slate-300 transition"
                             >
                               ●
                             </button>
@@ -3535,7 +3733,7 @@ export const JiraAdfEditor = forwardRef<
                           : { language: nextLang },
                     });
                   }}
-                  className="bg-slate-950 text-slate-200 border border-slate-700 rounded px-1.5 py-0.5 font-mono text-[10px] focus:outline-none focus:ring-1 focus:ring-sky-500"
+                  className="bg-slate-950 text-slate-200 border border-slate-500/80 rounded px-1.5 py-0.5 font-mono text-[10px] min-h-[24px] focus:outline-none focus:ring-1 focus:ring-sky-500"
                 >
                   {JIRA_CODE_LANGUAGES.map((l) => (
                     <option key={l} value={l}>
@@ -3545,13 +3743,13 @@ export const JiraAdfEditor = forwardRef<
                 </select>
               </div>
 
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
                 {laidOutMermaid && onOpenMermaidInFlow && (
                   <button
                     type="button"
                     aria-label="Open Mermaid block in Flow tab"
                     onClick={() => onOpenMermaidInFlow(laidOutMermaid)}
-                    className="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center gap-1 transition"
+                    className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium flex items-center justify-center gap-1 transition"
                   >
                     <GitBranch className="w-2.5 h-2.5" /> Edit in Flow
                   </button>
@@ -3563,7 +3761,7 @@ export const JiraAdfEditor = forwardRef<
                     navigator.clipboard?.writeText?.(rawCode).catch(() => {});
                     onNotify('Copied Code Block', 'check', `${lang} snippet`);
                   }}
-                  className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800"
+                  className="min-w-[24px] min-h-[24px] p-1 rounded inline-flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800"
                 >
                   <Copy className="w-3 h-3" />
                 </button>
@@ -3581,7 +3779,7 @@ export const JiraAdfEditor = forwardRef<
                           : [{ type: 'paragraph', content: [] }],
                     });
                   }}
-                  className="p-1 rounded text-slate-400 hover:text-rose-300 hover:bg-slate-800"
+                  className="min-w-[24px] min-h-[24px] p-1 rounded inline-flex items-center justify-center text-slate-400 hover:text-rose-300 hover:bg-slate-800"
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
@@ -3645,7 +3843,7 @@ export const JiraAdfEditor = forwardRef<
                       : [{ type: 'paragraph', content: [] }],
                 });
               }}
-              className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-0.5 rounded text-slate-500 hover:text-rose-300 transition"
+              className="opacity-0 group-hover:opacity-100 focus:opacity-100 min-w-[24px] min-h-[24px] p-1 rounded inline-flex items-center justify-center text-slate-400 hover:text-rose-300 transition"
             >
               <X className="w-3 h-3" />
             </button>
@@ -3664,7 +3862,7 @@ export const JiraAdfEditor = forwardRef<
               <span className="font-semibold text-cyan-300">
                 {colCount}-Column Jira Layout
               </span>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -3720,7 +3918,7 @@ export const JiraAdfEditor = forwardRef<
                       });
                     }
                   }}
-                  className="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
+                  className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 inline-flex items-center justify-center"
                 >
                   Switch to {colCount === 2 ? '3' : '2'} cols
                 </button>
@@ -3738,7 +3936,7 @@ export const JiraAdfEditor = forwardRef<
                           : [{ type: 'paragraph', content: [] }],
                     });
                   }}
-                  className="p-0.5 rounded text-slate-400 hover:text-rose-300"
+                  className="min-w-[24px] min-h-[24px] p-1 rounded inline-flex items-center justify-center text-slate-400 hover:text-rose-300"
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
@@ -3801,7 +3999,7 @@ export const JiraAdfEditor = forwardRef<
                   });
                 }}
                 placeholder="https://example.com/image.png"
-                className="flex-1 bg-slate-900 border border-slate-800 rounded px-2 py-0.5 text-slate-200 font-mono text-[10px]"
+                className="flex-1 bg-slate-900 border border-slate-500/80 rounded px-2 py-0.5 text-slate-200 placeholder-slate-400 font-mono text-[10px]"
               />
               <button
                 type="button"
@@ -3817,7 +4015,7 @@ export const JiraAdfEditor = forwardRef<
                         : [{ type: 'paragraph', content: [] }],
                   });
                 }}
-                className="p-1 rounded text-slate-400 hover:text-rose-300"
+                className="min-w-[24px] min-h-[24px] p-1 rounded inline-flex items-center justify-center text-slate-400 hover:text-rose-300"
               >
                 <Trash2 className="w-3 h-3" />
               </button>
@@ -3863,7 +4061,7 @@ export const JiraAdfEditor = forwardRef<
                       : [{ type: 'paragraph', content: [] }],
                 });
               }}
-              className="p-1 rounded text-slate-400 hover:text-rose-300"
+              className="min-w-[24px] min-h-[24px] p-1 rounded inline-flex items-center justify-center text-slate-400 hover:text-rose-300"
             >
               <Trash2 className="w-3 h-3" />
             </button>
@@ -3892,6 +4090,18 @@ export const JiraAdfEditor = forwardRef<
   const canAlignOrIndent =
     currentTopBlock?.type === 'paragraph' ||
     currentTopBlock?.type === 'heading';
+  const activeTextColorMark = activeMarks.find((m) => m.type === 'textColor');
+  const activeTextColor =
+    activeTextColorMark && activeTextColorMark.type === 'textColor'
+      ? activeTextColorMark.attrs.color
+      : '';
+  const activeBgColorMark = activeMarks.find(
+    (m) => m.type === 'backgroundColor'
+  );
+  const activeHighlightColor =
+    activeBgColorMark && activeBgColorMark.type === 'backgroundColor'
+      ? activeBgColorMark.attrs.color
+      : '';
 
   return (
     <JiraSpellcheckContext.Provider value={spellContextValue}>
@@ -3905,14 +4115,14 @@ export const JiraAdfEditor = forwardRef<
         data-testid="jira-adf-toolbar"
         role="toolbar"
         aria-label="Jira ADF Description Formatting Toolbar"
-        className="px-2.5 py-1.5 bg-slate-900/80 border-b border-slate-800/90 flex items-center gap-1 flex-wrap relative z-20"
+        className="px-2.5 py-1.5 bg-slate-900/80 border-b border-slate-800/90 flex items-center gap-1.5 flex-wrap relative z-20"
       >
         {/* 1. Text Style Dropdown (Normal text, H1-H6, Quote) */}
         <select
           aria-label="Jira Text Style"
           value={currentTextStyleValue}
           onChange={(e) => handleTextStyleChange(e.target.value)}
-          className="min-h-[26px] px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-700/90 text-[11px] font-medium text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500"
+          className="min-h-[26px] px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-500/80 text-[11px] font-medium text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500"
         >
           <option value="paragraph">Normal text</option>
           <option value="h1">Heading 1</option>
@@ -3934,7 +4144,7 @@ export const JiraAdfEditor = forwardRef<
           title="Bold (Ctrl+B)"
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => applyMarkToActiveTarget({ type: 'strong' })}
-          className={`w-6 h-6 flex items-center justify-center rounded-md transition ${
+          className={`w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md transition ${
             hasActiveMark('strong')
               ? 'bg-sky-600/30 text-sky-200 border border-sky-500/50'
               : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -3950,7 +4160,7 @@ export const JiraAdfEditor = forwardRef<
           title="Italic (Ctrl+I)"
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => applyMarkToActiveTarget({ type: 'em' })}
-          className={`w-6 h-6 flex items-center justify-center rounded-md transition ${
+          className={`w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md transition ${
             hasActiveMark('em')
               ? 'bg-sky-600/30 text-sky-200 border border-sky-500/50'
               : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -3966,7 +4176,7 @@ export const JiraAdfEditor = forwardRef<
           title="Underline (Ctrl+U)"
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => applyMarkToActiveTarget({ type: 'underline' })}
-          className={`w-6 h-6 flex items-center justify-center rounded-md transition ${
+          className={`w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md transition ${
             hasActiveMark('underline')
               ? 'bg-sky-600/30 text-sky-200 border border-sky-500/50'
               : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -3989,9 +4199,9 @@ export const JiraAdfEditor = forwardRef<
             onClick={() =>
               setOpenMenu((prev) => (prev === 'more' ? null : 'more'))
             }
-            className={`w-6 h-6 flex items-center justify-center rounded-md transition ${
+            className={`w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md transition ${
               openMenu === 'more'
-                ? 'bg-sky-600 text-white'
+                ? 'bg-sky-700 text-white'
                 : 'text-slate-300 hover:text-white hover:bg-slate-800'
             }`}
           >
@@ -4155,7 +4365,7 @@ export const JiraAdfEditor = forwardRef<
             onClick={() =>
               setOpenMenu((prev) => (prev === 'color' ? null : 'color'))
             }
-            className="w-6 h-6 flex items-center justify-center rounded-md text-slate-300 hover:text-white hover:bg-slate-800 transition"
+            className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md text-slate-300 hover:text-white hover:bg-slate-800 transition"
           >
             <Palette className="w-3.5 h-3.5 text-sky-400" />
           </button>
@@ -4169,6 +4379,8 @@ export const JiraAdfEditor = forwardRef<
               onClose={() => setOpenMenu(null)}
             >
               <ColorPickerPopover
+                activeTextColor={activeTextColor}
+                activeHighlightColor={activeHighlightColor}
                 onSelectTextColor={(hex) => {
                   if (!hex) {
                     handleClearFormatting();
@@ -4197,83 +4409,14 @@ export const JiraAdfEditor = forwardRef<
 
         <div className="h-4 w-px bg-slate-800 mx-0.5" />
 
-        {/* 4. Alignment & Indentation */}
-        <button
-          type="button"
-          aria-label="Align Left"
-          aria-pressed={canAlignOrIndent && activeBlockAlign === 'left'}
-          disabled={!canAlignOrIndent}
-          title="Align Left"
-          onClick={() => handleBlockAlignment('left')}
-          className={`w-6 h-6 flex items-center justify-center rounded-md transition disabled:opacity-40 ${
-            canAlignOrIndent && activeBlockAlign === 'left'
-              ? 'bg-sky-600/25 text-sky-200 border border-sky-500/40'
-              : 'text-slate-400 hover:text-white hover:bg-slate-800'
-          }`}
-        >
-          <AlignLeft className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          aria-label="Align Center"
-          aria-pressed={canAlignOrIndent && activeBlockAlign === 'center'}
-          disabled={!canAlignOrIndent}
-          title="Align Center"
-          onClick={() => handleBlockAlignment('center')}
-          className={`w-6 h-6 flex items-center justify-center rounded-md transition disabled:opacity-40 ${
-            canAlignOrIndent && activeBlockAlign === 'center'
-              ? 'bg-sky-600/25 text-sky-200 border border-sky-500/40'
-              : 'text-slate-400 hover:text-white hover:bg-slate-800'
-          }`}
-        >
-          <AlignCenter className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          aria-label="Align Right"
-          aria-pressed={canAlignOrIndent && activeBlockAlign === 'end'}
-          disabled={!canAlignOrIndent}
-          title="Align Right"
-          onClick={() => handleBlockAlignment('end')}
-          className={`w-6 h-6 flex items-center justify-center rounded-md transition disabled:opacity-40 ${
-            canAlignOrIndent && activeBlockAlign === 'end'
-              ? 'bg-sky-600/25 text-sky-200 border border-sky-500/40'
-              : 'text-slate-400 hover:text-white hover:bg-slate-800'
-          }`}
-        >
-          <AlignRight className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          aria-label="Outdent Block"
-          disabled={!canAlignOrIndent}
-          title="Outdent"
-          onClick={() => handleBlockIndent(-1)}
-          className="w-6 h-6 flex items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-slate-800 transition disabled:opacity-40"
-        >
-          <Outdent className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          aria-label="Indent Block"
-          disabled={!canAlignOrIndent}
-          title="Indent"
-          onClick={() => handleBlockIndent(1)}
-          className="w-6 h-6 flex items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-slate-800 transition disabled:opacity-40"
-        >
-          <Indent className="w-3.5 h-3.5" />
-        </button>
-
-        <div className="h-4 w-px bg-slate-800 mx-0.5" />
-
-        {/* 5. Lists, Action Items & Decisions */}
+        {/* 4. Lists, Action Items & Decisions */}
         <button
           type="button"
           aria-label="Jira Bullet List"
           aria-pressed={currentTopBlock?.type === 'bulletList'}
           title="Bullet list (-)"
           onClick={() => handleToggleListType('bulletList')}
-          className={`w-6 h-6 flex items-center justify-center rounded-md transition ${
+          className={`w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md transition ${
             currentTopBlock?.type === 'bulletList'
               ? 'bg-sky-600/30 text-sky-200 border border-sky-500/50'
               : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -4287,7 +4430,7 @@ export const JiraAdfEditor = forwardRef<
           aria-pressed={currentTopBlock?.type === 'orderedList'}
           title="Numbered list (1.)"
           onClick={() => handleToggleListType('orderedList')}
-          className={`w-6 h-6 flex items-center justify-center rounded-md transition ${
+          className={`w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md transition ${
             currentTopBlock?.type === 'orderedList'
               ? 'bg-sky-600/30 text-sky-200 border border-sky-500/50'
               : 'text-slate-300 hover:text-white hover:bg-slate-800'
@@ -4301,7 +4444,7 @@ export const JiraAdfEditor = forwardRef<
           aria-pressed={currentTopBlock?.type === 'taskList'}
           title="Action item checklist ([])"
           onClick={() => handleToggleListType('taskList')}
-          className={`w-6 h-6 flex items-center justify-center rounded-md transition ${
+          className={`w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md transition ${
             currentTopBlock?.type === 'taskList'
               ? 'bg-sky-600/30 text-sky-200 border border-sky-500/50'
               : 'text-slate-300 hover:text-sky-300 hover:bg-slate-800'
@@ -4315,7 +4458,7 @@ export const JiraAdfEditor = forwardRef<
           aria-pressed={currentTopBlock?.type === 'decisionList'}
           title="Decision (<>)"
           onClick={() => handleToggleListType('decisionList')}
-          className={`w-6 h-6 flex items-center justify-center rounded-md transition ${
+          className={`w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md transition ${
             currentTopBlock?.type === 'decisionList'
               ? 'bg-emerald-600/30 text-emerald-200 border border-emerald-500/50'
               : 'text-slate-300 hover:text-emerald-300 hover:bg-slate-800'
@@ -4324,215 +4467,309 @@ export const JiraAdfEditor = forwardRef<
           <GitCommit className="w-3.5 h-3.5" />
         </button>
 
-        <div className="h-4 w-px bg-slate-800 mx-0.5" />
-
-        {/* 6. Rich Jira Inserts: Link/Smart Card, @Mention, Emoji, Status, Table, Code, Panel, + Insert */}
-        <div>
-          <button
-            ref={linkBtnRef}
-            type="button"
-            aria-label="Insert Jira Link"
-            aria-haspopup="dialog"
-            aria-expanded={openMenu === 'link'}
-            title="Link or Jira Smart Card"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              setLinkInitialMode('link');
-              setOpenMenu((prev) => (prev === 'link' ? null : 'link'));
-            }}
-            className="w-6 h-6 flex items-center justify-center rounded-md text-slate-300 hover:text-sky-300 hover:bg-slate-800 transition"
-          >
-            <Link2 className="w-3.5 h-3.5" />
-          </button>
-          {openMenu === 'link' && (
-            <FloatingPortal
-              isOpen={true}
-              anchorRef={linkBtnRef}
-              returnFocusRef={linkBtnRef}
-              placement="bottom-end"
-              offsetPx={6}
-              onClose={() => setOpenMenu(null)}
-              className="w-72 max-w-[calc(100vw-16px)]"
-            >
-              <LinkEditorPopover
-                initialText=""
-                initialUrl="https://"
-                initialDisplayMode={linkInitialMode}
-                onApply={({ url, text, displayMode }) => {
-                  setOpenMenu(null);
-                  if (!isSafeAdfUrl(url)) {
-                    onNotify(
-                      'Blocked Unsafe URL',
-                      'zap',
-                      'Only http(s):// and mailto: URLs are allowed',
-                      { variant: 'warning' }
-                    );
-                    return;
-                  }
-                  if (displayMode === 'inlineCard') {
-                    insertInlineIntoActiveTarget({
-                      type: 'inlineCard',
-                      attrs: { url },
-                    });
-                  } else if (displayMode === 'blockCard') {
-                    insertBlockAfterTopIndex(safeTopIdx, {
-                      type: 'blockCard',
-                      attrs: { url },
-                    });
-                  } else {
-                    const reg = registryRef.current.get(activeTargetId);
-                    const sel = reg?.getSelection();
-                    if (reg && sel && sel.end > sel.start) {
-                      applyMarkToActiveTarget({
-                        type: 'link',
-                        attrs: { href: url },
-                      });
-                    } else {
-                      insertInlineIntoActiveTarget({
-                        type: 'text',
-                        text: text || url,
-                        marks: [{ type: 'link', attrs: { href: url } }],
-                      });
-                    }
-                  }
-                }}
-                onClose={() => setOpenMenu(null)}
-              />
-            </FloatingPortal>
-          )}
-        </div>
-
-        <button
-          type="button"
-          aria-label="Insert Mention"
-          title="Mention user (@)"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() =>
-            insertInlineIntoActiveTarget({
-              type: 'mention',
-              attrs: { id: 'teammate', text: '@teammate' },
-            })
-          }
-          className="w-6 h-6 flex items-center justify-center rounded-md text-slate-300 hover:text-indigo-300 hover:bg-slate-800 transition"
+        {/* Secondary Toolbar Block Groups (Collapsed below 380px behind More blocks) */}
+        <div
+          data-testid="jira-secondary-blocks-group"
+          className={showMoreBlocks ? 'block' : 'cq-hide-380'}
         >
-          <AtSign className="w-3.5 h-3.5" />
-        </button>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="h-4 w-px bg-slate-800 mx-0.5" />
 
-        <div>
-          <button
-            ref={emojiBtnRef}
-            type="button"
-            aria-label="Insert Emoji"
-            aria-haspopup="dialog"
-            aria-expanded={openMenu === 'emoji'}
-            title="Emoji (:)"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() =>
-              setOpenMenu((prev) => (prev === 'emoji' ? null : 'emoji'))
-            }
-            className="w-6 h-6 flex items-center justify-center rounded-md text-slate-300 hover:text-amber-300 hover:bg-slate-800 transition"
-          >
-            <Smile className="w-3.5 h-3.5" />
-          </button>
-          {openMenu === 'emoji' && (
-            <FloatingPortal
-              isOpen={true}
-              anchorRef={emojiBtnRef}
-              returnFocusRef={emojiBtnRef}
-              placement="bottom-end"
-              offsetPx={6}
-              onClose={() => setOpenMenu(null)}
-              className="w-60 max-w-[calc(100vw-16px)]"
+            {/* Alignment & Indentation */}
+            <button
+              type="button"
+              aria-label="Align Left"
+              aria-pressed={canAlignOrIndent && activeBlockAlign === 'left'}
+              disabled={!canAlignOrIndent}
+              title="Align Left"
+              onClick={() => handleBlockAlignment('left')}
+              className={`w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md transition disabled:opacity-40 ${
+                canAlignOrIndent && activeBlockAlign === 'left'
+                  ? 'bg-sky-600/25 text-sky-200 border border-sky-500/40'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
+              }`}
             >
-              <EmojiPickerPopover
-                onSelectEmoji={(em) =>
-                  insertInlineIntoActiveTarget({
-                    type: 'emoji',
-                    attrs: { shortName: em.shortName, text: em.text },
-                  })
+              <AlignLeft className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Align Center"
+              aria-pressed={canAlignOrIndent && activeBlockAlign === 'center'}
+              disabled={!canAlignOrIndent}
+              title="Align Center"
+              onClick={() => handleBlockAlignment('center')}
+              className={`w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md transition disabled:opacity-40 ${
+                canAlignOrIndent && activeBlockAlign === 'center'
+                  ? 'bg-sky-600/25 text-sky-200 border border-sky-500/40'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
+              }`}
+            >
+              <AlignCenter className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Align Right"
+              aria-pressed={canAlignOrIndent && activeBlockAlign === 'end'}
+              disabled={!canAlignOrIndent}
+              title="Align Right"
+              onClick={() => handleBlockAlignment('end')}
+              className={`w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md transition disabled:opacity-40 ${
+                canAlignOrIndent && activeBlockAlign === 'end'
+                  ? 'bg-sky-600/25 text-sky-200 border border-sky-500/40'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
+              }`}
+            >
+              <AlignRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Outdent Block"
+              disabled={!canAlignOrIndent}
+              title="Outdent"
+              onClick={() => handleBlockIndent(-1)}
+              className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-slate-800 transition disabled:opacity-40"
+            >
+              <Outdent className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Indent Block"
+              disabled={!canAlignOrIndent}
+              title="Indent"
+              onClick={() => handleBlockIndent(1)}
+              className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md text-slate-400 hover:text-white hover:bg-slate-800 transition disabled:opacity-40"
+            >
+              <Indent className="w-3.5 h-3.5" />
+            </button>
+
+            <div className="h-4 w-px bg-slate-800 mx-0.5" />
+
+            {/* Rich Jira Inserts: Link/Smart Card, @Mention, Emoji, Status, Table, Code, Panel */}
+            <div>
+              <button
+                ref={linkBtnRef}
+                type="button"
+                aria-label="Insert Jira Link"
+                aria-haspopup="dialog"
+                aria-expanded={openMenu === 'link'}
+                title="Link or Jira Smart Card"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setLinkInitialMode('link');
+                  setOpenMenu((prev) => (prev === 'link' ? null : 'link'));
+                }}
+                className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md text-slate-300 hover:text-sky-300 hover:bg-slate-800 transition"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+              </button>
+              {openMenu === 'link' && (
+                <FloatingPortal
+                  isOpen={true}
+                  anchorRef={linkBtnRef}
+                  returnFocusRef={linkBtnRef}
+                  placement="bottom-end"
+                  offsetPx={6}
+                  onClose={() => setOpenMenu(null)}
+                  className="w-72 max-w-[calc(100vw-16px)]"
+                >
+                  <LinkEditorPopover
+                    initialText=""
+                    initialUrl="https://"
+                    initialDisplayMode={linkInitialMode}
+                    onApply={({ url, text, displayMode }) => {
+                      setOpenMenu(null);
+                      if (!isSafeAdfUrl(url)) {
+                        onNotify(
+                          'Blocked Unsafe URL',
+                          'zap',
+                          'Only http(s):// and mailto: URLs are allowed',
+                          { variant: 'warning' }
+                        );
+                        return;
+                      }
+                      if (displayMode === 'inlineCard') {
+                        insertInlineIntoActiveTarget({
+                          type: 'inlineCard',
+                          attrs: { url },
+                        });
+                      } else if (displayMode === 'blockCard') {
+                        insertBlockAfterTopIndex(safeTopIdx, {
+                          type: 'blockCard',
+                          attrs: { url },
+                        });
+                      } else {
+                        const reg = registryRef.current.get(activeTargetId);
+                        const sel = reg?.getSelection();
+                        if (reg && sel && sel.end > sel.start) {
+                          applyMarkToActiveTarget({
+                            type: 'link',
+                            attrs: { href: url },
+                          });
+                        } else {
+                          insertInlineIntoActiveTarget({
+                            type: 'text',
+                            text: text || url,
+                            marks: [{ type: 'link', attrs: { href: url } }],
+                          });
+                        }
+                      }
+                    }}
+                    onClose={() => setOpenMenu(null)}
+                  />
+                </FloatingPortal>
+              )}
+            </div>
+
+            <button
+              type="button"
+              aria-label="Insert Mention"
+              title="Mention user (@)"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() =>
+                insertInlineIntoActiveTarget({
+                  type: 'mention',
+                  attrs: { id: 'teammate', text: '@teammate' },
+                })
+              }
+              className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md text-slate-300 hover:text-indigo-300 hover:bg-slate-800 transition"
+            >
+              <AtSign className="w-3.5 h-3.5" />
+            </button>
+
+            <div>
+              <button
+                ref={emojiBtnRef}
+                type="button"
+                aria-label="Insert Emoji"
+                aria-haspopup="dialog"
+                aria-expanded={openMenu === 'emoji'}
+                title="Emoji (:)"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() =>
+                  setOpenMenu((prev) => (prev === 'emoji' ? null : 'emoji'))
                 }
-                onClose={() => setOpenMenu(null)}
-              />
-            </FloatingPortal>
-          )}
-        </div>
+                className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md text-slate-300 hover:text-amber-300 hover:bg-slate-800 transition"
+              >
+                <Smile className="w-3.5 h-3.5" />
+              </button>
+              {openMenu === 'emoji' && (
+                <FloatingPortal
+                  isOpen={true}
+                  anchorRef={emojiBtnRef}
+                  returnFocusRef={emojiBtnRef}
+                  placement="bottom-end"
+                  offsetPx={6}
+                  onClose={() => setOpenMenu(null)}
+                  className="w-60 max-w-[calc(100vw-16px)]"
+                >
+                  <EmojiPickerPopover
+                    onSelectEmoji={(em) =>
+                      insertInlineIntoActiveTarget({
+                        type: 'emoji',
+                        attrs: { shortName: em.shortName, text: em.text },
+                      })
+                    }
+                    onClose={() => setOpenMenu(null)}
+                  />
+                </FloatingPortal>
+              )}
+            </div>
 
-        <div>
-          <button
-            ref={statusBtnRef}
-            type="button"
-            aria-label="Insert Status Lozenge"
-            aria-haspopup="dialog"
-            aria-expanded={openMenu === 'status-new'}
-            title="Status lozenge (/status)"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() =>
-              setOpenMenu((prev) =>
-                prev === 'status-new' ? null : 'status-new'
-              )
-            }
-            className="w-6 h-6 flex items-center justify-center rounded-md text-slate-300 hover:text-emerald-300 hover:bg-slate-800 transition"
-          >
-            <Tag className="w-3.5 h-3.5" />
-          </button>
-          {openMenu === 'status-new' && (
-            <FloatingPortal
-              isOpen={true}
-              anchorRef={statusBtnRef}
-              returnFocusRef={statusBtnRef}
-              placement="bottom-end"
-              offsetPx={6}
-              onClose={() => setOpenMenu(null)}
-              className="w-64 max-w-[calc(100vw-16px)]"
+            <div>
+              <button
+                ref={statusBtnRef}
+                type="button"
+                aria-label="Insert Status Lozenge"
+                aria-haspopup="dialog"
+                aria-expanded={openMenu === 'status-new'}
+                title="Status lozenge (/status)"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() =>
+                  setOpenMenu((prev) =>
+                    prev === 'status-new' ? null : 'status-new'
+                  )
+                }
+                className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md text-slate-300 hover:text-emerald-300 hover:bg-slate-800 transition"
+              >
+                <Tag className="w-3.5 h-3.5" />
+              </button>
+              {openMenu === 'status-new' && (
+                <FloatingPortal
+                  isOpen={true}
+                  anchorRef={statusBtnRef}
+                  returnFocusRef={statusBtnRef}
+                  placement="bottom-end"
+                  offsetPx={6}
+                  onClose={() => setOpenMenu(null)}
+                  className="w-64 max-w-[calc(100vw-16px)]"
+                >
+                  <StatusEditorPopover
+                    initialText="IN PROGRESS"
+                    initialColor="blue"
+                    onSave={(text, color) => {
+                      setOpenMenu(null);
+                      insertInlineIntoActiveTarget({
+                        type: 'status',
+                        attrs: {
+                          text: text.toUpperCase(),
+                          color,
+                          localId: createAdfLocalId('status'),
+                        },
+                      });
+                    }}
+                    onClose={() => setOpenMenu(null)}
+                  />
+                </FloatingPortal>
+              )}
+            </div>
+
+            <button
+              type="button"
+              aria-label="Insert Jira Table"
+              title="Insert Table (/table)"
+              onClick={() => executeInsertCommand('table')}
+              className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md text-slate-300 hover:text-indigo-300 hover:bg-slate-800 transition"
             >
-              <StatusEditorPopover
-                initialText="IN PROGRESS"
-                initialColor="blue"
-                onSave={(text, color) => {
-                  setOpenMenu(null);
-                  insertInlineIntoActiveTarget({
-                    type: 'status',
-                    attrs: {
-                      text: text.toUpperCase(),
-                      color,
-                      localId: createAdfLocalId('status'),
-                    },
-                  });
-                }}
-                onClose={() => setOpenMenu(null)}
-              />
-            </FloatingPortal>
-          )}
+              <Table className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              aria-label="Insert Code Snippet"
+              title="Code snippet (/code)"
+              onClick={() => executeInsertCommand('codeBlock')}
+              className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md text-slate-300 hover:text-amber-300 hover:bg-slate-800 transition"
+            >
+              <Code2 className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              aria-label="Insert Info Panel"
+              title="Info panel (/info)"
+              onClick={() => executeInsertCommand('panel-info')}
+              className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-md text-slate-300 hover:text-sky-300 hover:bg-slate-800 transition"
+            >
+              <Info className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
+        {/* Narrow-Panel Disclosure Trigger (< 380px) */}
         <button
           type="button"
-          aria-label="Insert Jira Table"
-          title="Insert Table (/table)"
-          onClick={() => executeInsertCommand('table')}
-          className="w-6 h-6 flex items-center justify-center rounded-md text-slate-300 hover:text-indigo-300 hover:bg-slate-800 transition"
+          data-testid="jira-more-blocks-btn"
+          aria-label="More blocks"
+          aria-expanded={showMoreBlocks}
+          onClick={() => setShowMoreBlocks((prev) => !prev)}
+          className="cq-show-below-380 min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-950 border border-slate-500/80 text-[10px] font-medium text-slate-200 hover:bg-slate-800 items-center gap-1 transition"
         >
-          <Table className="w-3.5 h-3.5" />
-        </button>
-
-        <button
-          type="button"
-          aria-label="Insert Code Snippet"
-          title="Code snippet (/code)"
-          onClick={() => executeInsertCommand('codeBlock')}
-          className="w-6 h-6 flex items-center justify-center rounded-md text-slate-300 hover:text-amber-300 hover:bg-slate-800 transition"
-        >
-          <Code2 className="w-3.5 h-3.5" />
-        </button>
-
-        <button
-          type="button"
-          aria-label="Insert Info Panel"
-          title="Info panel (/info)"
-          onClick={() => executeInsertCommand('panel-info')}
-          className="w-6 h-6 flex items-center justify-center rounded-md text-slate-300 hover:text-sky-300 hover:bg-slate-800 transition"
-        >
-          <Info className="w-3.5 h-3.5" />
+          <span>{showMoreBlocks ? 'Less blocks' : 'More blocks'}</span>
+          <ChevronDown
+            className={`w-3 h-3 transition-transform ${
+              showMoreBlocks ? 'rotate-180' : ''
+            }`}
+          />
         </button>
 
         {/* Jira "+ Insert" Full Element Menu */}
@@ -4548,10 +4785,10 @@ export const JiraAdfEditor = forwardRef<
             onClick={() =>
               setOpenMenu((prev) => (prev === 'insert' ? null : 'insert'))
             }
-            className={`min-h-[26px] px-2 py-0.5 rounded-lg border text-[10px] font-semibold flex items-center gap-0.5 transition ${
+            className={`min-w-[24px] min-h-[26px] px-2 py-0.5 rounded-lg border text-[10px] font-semibold flex items-center gap-1 transition ${
               openMenu === 'insert'
-                ? 'bg-sky-600 border-sky-500 text-white'
-                : 'bg-slate-950 border-slate-700/90 text-sky-300 hover:bg-slate-800'
+                ? 'bg-sky-700 border-sky-500 text-white'
+                : 'bg-slate-950 border-slate-500/80 text-sky-300 hover:bg-slate-800'
             }`}
           >
             <Plus className="w-3 h-3" />
@@ -4678,7 +4915,7 @@ export const JiraAdfEditor = forwardRef<
                   },
                 });
               }}
-              className="flex items-center gap-2 flex-wrap text-xs"
+              className="flex items-center gap-1.5 flex-wrap text-xs"
             >
               <span className="text-indigo-300 font-semibold">@Mention:</span>
               <input
@@ -4687,18 +4924,18 @@ export const JiraAdfEditor = forwardRef<
                 value={mentionDraft}
                 onChange={(e) => setMentionDraft(e.target.value)}
                 autoFocus
-                className="px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="px-2 py-0.5 rounded bg-slate-950 border border-slate-500/80 text-white text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
               <button
                 type="submit"
-                className="px-2 py-0.5 rounded bg-indigo-600 text-white text-[11px] font-medium"
+                className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-indigo-600 text-white text-[11px] font-medium"
               >
                 Save
               </button>
               <button
                 type="button"
                 onClick={() => updateEditedInlineNode(null)}
-                className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[11px]"
+                className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[11px]"
               >
                 Remove
               </button>
@@ -4706,7 +4943,7 @@ export const JiraAdfEditor = forwardRef<
                 type="button"
                 aria-label="Close mention editor"
                 onClick={() => setEditingWidget(null)}
-                className="w-6 h-6 flex items-center justify-center rounded text-slate-400 hover:text-white"
+                className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded text-slate-400 hover:text-white"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -4727,7 +4964,7 @@ export const JiraAdfEditor = forwardRef<
                   },
                 });
               }}
-              className="flex items-center gap-2 flex-wrap text-xs"
+              className="flex items-center gap-1.5 flex-wrap text-xs"
             >
               <span className="text-sky-300 font-semibold">📅 Date:</span>
               <input
@@ -4735,18 +4972,18 @@ export const JiraAdfEditor = forwardRef<
                 aria-label="Edit Jira Date"
                 value={dateDraft}
                 onChange={(e) => setDateDraft(e.target.value)}
-                className="px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-white text-xs focus:outline-none focus:ring-2 focus:ring-sky-500"
+                className="px-2 py-0.5 rounded bg-slate-950 border border-slate-500/80 text-white text-xs focus:outline-none focus:ring-2 focus:ring-sky-500"
               />
               <button
                 type="submit"
-                className="px-2 py-0.5 rounded bg-sky-600 text-white text-[11px] font-medium"
+                className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-medium"
               >
                 Apply
               </button>
               <button
                 type="button"
                 onClick={() => updateEditedInlineNode(null)}
-                className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[11px]"
+                className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[11px]"
               >
                 Remove
               </button>
@@ -4754,7 +4991,7 @@ export const JiraAdfEditor = forwardRef<
                 type="button"
                 aria-label="Close date editor"
                 onClick={() => setEditingWidget(null)}
-                className="w-6 h-6 flex items-center justify-center rounded text-slate-400 hover:text-white"
+                className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded text-slate-400 hover:text-white"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -4809,7 +5046,14 @@ export const JiraAdfEditor = forwardRef<
             }
           }
         }}
-        className="flex-1 overflow-y-auto p-4 space-y-2 cq-note-prose select-text cursor-text"
+        style={
+          isInterimBannerVisible
+            ? { scrollPaddingBottom: '56px' }
+            : undefined
+        }
+        className={`flex-1 overflow-y-auto p-4 ${
+          isInterimBannerVisible ? 'pb-14' : ''
+        } space-y-2 cq-note-prose select-text cursor-text`}
       >
         {doc.content.map((block, idx) => renderTopLevelBlock(block, idx))}
       </div>
