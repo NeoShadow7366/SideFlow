@@ -5876,6 +5876,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   type="button"
                   data-testid="multi-color-btn"
                   onClick={handleBatchCycleColor}
+                  aria-label="Cycle accent color for all selected nodes"
                   title="Cycle accent color for all selected nodes"
                   className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-300 transition"
                 >
@@ -5906,6 +5907,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 type="button"
                 data-testid="multi-delete-btn"
                 onClick={handleBatchDeleteSelected}
+                aria-label="Delete all selected nodes"
                 title="Delete all selected nodes (Delete)"
                 className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded bg-rose-950/80 hover:bg-rose-600 text-rose-300 hover:text-white transition"
               >

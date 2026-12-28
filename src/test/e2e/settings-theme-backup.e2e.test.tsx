@@ -147,6 +147,12 @@ describe('E2E Workflow 5: Settings, Multi-Monitor, Theme Presets, Backup, Snapsh
     fireEvent.click(
       screen.getByRole('tab', { name: /Shortcut & Tray Settings/i })
     );
+    await waitFor(() => {
+      expect(listStoreBackups).toHaveBeenCalled();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
 
     // -----------------------------------------------------------------------
     // 1. Settings Category Navigation
@@ -380,6 +386,9 @@ describe('E2E Workflow 5: Settings, Multi-Monitor, Theme Presets, Backup, Snapsh
       expect(restoreStoreBackup).toHaveBeenCalledWith(
         'sideflow-backup-2026-12-28.json'
       );
+      expect(
+        screen.queryByTestId('confirm-restore-snapshot-modal')
+      ).not.toBeInTheDocument();
     });
 
     // -----------------------------------------------------------------------
@@ -419,7 +428,12 @@ describe('E2E Workflow 5: Settings, Multi-Monitor, Theme Presets, Backup, Snapsh
     const installBtn = screen.getByTestId('install-update-btn');
     expect(installBtn).toHaveTextContent('Restart & Install v1.11.0');
     fireEvent.click(installBtn);
-    expect(installUpdateNow).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(installUpdateNow).toHaveBeenCalledTimes(1);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
 
     // Toggle strictOfflineMode ON -> pauses update checks
     fireEvent.click(screen.getByTestId('setting-strict-offline'));
