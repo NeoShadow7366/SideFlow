@@ -19,6 +19,7 @@ import {
   X,
   Search,
   HelpCircle,
+  RefreshCw,
 } from 'lucide-react';
 import {
   AdfBlockNode,
@@ -74,6 +75,8 @@ import {
 } from './utils/defaults';
 import { executeAppCommand, splitCliArgs } from './utils/fileMeta';
 import {
+  LazyPanelSkeleton,
+  getPrimaryModLabel,
   lazyModule,
   lazyWithPreload,
   preloadAllLazyChunks,
@@ -92,35 +95,47 @@ import { DockView } from './components/DockDrawers/DockView';
 import { DynamicIcon } from './components/DynamicIcon';
 import { SideFlowIcon } from './components/SideFlowIcon';
 
-const FlowCanvas = lazyWithPreload(() =>
-  import('./components/Flowchart/FlowCanvas').then((m) => ({
-    default: m.FlowCanvas,
-  }))
+const FlowCanvas = lazyWithPreload(
+  () =>
+    import('./components/Flowchart/FlowCanvas').then((m) => ({
+      default: m.FlowCanvas,
+    })),
+  <LazyPanelSkeleton label="Loading Flowchart Studio..." variant="panel" />
 );
-const NotesView = lazyWithPreload(() =>
-  import('./components/Notes/NotesView').then((m) => ({
-    default: m.NotesView,
-  }))
+const NotesView = lazyWithPreload(
+  () =>
+    import('./components/Notes/NotesView').then((m) => ({
+      default: m.NotesView,
+    })),
+  <LazyPanelSkeleton label="Loading Notes & Voice..." variant="panel" />
 );
-const SettingsView = lazyWithPreload(() =>
-  import('./components/Settings/SettingsView').then((m) => ({
-    default: m.SettingsView,
-  }))
+const SettingsView = lazyWithPreload(
+  () =>
+    import('./components/Settings/SettingsView').then((m) => ({
+      default: m.SettingsView,
+    })),
+  <LazyPanelSkeleton label="Loading Settings..." variant="panel" />
 );
-const CommandPalette = lazyWithPreload(() =>
-  import('./components/CommandPalette').then((m) => ({
-    default: m.CommandPalette,
-  }))
+const CommandPalette = lazyWithPreload(
+  () =>
+    import('./components/CommandPalette').then((m) => ({
+      default: m.CommandPalette,
+    })),
+  <LazyPanelSkeleton label="Loading Command Palette..." variant="modal" />
 );
-const ElectronModal = lazyWithPreload(() =>
-  import('./components/ElectronModal').then((m) => ({
-    default: m.ElectronModal,
-  }))
+const ElectronModal = lazyWithPreload(
+  () =>
+    import('./components/ElectronModal').then((m) => ({
+      default: m.ElectronModal,
+    })),
+  <LazyPanelSkeleton label="Loading Electron Guide..." variant="modal" />
 );
-const OnboardingModal = lazyWithPreload(() =>
-  import('./components/OnboardingModal').then((m) => ({
-    default: m.OnboardingModal,
-  }))
+const OnboardingModal = lazyWithPreload(
+  () =>
+    import('./components/OnboardingModal').then((m) => ({
+      default: m.OnboardingModal,
+    })),
+  <LazyPanelSkeleton label="Loading Setup Wizard..." variant="modal" />
 );
 const mermaidModule = lazyModule(() => import('./utils/mermaid'));
 
@@ -251,6 +266,9 @@ export const App: React.FC = () => {
     ...clipboardSettings,
   };
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const toastsRef = useRef<ToastMessage[]>(toasts);
+  toastsRef.current = toasts;
+  const modLabel = getPrimaryModLabel();
   const [clockTime, setClockTime] = useState<string>(() =>
     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   );
@@ -630,21 +648,24 @@ export const App: React.FC = () => {
     };
   }, [isTrayMenuOpen]);
 
-  // Deterministic Web-mode focus restoration when closing #side-panel
+  // Deterministic focus restoration & portal dismissal when closing #side-panel
   const prevIsPanelOpenRef = useRef<boolean>(isPanelOpen);
   useEffect(() => {
     const wasOpen = prevIsPanelOpenRef.current;
     prevIsPanelOpenRef.current = isPanelOpen;
-    if (wasOpen && !isPanelOpen && !isElectronWindow) {
-      const rafId = window.requestAnimationFrame(() => {
-        if (document.body.hasAttribute('data-sideflow-modal-open')) return;
-        const targetId =
-          showEdgeHandleRef.current || isDictatingRef.current
-            ? 'edge-peek-handle'
-            : 'tray-toggle-btn';
-        document.getElementById(targetId)?.focus();
-      });
-      return () => window.cancelAnimationFrame(rafId);
+    if (wasOpen && !isPanelOpen) {
+      window.dispatchEvent(new CustomEvent('sideflow:dismiss-portals'));
+      if (!isElectronWindow) {
+        const rafId = window.requestAnimationFrame(() => {
+          if (document.body.hasAttribute('data-sideflow-modal-open')) return;
+          const targetId =
+            showEdgeHandleRef.current || isDictatingRef.current
+              ? 'edge-peek-handle'
+              : 'tray-toggle-btn';
+          document.getElementById(targetId)?.focus();
+        });
+        return () => window.cancelAnimationFrame(rafId);
+      }
     }
   }, [isPanelOpen, isElectronWindow]);
 
@@ -695,7 +716,9 @@ export const App: React.FC = () => {
         isDictatingRef.current ||
         isRecordingHotkeyRef.current ||
         isCommandPaletteOpenRef.current ||
-        document.body.hasAttribute('data-sideflow-modal-open')
+        document.body.hasAttribute('data-sideflow-modal-open') ||
+        (Boolean(document.querySelector('[data-sideflow-portal="true"]')) &&
+          document.hasFocus())
       ) {
         return;
       }
@@ -734,6 +757,7 @@ export const App: React.FC = () => {
         setIsRecordingHotkey(false);
         commandPaletteOpenedFromClosedRef.current = !isPanelOpenRef.current;
         commandPaletteDidNavigateRef.current = false;
+        window.dispatchEvent(new CustomEvent('sideflow:dismiss-portals'));
         setIsPanelOpen(true);
         setIsCommandPaletteOpen(true);
       }
@@ -1047,16 +1071,16 @@ export const App: React.FC = () => {
         if (!isPanelOpen) {
           commandPaletteOpenedFromClosedRef.current = true;
           commandPaletteDidNavigateRef.current = false;
+          window.dispatchEvent(new CustomEvent('sideflow:dismiss-portals'));
           togglePanel(true);
           setIsCommandPaletteOpen(true);
+        } else if (!isCommandPaletteOpen) {
+          commandPaletteOpenedFromClosedRef.current = false;
+          commandPaletteDidNavigateRef.current = false;
+          window.dispatchEvent(new CustomEvent('sideflow:dismiss-portals'));
+          setIsCommandPaletteOpen(true);
         } else {
-          setIsCommandPaletteOpen((prev) => {
-            if (!prev) {
-              commandPaletteOpenedFromClosedRef.current = false;
-              commandPaletteDidNavigateRef.current = false;
-            }
-            return !prev;
-          });
+          setIsCommandPaletteOpen(false);
         }
         return;
       }
@@ -1071,6 +1095,28 @@ export const App: React.FC = () => {
           target.isContentEditable);
       if (isEditableTarget && !e.altKey && !e.ctrlKey && !e.metaKey) {
         return;
+      }
+
+      // Quick-Undo Toast Shortcut (Alt+U) when an active Undo toast is mounted
+      if (
+        e.altKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        !e.metaKey &&
+        e.key.toLowerCase() === 'u' &&
+        !document.body.hasAttribute('data-sideflow-modal-open')
+      ) {
+        const currentToasts = toastsRef.current;
+        for (let i = currentToasts.length - 1; i >= 0; i -= 1) {
+          const candidate = currentToasts[i];
+          if (typeof candidate.onUndo === 'function') {
+            e.preventDefault();
+            const undoHandler = candidate.onUndo;
+            dismissToastById(candidate.id);
+            undoHandler();
+            return;
+          }
+        }
       }
 
       const matchAlt = Boolean(shortcut.alt) === e.altKey;
@@ -1106,6 +1152,7 @@ export const App: React.FC = () => {
         if (tabMap[e.key]) {
           e.preventDefault();
           const nextTab = tabMap[e.key];
+          handlePrefetchTab(nextTab);
           setActiveTab(nextTab);
           window.requestAnimationFrame(() => {
             const activeEl = document.activeElement;
@@ -1154,6 +1201,8 @@ export const App: React.FC = () => {
     shortcut,
     setShortcut,
     handleShortcutToggle,
+    handlePrefetchTab,
+    dismissToastById,
     togglePanel,
     notify,
   ]);
@@ -1773,6 +1822,7 @@ export const App: React.FC = () => {
       removeSharedStorage('sideflow_custom_dictionary');
       removeSharedStorage('sideflow_stt_settings');
       removeSharedStorage('sideflow_stt_drawer_open');
+      removeSharedStorage('sideflow_notes_trash_v1');
     } catch {
       // ignore storage errors
     }
@@ -2078,7 +2128,7 @@ export const App: React.FC = () => {
               role="button"
               tabIndex={0}
               aria-label="Launch Projects Explorer"
-              onDoubleClick={() =>
+              onClick={() =>
                 notify('Launching Workspace Explorer...', 'folder-open', 'explorer.exe')
               }
               onKeyDown={(e) => {
@@ -2104,7 +2154,7 @@ export const App: React.FC = () => {
               role="button"
               tabIndex={0}
               aria-label="Open Electron Native Wrapper Guide"
-              onDoubleClick={() => setIsElectronModalOpen(true)}
+              onClick={() => setIsElectronModalOpen(true)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
@@ -2281,6 +2331,9 @@ export const App: React.FC = () => {
                       setIsRecordingHotkey(false);
                       commandPaletteOpenedFromClosedRef.current = !isPanelOpen;
                       commandPaletteDidNavigateRef.current = false;
+                      window.dispatchEvent(
+                        new CustomEvent('sideflow:dismiss-portals')
+                      );
                       togglePanel(true);
                       setIsCommandPaletteOpen(true);
                     }}
@@ -2294,7 +2347,7 @@ export const App: React.FC = () => {
                       Command Palette
                     </span>
                     <span className="text-[10px] font-mono text-slate-400">
-                      (Ctrl+K)
+                      ({modLabel}+K)
                     </span>
                   </button>
                   <button
@@ -2317,6 +2370,53 @@ export const App: React.FC = () => {
                     type="button"
                     role="menuitem"
                     onClick={() => {
+                      handlePrefetchTab('settings');
+                      setActiveTab('settings');
+                      togglePanel(true);
+                      setIsTrayMenuOpen(false);
+                      window.requestAnimationFrame(() => {
+                        document
+                          .querySelector(
+                            '[data-testid="multi-monitor-settings-card"]'
+                          )
+                          ?.scrollIntoView?.({ block: 'nearest' });
+                        document.getElementById('tab-btn-settings')?.focus();
+                      });
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs rounded-xl hover:bg-slate-800 flex items-center gap-2 text-slate-200"
+                  >
+                    <Monitor
+                      className="w-3.5 h-3.5 text-sky-400"
+                      aria-hidden="true"
+                    />{' '}
+                    Monitor Display
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      handlePrefetchTab('settings');
+                      setActiveTab('settings');
+                      togglePanel(true);
+                      setIsTrayMenuOpen(false);
+                      void handleCheckForUpdates();
+                      window.requestAnimationFrame(() => {
+                        document.getElementById('tab-btn-settings')?.focus();
+                      });
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs rounded-xl hover:bg-slate-800 flex items-center gap-2 text-slate-200"
+                  >
+                    <RefreshCw
+                      className="w-3.5 h-3.5 text-emerald-400"
+                      aria-hidden="true"
+                    />{' '}
+                    Check for Updates
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      handlePrefetchTab('settings');
                       setActiveTab('settings');
                       togglePanel(true);
                       setIsTrayMenuOpen(false);
@@ -2372,128 +2472,6 @@ export const App: React.FC = () => {
       {/* Discrete Screen-Reader Background Dictation Status Announcer (Active across all tabs) */}
       <div className="sr-only" role="status" aria-live="polite">
         {isDictating ? 'Voice dictation active across SideFlow' : ''}
-      </div>
-
-      {/* Semantic 3-Slot Toast Queue (Pins Active Undo Toasts Against Info Eviction) */}
-      <div
-        id="app-launch-toast"
-        data-variant={toasts[toasts.length - 1]?.variant || 'info'}
-        role="status"
-        aria-live="polite"
-        aria-hidden={toasts.length === 0}
-        onMouseEnter={() => {
-          toastHoverOrFocusRef.current = true;
-          clearAllToastTimers();
-        }}
-        onMouseLeave={() => {
-          toastHoverOrFocusRef.current = false;
-          if (toasts.length > 0) {
-            resumeAllToastTimers(toasts);
-          }
-        }}
-        onFocusCapture={() => {
-          toastHoverOrFocusRef.current = true;
-          clearAllToastTimers();
-        }}
-        onBlurCapture={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-            toastHoverOrFocusRef.current = false;
-            if (toasts.length > 0) {
-              resumeAllToastTimers(toasts);
-            }
-          }
-        }}
-        className={`fixed ${
-          isElectronWindow ? 'bottom-16 right-4' : 'bottom-16 left-6'
-        } flex flex-col gap-2 transition-all duration-300 motion-reduce:transition-none z-50 max-w-[min(28rem,calc(100vw-2rem))] ${
-          toasts.length > 0
-            ? 'opacity-100 translate-y-0'
-            : 'opacity-0 pointer-events-none translate-y-4'
-        }`}
-      >
-        {toasts.length === 0 ? (
-          <div className="hidden">
-            <div id="toast-title">Launching Application...</div>
-            <div id="toast-cmd" />
-          </div>
-        ) : (
-          toasts.map((item, idx) => {
-            const isPrimary = idx === toasts.length - 1;
-            return (
-              <div
-                key={item.id}
-                data-testid="toast-item"
-                data-variant={item.variant || 'info'}
-                role={item.variant === 'error' ? 'alert' : undefined}
-                aria-live={item.variant === 'error' ? 'assertive' : undefined}
-                className={`bg-slate-900/95 border ${
-                  item.variant === 'error'
-                    ? 'border-rose-500/60'
-                    : item.variant === 'warning'
-                    ? 'border-amber-500/60'
-                    : item.variant === 'success'
-                    ? 'border-emerald-500/50'
-                    : 'border-indigo-500/40'
-                } text-white px-4 py-3 rounded-2xl shadow-2xl backdrop-blur-md flex items-center gap-3`}
-              >
-                <div
-                  className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
-                    item.variant === 'error'
-                      ? 'bg-rose-500/20 border-rose-500/40 text-rose-400'
-                      : item.variant === 'warning'
-                      ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
-                      : item.variant === 'success'
-                      ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
-                      : 'bg-indigo-500/20 border-indigo-500/40 text-indigo-400'
-                  }`}
-                >
-                  <DynamicIcon
-                    name={item.icon || 'rocket'}
-                    className="w-5 h-5"
-                    aria-hidden="true"
-                  />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div
-                    id={isPrimary ? 'toast-title' : undefined}
-                    className="text-xs font-semibold text-white select-text cursor-text"
-                  >
-                    {item.title}
-                  </div>
-                  <div
-                    id={isPrimary ? 'toast-cmd' : undefined}
-                    className="text-[11px] font-mono text-slate-300 max-w-xs truncate select-text cursor-text"
-                  >
-                    {item.subtitle}
-                  </div>
-                </div>
-                {item.onUndo && (
-                  <button
-                    type="button"
-                    data-testid="toast-undo-btn"
-                    onClick={() => {
-                      const undoHandler = item.onUndo;
-                      dismissToastById(item.id);
-                      undoHandler?.();
-                    }}
-                    className="min-h-[28px] px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white flex items-center gap-1 shrink-0 transition"
-                  >
-                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                    <span>{item.undoLabel || 'Undo'}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  aria-label="Dismiss notification"
-                  onClick={() => dismissToastById(item.id)}
-                  className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0 transition"
-                >
-                  <X className="w-3.5 h-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            );
-          })
-        )}
       </div>
 
       {/* Screen Edge Peek Handle (When Panel is Closed — Offset to 28% top to avoid OS scrollbar thumb collisions) */}
@@ -2722,6 +2700,9 @@ export const App: React.FC = () => {
           activeTab={activeTab}
           onSelectTab={setActiveTab}
           onPrefetchTab={handlePrefetchTab}
+          onPrefetchCommandPalette={() => {
+            void CommandPalette.preload();
+          }}
           isPinned={isPinned}
           onTogglePin={() => togglePin()}
           onClosePanel={() => togglePanel(false)}
@@ -2729,6 +2710,7 @@ export const App: React.FC = () => {
             setIsRecordingHotkey(false);
             commandPaletteOpenedFromClosedRef.current = false;
             commandPaletteDidNavigateRef.current = false;
+            window.dispatchEvent(new CustomEvent('sideflow:dismiss-portals'));
             setIsCommandPaletteOpen(true);
           }}
           onOpenOnboardingWizard={() => setIsOnboardingModalOpen(true)}
@@ -3101,6 +3083,128 @@ export const App: React.FC = () => {
         </main>
       </aside>
 
+      {/* Semantic 3-Slot Toast Queue (Placed after #side-panel in DOM order for 1-2 Tab reachability) */}
+      <div
+        id="app-launch-toast"
+        data-variant={toasts[toasts.length - 1]?.variant || 'info'}
+        role="status"
+        aria-live="polite"
+        aria-hidden={toasts.length === 0}
+        onMouseEnter={() => {
+          toastHoverOrFocusRef.current = true;
+          clearAllToastTimers();
+        }}
+        onMouseLeave={() => {
+          toastHoverOrFocusRef.current = false;
+          if (toasts.length > 0) {
+            resumeAllToastTimers(toasts);
+          }
+        }}
+        onFocusCapture={() => {
+          toastHoverOrFocusRef.current = true;
+          clearAllToastTimers();
+        }}
+        onBlurCapture={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            toastHoverOrFocusRef.current = false;
+            if (toasts.length > 0) {
+              resumeAllToastTimers(toasts);
+            }
+          }
+        }}
+        className={`fixed ${
+          isElectronWindow ? 'bottom-16 right-4' : 'bottom-16 left-6'
+        } flex flex-col gap-2 transition-all duration-300 motion-reduce:transition-none z-50 max-w-[min(28rem,calc(100vw-2rem))] ${
+          toasts.length > 0
+            ? 'opacity-100 translate-y-0'
+            : 'opacity-0 pointer-events-none translate-y-4'
+        }`}
+      >
+        {toasts.length === 0 ? (
+          <div className="hidden">
+            <div id="toast-title">Launching Application...</div>
+            <div id="toast-cmd" />
+          </div>
+        ) : (
+          toasts.map((item, idx) => {
+            const isPrimary = idx === toasts.length - 1;
+            return (
+              <div
+                key={item.id}
+                data-testid="toast-item"
+                data-variant={item.variant || 'info'}
+                role={item.variant === 'error' ? 'alert' : undefined}
+                aria-live={item.variant === 'error' ? 'assertive' : undefined}
+                className={`bg-slate-900/95 border ${
+                  item.variant === 'error'
+                    ? 'border-rose-500/60'
+                    : item.variant === 'warning'
+                    ? 'border-amber-500/60'
+                    : item.variant === 'success'
+                    ? 'border-emerald-500/50'
+                    : 'border-indigo-500/40'
+                } text-white px-4 py-3 rounded-2xl shadow-2xl backdrop-blur-md flex items-center gap-3`}
+              >
+                <div
+                  className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
+                    item.variant === 'error'
+                      ? 'bg-rose-500/20 border-rose-500/40 text-rose-400'
+                      : item.variant === 'warning'
+                      ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                      : item.variant === 'success'
+                      ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
+                      : 'bg-indigo-500/20 border-indigo-500/40 text-indigo-400'
+                  }`}
+                >
+                  <DynamicIcon
+                    name={item.icon || 'rocket'}
+                    className="w-5 h-5"
+                    aria-hidden="true"
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div
+                    id={isPrimary ? 'toast-title' : undefined}
+                    className="text-xs font-semibold text-white select-text cursor-text"
+                  >
+                    {item.title}
+                  </div>
+                  <div
+                    id={isPrimary ? 'toast-cmd' : undefined}
+                    className="text-[11px] font-mono text-slate-300 max-w-xs truncate select-text cursor-text"
+                  >
+                    {item.subtitle}
+                  </div>
+                </div>
+                {item.onUndo && (
+                  <button
+                    type="button"
+                    data-testid="toast-undo-btn"
+                    onClick={() => {
+                      const undoHandler = item.onUndo;
+                      dismissToastById(item.id);
+                      undoHandler?.();
+                    }}
+                    className="min-h-[28px] px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white flex items-center gap-1 shrink-0 transition"
+                  >
+                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                    <span>{item.undoLabel || 'Undo'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Dismiss notification"
+                  onClick={() => dismissToastById(item.id)}
+                  className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0 transition"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            );
+          })
+        )}
+      </div>
+
       {/* Global Ctrl+K Command Palette */}
       {isCommandPaletteOpen && (
         <CommandPalette
@@ -3381,7 +3485,7 @@ export const App: React.FC = () => {
                 : 'Clipboard History Disabled',
               'check',
               nextEnabled
-                ? 'Recent copied snippets appear in Ctrl+K'
+                ? `Recent copied snippets appear in ${getPrimaryModLabel()}+K`
                 : 'Monitoring stopped'
             );
           }}

@@ -34,7 +34,9 @@ import {
 } from 'lucide-react';
 import {
   AccentColor,
+  AdfBlockNode,
   AdfDocNode,
+  AdfInlineNode,
   DialogueSpeakerRole,
   FlowchartState,
   NoteFormatMode,
@@ -85,9 +87,104 @@ import {
 import { VoiceBar, LiveInterimPayload } from './VoiceBar';
 import { FloatingPortal } from '../FloatingPortal';
 
-const JiraAdfEditor = lazyWithPreload(() =>
-  import('./JiraAdfEditor').then((m) => ({ default: m.JiraAdfEditor }))
+const JiraAdfEditorSkeleton = (
+  <div
+    role="status"
+    aria-live="polite"
+    data-testid="jira-adf-loading-skeleton"
+    aria-label="Loading Jira ADF editor..."
+    className="flex-1 flex flex-col gap-3 p-4 bg-slate-950/60"
+  >
+    <div className="flex items-center gap-2 pb-2 border-b border-slate-800/80">
+      <div className="h-6 w-20 rounded-md bg-slate-800/80 animate-pulse motion-reduce:animate-none" />
+      <div className="h-6 w-24 rounded-md bg-slate-800/80 animate-pulse motion-reduce:animate-none" />
+      <div className="h-6 w-16 rounded-md bg-slate-800/80 animate-pulse motion-reduce:animate-none" />
+    </div>
+    <div className="space-y-2.5 pt-1">
+      <div className="h-4 w-3/4 rounded bg-slate-800/75 animate-pulse motion-reduce:animate-none" />
+      <div className="h-4 w-full rounded bg-slate-800/65 animate-pulse motion-reduce:animate-none" />
+      <div className="h-4 w-5/6 rounded bg-slate-800/65 animate-pulse motion-reduce:animate-none" />
+    </div>
+    <span className="sr-only">Loading Jira ADF editor...</span>
+  </div>
 );
+
+const JiraAdfEditor = lazyWithPreload(
+  () => import('./JiraAdfEditor').then((m) => ({ default: m.JiraAdfEditor })),
+  JiraAdfEditorSkeleton
+);
+
+export interface DeletedNoteTrashEntry {
+  note: NoteItem;
+  deletedAt: number;
+}
+
+const MAX_NOTES_TRASH_ITEMS = 20;
+
+function hasRichAdfOnlyInlineMarks(nodes?: AdfInlineNode[]): boolean {
+  if (!nodes || nodes.length === 0) return false;
+  return nodes.some(
+    (n) =>
+      n.type === 'text' &&
+      Boolean(
+        n.marks?.some(
+          (m) => m.type === 'textColor' || m.type === 'backgroundColor'
+        )
+      )
+  );
+}
+
+function hasRichAdfOnlyFeaturesInBlocks(blocks: AdfBlockNode[]): boolean {
+  for (const b of blocks) {
+    if (b.type === 'layoutSection') return true;
+    if (b.type === 'paragraph' || b.type === 'heading') {
+      if (
+        b.marks?.some(
+          (m) => m.type === 'alignment' || m.type === 'indentation'
+        )
+      ) {
+        return true;
+      }
+      if (hasRichAdfOnlyInlineMarks(b.content)) return true;
+    } else if (b.type === 'bulletList' || b.type === 'orderedList') {
+      for (const li of b.content) {
+        if (hasRichAdfOnlyFeaturesInBlocks(li.content)) return true;
+      }
+    } else if (b.type === 'taskList') {
+      for (const item of b.content) {
+        if (item.type === 'taskList') {
+          if (hasRichAdfOnlyFeaturesInBlocks([item])) return true;
+        } else if (hasRichAdfOnlyInlineMarks(item.content)) {
+          return true;
+        }
+      }
+    } else if (b.type === 'decisionList') {
+      for (const dec of b.content) {
+        if (hasRichAdfOnlyInlineMarks(dec.content)) return true;
+      }
+    } else if (
+      b.type === 'panel' ||
+      b.type === 'blockquote' ||
+      b.type === 'expand' ||
+      b.type === 'nestedExpand'
+    ) {
+      if (hasRichAdfOnlyFeaturesInBlocks(b.content)) return true;
+    } else if (b.type === 'table') {
+      for (const row of b.content) {
+        for (const cell of row.content) {
+          if (cell.attrs?.background) return true;
+          if (hasRichAdfOnlyFeaturesInBlocks(cell.content)) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function hasRichAdfOnlyFeatures(doc: AdfDocNode): boolean {
+  if (!doc || !Array.isArray(doc.content)) return false;
+  return hasRichAdfOnlyFeaturesInBlocks(doc.content);
+}
 
 interface NotesViewProps {
   notes: NoteItem[];
@@ -228,6 +325,18 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const [adfJsonDraft, setAdfJsonDraft] = useState<string>('');
   const [adfJsonError, setAdfJsonError] = useState<string | null>(null);
   const isEditingRawJsonRef = useRef<boolean>(false);
+  const dirtyInvalidJsonNoteIdRef = useRef<string | null>(null);
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+  const handleUndoRef = useRef<() => void>(() => {});
+
+  // Persistent Recently Deleted Notes Trash (capped at 20 items)
+  const [notesTrash, setNotesTrash] = useLocalStorage<DeletedNoteTrashEntry[]>(
+    'sideflow_notes_trash_v1',
+    []
+  );
+  const [isTrashDrawerOpen, setIsTrashDrawerOpen] = useState<boolean>(false);
+  const [confirmEmptyTrash, setConfirmEmptyTrash] = useState<boolean>(false);
 
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
@@ -376,7 +485,27 @@ export const NotesView: React.FC<NotesViewProps> = ({
   // Reset raw JSON editing lock whenever switching notes or toggling format mode
   useEffect(() => {
     isEditingRawJsonRef.current = false;
+    if (
+      dirtyInvalidJsonNoteIdRef.current &&
+      (dirtyInvalidJsonNoteIdRef.current !== currentNote.id ||
+        currentFormat !== 'adf')
+    ) {
+      dirtyInvalidJsonNoteIdRef.current = null;
+      onNotifyRef.current(
+        'Discarded Invalid ADF JSON Draft',
+        'zap',
+        'Unapplied JSON syntax errors were discarded on switch',
+        { variant: 'warning' }
+      );
+    }
   }, [currentNote.id, currentFormat]);
+
+  useEffect(() => {
+    if (notesTrash.length === 0) {
+      setIsTrashDrawerOpen(false);
+      setConfirmEmptyTrash(false);
+    }
+  }, [notesTrash.length]);
 
   const isAdfJsonPaneVisible =
     currentFormat === 'adf' &&
@@ -528,6 +657,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     const syncedMarkdown = adfToMarkdown(nextDoc);
     if (syncJsonDraft) {
       isEditingRawJsonRef.current = false;
+      dirtyInvalidJsonNoteIdRef.current = null;
       setAdfJsonError(null);
       if (isAdfJsonPaneVisible) {
         setAdfJsonDraft(JSON.stringify(nextDoc, null, 2));
@@ -551,9 +681,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
     const parsed = parseAdfJsonString(rawText);
     if (!parsed.valid) {
       setAdfJsonError(parsed.error);
+      dirtyInvalidJsonNoteIdRef.current = currentNote.id;
       return;
     }
     setAdfJsonError(null);
+    dirtyInvalidJsonNoteIdRef.current = null;
     const syncedMarkdown = adfToMarkdown(parsed.doc);
     handleUpdateCurrentNote(
       {
@@ -572,6 +704,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       return;
     }
     isEditingRawJsonRef.current = false;
+    dirtyInvalidJsonNoteIdRef.current = null;
     setAdfJsonDraft(JSON.stringify(parsed.doc, null, 2));
     setAdfJsonError(null);
   };
@@ -579,7 +712,12 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const handleSwitchFormatMode = (targetFormat: NoteFormatMode) => {
     if (targetFormat === currentFormat) return;
     lastDialogueTurnRef.current = null;
+    const hadDirtyInvalidJson =
+      currentFormat === 'adf' &&
+      (dirtyInvalidJsonNoteIdRef.current === currentNote.id ||
+        Boolean(adfJsonError));
     isEditingRawJsonRef.current = false;
+    dirtyInvalidJsonNoteIdRef.current = null;
     setAdfJsonError(null);
 
     if (targetFormat === 'adf') {
@@ -600,6 +738,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         'Converted note to Atlassian Document Format v1'
       );
     } else {
+      const richAdfFeaturesLost = hasRichAdfOnlyFeatures(currentAdfDoc);
       const convertedMarkdown = adfToMarkdown(currentAdfDoc);
       lastInsertPosMapRef.current[currentNote.id] = convertedMarkdown.length;
       handleUpdateCurrentNote(
@@ -610,11 +749,32 @@ export const NotesView: React.FC<NotesViewProps> = ({
         },
         true
       );
-      onNotify(
-        'Switched to Markdown (MD)',
-        'check',
-        'Converted Jira ADF blocks to Markdown'
-      );
+      if (hadDirtyInvalidJson) {
+        onNotify(
+          'Discarded Invalid ADF JSON Draft',
+          'zap',
+          'Unapplied JSON syntax errors were discarded on switch',
+          { variant: 'warning' }
+        );
+      }
+      if (richAdfFeaturesLost) {
+        onNotify(
+          'Switched to Markdown (Rich ADF Styling Flattened)',
+          'zap',
+          'Columns, cell tints, alignment, or text colors are omitted in Markdown — click Undo to restore ADF',
+          {
+            variant: 'warning',
+            undoLabel: 'Undo',
+            onUndo: () => handleUndoRef.current(),
+          }
+        );
+      } else {
+        onNotify(
+          'Switched to Markdown (MD)',
+          'check',
+          'Converted Jira ADF blocks to Markdown'
+        );
+      }
     }
   };
 
@@ -630,6 +790,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     ];
     setHistoryTick((t) => t + 1);
     isEditingRawJsonRef.current = false;
+    dirtyInvalidJsonNoteIdRef.current = null;
     lastInsertPosMapRef.current[currentNote.id] = previous.body.length;
     handleUpdateCurrentNote(
       {
@@ -640,6 +801,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       false
     );
   };
+  handleUndoRef.current = handleUndo;
 
   const handleRedo = () => {
     const hist = getNoteHistory(currentNote.id);
@@ -653,6 +815,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     ];
     setHistoryTick((t) => t + 1);
     isEditingRawJsonRef.current = false;
+    dirtyInvalidJsonNoteIdRef.current = null;
     lastInsertPosMapRef.current[currentNote.id] = next.body.length;
     handleUpdateCurrentNote(
       {
@@ -1174,19 +1337,26 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const handleDeleteCurrentNote = () => {
     if (notes.length <= 1) return;
     lastDialogueTurnRef.current = null;
+    dirtyInvalidJsonNoteIdRef.current = null;
     const deletedNote = currentNote;
     const deletedIndex = notes.findIndex((n) => n.id === currentNote.id);
     const deletedTitle = deletedNote.title || 'Untitled';
     const remaining = notes.filter((n) => n.id !== currentNote.id);
     latestNotesRef.current = remaining;
     onChangeNotes(remaining);
+    setNotesTrash((prev) =>
+      [
+        { note: deletedNote, deletedAt: Date.now() },
+        ...prev.filter((entry) => entry.note.id !== deletedNote.id),
+      ].slice(0, MAX_NOTES_TRASH_ITEMS)
+    );
     if (remaining[0]) {
       setActiveNoteId(remaining[0].id);
     }
     onNotify(
       `Deleted "${deletedTitle}"`,
       'check',
-      'Note removed from scratchpad',
+      'Moved to Trash — click Undo or restore anytime from Trash',
       {
         variant: 'info',
         undoLabel: 'Undo',
@@ -1201,10 +1371,43 @@ export const NotesView: React.FC<NotesViewProps> = ({
             next.splice(idx, 0, deletedNote);
             return next;
           });
+          setNotesTrash((prev) =>
+            prev.filter((entry) => entry.note.id !== deletedNote.id)
+          );
           setActiveNoteId(deletedNote.id);
         },
       }
     );
+  };
+
+  const handleRestoreTrashedNote = (entry: DeletedNoteTrashEntry) => {
+    const restoredNote = entry.note;
+    onChangeNotes((prev) => {
+      if (prev.some((n) => n.id === restoredNote.id)) return prev;
+      const next = [...prev, { ...restoredNote, updatedAt: Date.now() }];
+      latestNotesRef.current = next;
+      return next;
+    });
+    setNotesTrash((prev) =>
+      prev.filter((item) => item.note.id !== restoredNote.id)
+    );
+    setActiveNoteId(restoredNote.id);
+    onNotify(
+      `Restored "${restoredNote.title || 'Untitled'}"`,
+      'check',
+      'Note recovered from Trash'
+    );
+  };
+
+  const handlePurgeTrashedNote = (noteId: string) => {
+    setNotesTrash((prev) => prev.filter((item) => item.note.id !== noteId));
+  };
+
+  const handleEmptyNotesTrash = () => {
+    setNotesTrash([]);
+    setConfirmEmptyTrash(false);
+    setIsTrashDrawerOpen(false);
+    onNotify('Emptied Notes Trash', 'check', 'Deleted trashed notes permanently');
   };
 
   const handleClearCurrentNote = () => {
@@ -1225,6 +1428,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
     lastDialogueTurnRef.current = null;
     isEditingRawJsonRef.current = false;
+    dirtyInvalidJsonNoteIdRef.current = null;
     handleUpdateCurrentNote(
       {
         body: '',
@@ -2595,6 +2799,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           : 'hidden'
       }
     >
+      <h2 className="sr-only">Notes &amp; Jira ADF Workspace</h2>
       <div
         role="status"
         aria-live="polite"
@@ -2751,6 +2956,28 @@ export const NotesView: React.FC<NotesViewProps> = ({
               </button>
             )}
 
+            {notesTrash.length > 0 && (
+              <button
+                type="button"
+                data-testid="toggle-notes-trash-btn"
+                aria-expanded={isTrashDrawerOpen}
+                aria-label={`Recently deleted notes (${notesTrash.length})`}
+                title="View and restore recently deleted notes"
+                onClick={() => {
+                  setIsTrashDrawerOpen((prev) => !prev);
+                  setConfirmEmptyTrash(false);
+                }}
+                className={`min-h-[28px] px-2 py-1 rounded-xl border text-xs font-medium flex items-center gap-1 transition shrink-0 ${
+                  isTrashDrawerOpen
+                    ? 'bg-amber-600/20 border-amber-500/60 text-amber-200'
+                    : 'bg-slate-900 hover:bg-slate-800 border-slate-500/80 text-slate-300'
+                }`}
+              >
+                <Trash className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                <span>Trash ({notesTrash.length})</span>
+              </button>
+            )}
+
             <button
               type="button"
               aria-label="New Note"
@@ -2766,6 +2993,108 @@ export const NotesView: React.FC<NotesViewProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Persistent Recently Deleted Notes Trash Drawer */}
+        {isTrashDrawerOpen && notesTrash.length > 0 && (
+          <div
+            data-testid="notes-trash-drawer"
+            role="region"
+            aria-label="Recently Deleted Notes Trash"
+            className="bg-slate-950/90 border border-amber-500/35 rounded-2xl p-2.5 shadow-xl max-h-56 overflow-y-auto flex flex-col gap-2"
+          >
+            <div className="flex items-center justify-between gap-2 flex-wrap px-1">
+              <span className="text-xs font-semibold text-amber-200 flex items-center gap-1.5">
+                <Trash className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                Recently Deleted ({notesTrash.length}/{MAX_NOTES_TRASH_ITEMS})
+              </span>
+              <div className="flex items-center gap-1.5">
+                {confirmEmptyTrash ? (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="confirm-empty-notes-trash-btn"
+                      onClick={handleEmptyNotesTrash}
+                      className="min-h-[24px] px-2 py-0.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-xs font-semibold transition"
+                    >
+                      Confirm Empty
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="cancel-empty-notes-trash-btn"
+                      onClick={() => setConfirmEmptyTrash(false)}
+                      className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-slate-200 text-xs transition"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="empty-notes-trash-btn"
+                    onClick={() => setConfirmEmptyTrash(true)}
+                    className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-rose-950/70 border border-slate-500/80 text-rose-300 text-xs font-medium transition"
+                  >
+                    Empty Trash
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Close Trash Drawer"
+                  onClick={() => {
+                    setIsTrashDrawerOpen(false);
+                    setConfirmEmptyTrash(false);
+                  }}
+                  className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-500/80 text-xs text-slate-300 hover:text-white"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              {notesTrash.map((entry) => (
+                <div
+                  key={`trash-${entry.note.id}`}
+                  className="p-2 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2 flex-wrap"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-semibold text-white truncate">
+                        {entry.note.title || 'Untitled'}
+                      </span>
+                      <span className="px-1 py-0.5 rounded text-[10px] font-bold uppercase bg-slate-800 text-slate-300 shrink-0">
+                        {entry.note.format === 'adf' ? 'ADF' : 'MD'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-400 truncate">
+                      Deleted {new Date(entry.deletedAt).toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      data-testid={`restore-trashed-note-${entry.note.id}`}
+                      onClick={() => handleRestoreTrashedNote(entry)}
+                      className="min-h-[24px] px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold inline-flex items-center gap-1 transition"
+                    >
+                      <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                      <span>Restore</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`purge-trashed-note-${entry.note.id}`}
+                      aria-label={`Delete Forever ${entry.note.title || 'Untitled'}`}
+                      onClick={() => handlePurgeTrashedNote(entry.note.id)}
+                      className="min-h-[24px] px-2 py-1 rounded-lg bg-slate-800 hover:bg-rose-700/80 border border-slate-500/80 text-slate-300 hover:text-white text-xs font-medium transition"
+                    >
+                      Delete Forever
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Expandable Note Selection Drawer (On Demand) */}
         {isNoteSwitcherOpen && (
@@ -3708,7 +4037,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   </div>
 
                   {adfJsonError && (
-                    <div className="px-3 py-1.5 bg-rose-950/60 border-b border-rose-500/30 text-[11px] text-rose-200 font-mono">
+                    <div
+                      id="adf-json-error-text"
+                      className="px-3 py-1.5 bg-rose-950/60 border-b border-rose-500/30 text-[11px] text-rose-200 font-mono"
+                    >
                       {adfJsonError}
                     </div>
                   )}
@@ -3716,8 +4048,32 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   <textarea
                     data-testid="adf-json-textarea"
                     aria-label="Raw Jira ADF JSON"
+                    aria-invalid={Boolean(adfJsonError)}
+                    aria-describedby={
+                      adfJsonError ? 'adf-json-error-text' : undefined
+                    }
                     value={adfJsonDraft}
                     onChange={(e) => handleRawAdfJsonInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (adfJsonError) return;
+                      const mod = e.ctrlKey || e.metaKey;
+                      if (!mod || e.altKey) return;
+                      const k = e.key.toLowerCase();
+                      if (k === 'z') {
+                        if (e.shiftKey) {
+                          if (canRedo) {
+                            e.preventDefault();
+                            handleRedo();
+                          }
+                        } else if (canUndo) {
+                          e.preventDefault();
+                          handleUndo();
+                        }
+                      } else if (k === 'y' && !e.shiftKey && canRedo) {
+                        e.preventDefault();
+                        handleRedo();
+                      }
+                    }}
                     onBlur={() => {
                       if (!adfJsonError) {
                         isEditingRawJsonRef.current = false;

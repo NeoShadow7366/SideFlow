@@ -4,6 +4,74 @@ type PreloadTask = () => Promise<void>;
 
 const registeredPreloaders = new Set<PreloadTask>();
 
+export function isMacOsPlatform(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const nav = navigator as Navigator & {
+    userAgentData?: { platform?: string };
+  };
+  const platformStr =
+    nav.userAgentData?.platform ||
+    navigator.platform ||
+    navigator.userAgent ||
+    '';
+  return /mac/i.test(platformStr);
+}
+
+export function getPrimaryModLabel(): 'Cmd' | 'Ctrl' {
+  return isMacOsPlatform() ? 'Cmd' : 'Ctrl';
+}
+
+export interface LazyPanelSkeletonProps {
+  label?: string;
+  variant?: 'panel' | 'modal';
+}
+
+export const LazyPanelSkeleton: React.FC<LazyPanelSkeletonProps> = ({
+  label = 'Loading view...',
+  variant = 'panel',
+}) => {
+  if (variant === 'modal') {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        aria-label={label}
+        data-testid="lazy-panel-skeleton"
+        className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+      >
+        <div className="w-full max-w-md rounded-2xl bg-slate-900/95 border border-slate-700/80 p-5 space-y-3 shadow-2xl animate-pulse motion-reduce:animate-none">
+          <div className="h-4 w-40 rounded-lg bg-slate-800/80" />
+          <div className="h-8 w-full rounded-xl bg-slate-800/70" />
+          <div className="space-y-2 pt-1">
+            <div className="h-10 w-full rounded-xl bg-slate-800/60" />
+            <div className="h-10 w-full rounded-xl bg-slate-800/60" />
+            <div className="h-10 w-5/6 rounded-xl bg-slate-800/60" />
+          </div>
+          <span className="sr-only">{label}</span>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      aria-label={label}
+      data-testid="lazy-panel-skeleton"
+      className="flex-1 flex flex-col p-4 gap-3 bg-slate-900/60 animate-pulse motion-reduce:animate-none"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="h-7 w-36 rounded-xl bg-slate-800/80" />
+        <div className="h-7 w-24 rounded-xl bg-slate-800/70" />
+      </div>
+      <div className="h-28 w-full rounded-2xl bg-slate-800/60 border border-slate-800/80" />
+      <div className="flex-1 min-h-[120px] w-full rounded-2xl bg-slate-800/50 border border-slate-800/70" />
+      <span className="sr-only">{label}</span>
+    </div>
+  );
+};
+
 export type PreloadableComponent<T extends React.ComponentType<any>> = T & {
   preload: () => Promise<T>;
 };

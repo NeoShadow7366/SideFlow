@@ -1,13 +1,25 @@
 import {
+  AdfBlockNode,
+  AdfDecisionItemNode,
   AdfInlineNode,
+  AdfLayoutColumnNode,
+  AdfListItemNode,
   AdfMark,
+  AdfPanelType,
   AdfStatusColor,
+  AdfTableCellNode,
+  AdfTableRowNode,
+  AdfTaskItemNode,
 } from '../types/sideflow';
 import {
+  createAdfLocalId,
   isLightHexColor,
+  isSafeAdfMediaUrl,
   isSafeAdfUrl,
   isValidEpochMs,
   JIRA_STATUS_COLORS,
+  markdownToAdf,
+  normalizeAdfBlockNode,
   normalizeAdfMarks,
   normalizeInlineNodes,
   sanitizeHexColor,
@@ -367,6 +379,72 @@ export function parseEditorDomToAdfInline(
       return;
     }
 
+    // Support Jira Cloud / adfToJiraHtml inline attributes when pasting external Jira HTML
+    const jiraNodeType = el.getAttribute('data-node-type');
+    if (jiraNodeType === 'status') {
+      const rawText = (el.textContent || '')
+        .trim()
+        .replace(/^\[(.*)\]$/, '$1')
+        .trim();
+      const rawColor = (el.getAttribute('data-color') || 'neutral') as AdfStatusColor;
+      const validColor = JIRA_STATUS_COLORS.some((c) => c.id === rawColor)
+        ? rawColor
+        : 'neutral';
+      if (rawText) {
+        collected.push({
+          type: 'status',
+          attrs: {
+            text: rawText.slice(0, 32),
+            color: validColor,
+            localId: createAdfLocalId('status'),
+          },
+        });
+      }
+      return;
+    }
+    if (jiraNodeType === 'date') {
+      const rawTs = el.getAttribute('data-timestamp') || '';
+      const parsedMs = /^\d{10,14}$/.test(rawTs)
+        ? Number(rawTs)
+        : Date.parse(el.textContent || rawTs);
+      const ts = Number.isFinite(parsedMs)
+        ? String(parsedMs)
+        : String(Date.now());
+      collected.push({ type: 'date', attrs: { timestamp: ts } });
+      return;
+    }
+    if (el.hasAttribute('data-mention-id')) {
+      const mentionId = el.getAttribute('data-mention-id') || 'user';
+      const mentionText = (el.textContent || `@${mentionId}`).trim();
+      collected.push({
+        type: 'mention',
+        attrs: { id: mentionId, text: mentionText },
+      });
+      return;
+    }
+    if (el.hasAttribute('data-emoji-short-name')) {
+      const shortName =
+        el.getAttribute('data-emoji-short-name') || ':smile:';
+      collected.push({
+        type: 'emoji',
+        attrs: {
+          shortName,
+          text: (el.textContent || '🙂').trim() || '🙂',
+        },
+      });
+      return;
+    }
+    if (
+      el.tagName.toUpperCase() === 'A' &&
+      el.getAttribute('data-inline-card') === 'true'
+    ) {
+      const url = el.getAttribute('href') || '';
+      if (isSafeAdfUrl(url)) {
+        collected.push({ type: 'inlineCard', attrs: { url } });
+      }
+      return;
+    }
+
     const tag = el.tagName.toUpperCase();
     if (
       tag === 'SCRIPT' ||
@@ -492,6 +570,535 @@ export function parseClipboardToAdfInline(
     }
   });
   return normalizeInlineNodes(out);
+}
+
+const SKIPPED_PASTE_TAGS = new Set([
+  'SCRIPT',
+  'STYLE',
+  'NOSCRIPT',
+  'TEMPLATE',
+  'IFRAME',
+  'OBJECT',
+  'SVG',
+  'META',
+  'LINK',
+]);
+
+const BLOCK_LEVEL_TAGS = new Set([
+  'P',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'UL',
+  'OL',
+  'BLOCKQUOTE',
+  'PRE',
+  'HR',
+  'TABLE',
+  'DIV',
+  'SECTION',
+  'ARTICLE',
+  'MAIN',
+  'HEADER',
+  'FOOTER',
+  'ASIDE',
+  'FIGURE',
+  'FIGCAPTION',
+]);
+
+function isHtmlBlockElement(el: HTMLElement): boolean {
+  const tag = el.tagName.toUpperCase();
+  if (BLOCK_LEVEL_TAGS.has(tag)) return true;
+  if (
+    el.hasAttribute('data-panel-type') ||
+    el.hasAttribute('data-layout-section') ||
+    el.getAttribute('data-node-type') === 'expand' ||
+    el.getAttribute('data-node-type') === 'nestedExpand'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function normalizeColorValue(raw?: string | null): string | null {
+  if (!raw) return null;
+  const hex = sanitizeHexColor(raw);
+  if (hex) return hex;
+  const rgbMatch = raw.match(
+    /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i
+  );
+  if (!rgbMatch) return null;
+  const toHex = (n: number) =>
+    Math.max(0, Math.min(255, n)).toString(16).padStart(2, '0');
+  return `#${toHex(Number(rgbMatch[1]))}${toHex(Number(rgbMatch[2]))}${toHex(
+    Number(rgbMatch[3])
+  )}`;
+}
+
+function parseListItemElement(
+  li: HTMLElement,
+  depth: number
+): AdfListItemNode {
+  const inlineHolder = document.createElement('div');
+  const nestedLists: Array<
+    Extract<AdfBlockNode, { type: 'bulletList' | 'orderedList' }>
+  > = [];
+
+  for (const child of Array.from(li.childNodes)) {
+    if (child.nodeType === Node.ELEMENT_NODE) {
+      const childEl = child as HTMLElement;
+      const tag = childEl.tagName.toUpperCase();
+      if (tag === 'UL' || tag === 'OL') {
+        const subBlocks = parseHtmlElementToAdfBlocks(childEl, depth + 1);
+        for (const sb of subBlocks) {
+          if (sb.type === 'bulletList' || sb.type === 'orderedList') {
+            nestedLists.push(sb);
+          }
+        }
+        continue;
+      }
+    }
+    inlineHolder.appendChild(child.cloneNode(true));
+  }
+
+  const inlineNodes = parseEditorDomToAdfInline(inlineHolder);
+  const content: AdfListItemNode['content'] = [
+    { type: 'paragraph', content: inlineNodes },
+    ...nestedLists,
+  ];
+  return { type: 'listItem', content };
+}
+
+function parseHtmlElementToAdfBlocks(
+  el: HTMLElement,
+  depth = 0
+): AdfBlockNode[] {
+  if (depth > 16) return [];
+  const tag = el.tagName.toUpperCase();
+  if (SKIPPED_PASTE_TAGS.has(tag)) return [];
+
+  // Jira Panel
+  if (el.hasAttribute('data-panel-type')) {
+    const rawType = el.getAttribute('data-panel-type') || 'info';
+    const validPanelTypes = new Set<AdfPanelType>([
+      'info',
+      'note',
+      'warning',
+      'success',
+      'error',
+      'custom',
+    ]);
+    const panelType: AdfPanelType = validPanelTypes.has(rawType as AdfPanelType)
+      ? (rawType as AdfPanelType)
+      : 'info';
+    const inner = parseHtmlChildrenToAdfBlocks(el, depth + 1).filter(
+      (b) => b.type !== 'panel' && b.type !== 'layoutSection'
+    );
+    return [
+      {
+        type: 'panel',
+        attrs: { panelType },
+        content: inner.length > 0 ? inner : [{ type: 'paragraph', content: [] }],
+      },
+    ];
+  }
+
+  // Jira Layout Section
+  if (el.getAttribute('data-layout-section') === 'true') {
+    const colEls = Array.from(el.children).filter(
+      (c) => (c as HTMLElement).getAttribute('data-layout-column') === 'true'
+    ) as HTMLElement[];
+    if (colEls.length >= 2) {
+      const cols: AdfLayoutColumnNode[] = colEls.map((colEl) => {
+        const rawWidth = Number(colEl.getAttribute('data-column-width'));
+        const inner = parseHtmlChildrenToAdfBlocks(colEl, depth + 1).filter(
+          (b) => b.type !== 'layoutSection'
+        );
+        return {
+          type: 'layoutColumn',
+          attrs: {
+            width:
+              Number.isFinite(rawWidth) && rawWidth > 0
+                ? rawWidth
+                : Math.round((100 / colEls.length) * 100) / 100,
+          },
+          content:
+            inner.length > 0 ? inner : [{ type: 'paragraph', content: [] }],
+        };
+      });
+      return [{ type: 'layoutSection', content: cols }];
+    }
+  }
+
+  // Jira Expand
+  const nodeTypeAttr = el.getAttribute('data-node-type');
+  if (nodeTypeAttr === 'expand' || nodeTypeAttr === 'nestedExpand') {
+    const title = el.getAttribute('data-title') || '';
+    const inner = parseHtmlChildrenToAdfBlocks(el, depth + 1);
+    return [
+      {
+        type: nodeTypeAttr,
+        attrs: { title },
+        content: inner.length > 0 ? inner : [{ type: 'paragraph', content: [] }],
+      },
+    ];
+  }
+
+  if (tag === 'HR') {
+    return [{ type: 'rule' }];
+  }
+
+  if (/^H[1-6]$/.test(tag)) {
+    const level = Number(tag[1]) as 1 | 2 | 3 | 4 | 5 | 6;
+    return [
+      {
+        type: 'heading',
+        attrs: { level },
+        content: parseEditorDomToAdfInline(el),
+      },
+    ];
+  }
+
+  if (tag === 'P') {
+    const imgs = Array.from(el.querySelectorAll('img'));
+    const inline = parseEditorDomToAdfInline(el);
+    if (imgs.length === 1 && inline.length === 0) {
+      const src = imgs[0].getAttribute('src') || '';
+      if (isSafeAdfMediaUrl(src)) {
+        return [
+          {
+            type: 'mediaSingle',
+            attrs: { layout: 'center' },
+            content: [
+              {
+                type: 'media',
+                attrs: {
+                  type: 'external',
+                  url: src,
+                  alt: imgs[0].getAttribute('alt') || 'Image',
+                },
+              },
+            ],
+          },
+        ];
+      }
+    }
+    return [{ type: 'paragraph', content: inline }];
+  }
+
+  if (tag === 'PRE') {
+    const codeEl = el.querySelector('code');
+    const langClass = codeEl?.className.match(/language-([a-zA-Z0-9_+#.-]+)/i);
+    const language =
+      el.getAttribute('data-language') ||
+      codeEl?.getAttribute('data-language') ||
+      langClass?.[1] ||
+      undefined;
+    const rawCode = (codeEl ? codeEl.textContent : el.textContent) || '';
+    return [
+      {
+        type: 'codeBlock',
+        ...(language ? { attrs: { language: language.toLowerCase() } } : {}),
+        content: rawCode.length > 0 ? [{ type: 'text', text: rawCode }] : [],
+      },
+    ];
+  }
+
+  if (tag === 'BLOCKQUOTE') {
+    const inner = parseHtmlChildrenToAdfBlocks(el, depth + 1);
+    return [
+      {
+        type: 'blockquote',
+        content: inner.length > 0 ? inner : [{ type: 'paragraph', content: [] }],
+      },
+    ];
+  }
+
+  if (tag === 'UL' || tag === 'OL') {
+    const liEls = Array.from(el.children).filter(
+      (c) => c.tagName.toUpperCase() === 'LI'
+    ) as HTMLElement[];
+
+    if (
+      tag === 'UL' &&
+      (nodeTypeAttr === 'actionList' ||
+        liEls.some((li) => Boolean(li.querySelector('input[type="checkbox"]'))))
+    ) {
+      const items: AdfTaskItemNode[] = liEls.map((li) => {
+        const cb = li.querySelector('input[type="checkbox"]') as
+          | HTMLInputElement
+          | null;
+        const stateAttr = li.getAttribute('data-task-state');
+        const isDone =
+          stateAttr === 'DONE' || Boolean(cb && cb.checked);
+        return {
+          type: 'taskItem',
+          attrs: {
+            localId:
+              li.getAttribute('data-task-local-id') || createAdfLocalId('task'),
+            state: isDone ? 'DONE' : 'TODO',
+          },
+          content: parseEditorDomToAdfInline(li),
+        };
+      });
+      if (items.length > 0) {
+        return [
+          {
+            type: 'taskList',
+            attrs: { localId: createAdfLocalId('tasklist') },
+            content: items,
+          },
+        ];
+      }
+    }
+
+    if (tag === 'UL' && nodeTypeAttr === 'decisionList') {
+      const items: AdfDecisionItemNode[] = liEls.map((li) => {
+        const stateAttr = li.getAttribute('data-decision-state');
+        const rawInline = parseEditorDomToAdfInline(li);
+        if (
+          rawInline.length > 0 &&
+          rawInline[0].type === 'text' &&
+          rawInline[0].text.startsWith('<> ')
+        ) {
+          rawInline[0] = {
+            ...rawInline[0],
+            text: rawInline[0].text.slice(3),
+          };
+        }
+        return {
+          type: 'decisionItem',
+          attrs: {
+            localId:
+              li.getAttribute('data-decision-local-id') ||
+              createAdfLocalId('dec'),
+            state: stateAttr === 'UNDECIDED' ? 'UNDECIDED' : 'DECIDED',
+          },
+          content: normalizeInlineNodes(rawInline),
+        };
+      });
+      if (items.length > 0) {
+        return [
+          {
+            type: 'decisionList',
+            attrs: { localId: createAdfLocalId('declist') },
+            content: items,
+          },
+        ];
+      }
+    }
+
+    const listItems = liEls.map((li) => parseListItemElement(li, depth));
+    if (listItems.length === 0) return [];
+    if (tag === 'OL') {
+      const rawStart = Number(el.getAttribute('start'));
+      return [
+        {
+          type: 'orderedList',
+          ...(Number.isInteger(rawStart) && rawStart > 1
+            ? { attrs: { order: rawStart } }
+            : {}),
+          content: listItems,
+        },
+      ];
+    }
+    return [{ type: 'bulletList', content: listItems }];
+  }
+
+  if (tag === 'TABLE') {
+    const trEls = Array.from(el.querySelectorAll('tr')).filter(
+      (tr) => tr.closest('table') === el
+    );
+    const rows: AdfTableRowNode[] = [];
+    for (const tr of trEls) {
+      const cellEls = Array.from(tr.children).filter((c) => {
+        const t = c.tagName.toUpperCase();
+        return t === 'TH' || t === 'TD';
+      }) as HTMLElement[];
+      if (cellEls.length === 0) continue;
+      const cells: AdfTableCellNode[] = cellEls.map((cellEl) => {
+        const isHeader = cellEl.tagName.toUpperCase() === 'TH';
+        const inner = parseHtmlChildrenToAdfBlocks(cellEl, depth + 1).map((b) =>
+          b.type === 'expand' ? { ...b, type: 'nestedExpand' as const } : b
+        );
+        const bg =
+          normalizeColorValue(cellEl.getAttribute('data-cell-background')) ||
+          normalizeColorValue(cellEl.style?.backgroundColor);
+        const cell: AdfTableCellNode = {
+          type: isHeader ? 'tableHeader' : 'tableCell',
+          content:
+            inner.length > 0 ? inner : [{ type: 'paragraph', content: [] }],
+        };
+        if (bg) {
+          cell.attrs = { background: bg };
+        }
+        return cell;
+      });
+      rows.push({ type: 'tableRow', content: cells });
+    }
+    if (rows.length > 0) {
+      return [
+        {
+          type: 'table',
+          attrs: {
+            isNumberColumnEnabled:
+              el.getAttribute('data-number-column') === 'true',
+            layout: 'default',
+          },
+          content: rows,
+        },
+      ];
+    }
+    return [];
+  }
+
+  if (tag === 'IMG') {
+    const src = el.getAttribute('src') || '';
+    if (isSafeAdfMediaUrl(src)) {
+      return [
+        {
+          type: 'mediaSingle',
+          attrs: { layout: 'center' },
+          content: [
+            {
+              type: 'media',
+              attrs: {
+                type: 'external',
+                url: src,
+                alt: el.getAttribute('alt') || 'Image',
+              },
+            },
+          ],
+        },
+      ];
+    }
+    return [];
+  }
+
+  return parseHtmlChildrenToAdfBlocks(el, depth + 1);
+}
+
+function parseHtmlChildrenToAdfBlocks(
+  container: HTMLElement,
+  depth = 0
+): AdfBlockNode[] {
+  if (depth > 16) return [];
+  const blocks: AdfBlockNode[] = [];
+  let inlineBuffer = document.createElement('div');
+
+  const flushInline = () => {
+    if (inlineBuffer.childNodes.length === 0) return;
+    const inline = parseEditorDomToAdfInline(inlineBuffer);
+    inlineBuffer = document.createElement('div');
+    if (inline.length > 0) {
+      blocks.push({ type: 'paragraph', content: inline });
+    }
+  };
+
+  for (const child of Array.from(container.childNodes)) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      if ((child.textContent || '').replace(/\u200B/g, '').trim() !== '' || inlineBuffer.childNodes.length > 0) {
+        inlineBuffer.appendChild(child.cloneNode(true));
+      }
+      continue;
+    }
+    if (child.nodeType !== Node.ELEMENT_NODE) continue;
+    const childEl = child as HTMLElement;
+    const tag = childEl.tagName.toUpperCase();
+    if (SKIPPED_PASTE_TAGS.has(tag)) continue;
+
+    if (isHtmlBlockElement(childEl)) {
+      flushInline();
+      blocks.push(...parseHtmlElementToAdfBlocks(childEl, depth + 1));
+    } else {
+      inlineBuffer.appendChild(childEl.cloneNode(true));
+    }
+  }
+  flushInline();
+  return blocks;
+}
+
+function hasMultiBlockOrMarkdownStructure(plain: string): boolean {
+  if (/\n\s*\n/.test(plain)) return true;
+  const blockPattern =
+    /^(?:#{1,6}\s+\S|\s*(?:[-*•]|\d+\.)\s+\S|\s*(?:[-*•]\s+)?\[[ xX]?\]\s+|\s*>\s?\S|\s*`{3,}|\s*(?:[-*_]){3,}\s*$|\s*(?:[-*]\s+)?<>\s+\S|\s*<details>\s*$)/m;
+  if (blockPattern.test(plain)) return true;
+  const lines = plain.split('\n');
+  for (let i = 0; i < lines.length - 1; i++) {
+    if (
+      lines[i].includes('|') &&
+      /^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$/.test(lines[i + 1])
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Safely parses clipboard `text/html` (via an inert detached `DOMParser`) or
+ * multi-block Markdown `text/plain` into sanitized `AdfBlockNode[]` so multi-block
+ * pastes reconstruct headings, paragraphs, lists, tasks, code blocks, panels,
+ * tables, and blockquotes cleanly inside the Jira ADF editor.
+ */
+export function parseClipboardToAdfBlocks(
+  htmlData: string,
+  plainText: string
+): AdfBlockNode[] {
+  const safeHtml =
+    htmlData && htmlData.length > MAX_CLIPBOARD_CHARS
+      ? htmlData.slice(0, MAX_CLIPBOARD_CHARS)
+      : htmlData;
+  const safePlain =
+    plainText && plainText.length > MAX_CLIPBOARD_CHARS
+      ? plainText.slice(0, MAX_CLIPBOARD_CHARS)
+      : plainText;
+
+  if (safeHtml && safeHtml.trim() && typeof DOMParser !== 'undefined') {
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(safeHtml, 'text/html');
+      if (doc && doc.body) {
+        const rawBlocks = parseHtmlChildrenToAdfBlocks(doc.body, 0);
+        const normalized = rawBlocks
+          .map((b) => normalizeAdfBlockNode(b))
+          .filter((b): b is AdfBlockNode => b !== null);
+        const nonEmpty =
+          normalized.length > 1
+            ? normalized.filter(
+                (b) =>
+                  b.type !== 'paragraph' ||
+                  (Array.isArray(b.content) && b.content.length > 0)
+              )
+            : normalized;
+        if (nonEmpty.length > 0) {
+          return nonEmpty;
+        }
+      }
+    } catch {
+      // Fall back to plainText below
+    }
+  }
+
+  if (!safePlain || !safePlain.trim()) return [];
+  const normalizedPlain = safePlain.replace(/\r\n/g, '\n');
+
+  if (hasMultiBlockOrMarkdownStructure(normalizedPlain)) {
+    const mdDoc = markdownToAdf(normalizedPlain);
+    const normalized = mdDoc.content
+      .map((b) => normalizeAdfBlockNode(b))
+      .filter((b): b is AdfBlockNode => b !== null);
+    if (normalized.length > 0) {
+      return normalized;
+    }
+  }
+
+  const inline = parseClipboardToAdfInline('', safePlain);
+  if (inline.length === 0) return [];
+  return [{ type: 'paragraph', content: inline }];
 }
 
 function getSubtreeInlineLength(node: Node): number {

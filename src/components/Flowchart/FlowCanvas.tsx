@@ -1002,6 +1002,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
   const shapePaletteToggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const shapePalettePopoverRef = useRef<HTMLDivElement | null>(null);
   const shapePaletteSearchRef = useRef<HTMLInputElement | null>(null);
+  const studioShapeSearchRef = useRef<HTMLInputElement | null>(null);
+  const nodeSearchInputRef = useRef<HTMLInputElement | null>(null);
   const cancelDeleteDiagramBtnRef = useRef<HTMLButtonElement | null>(null);
   const edgeLabelInputRef = useRef<HTMLInputElement | null>(null);
   const edgeReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -3937,6 +3939,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     setSelectedNodeId(null);
     setSelectedNodeIds([]);
     setEditingEdgeIdx(null);
+    setLiveStatusAnnouncement('');
     onNotify('Cleared Flowchart Canvas', 'check', 'Ready for a new diagram', {
       variant: 'info',
       undoLabel: 'Undo',
@@ -4016,7 +4019,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       ? `Selected "${sourceNode.text}". Click destination node (${activeOpPreview}) or Esc to cancel.`
       : `Click source node first, then destination node (${activeOpPreview}, Esc to cancel).`
     : liveStatusAnnouncement ||
-      "Click '+' on any node or press Alt+Enter to quick-branch • Drag ports to connect";
+      (effectiveNodes.length === 0
+        ? 'Canvas empty — add a shape from the toolbar or restore the demo.'
+        : "Click '+' on any node or press Alt+Enter to quick-branch • Drag ports to connect");
 
   const subgraphBoundsList = useMemo(
     () =>
@@ -4483,7 +4488,10 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     onClick={() => handleSelectDiagram(d.id)}
                     className="min-w-0 flex-1 text-left rounded px-0.5 cursor-pointer after:content-[''] after:absolute after:inset-0"
                   >
-                    <div className="text-[11px] font-medium truncate max-w-[140px]">
+                    <div
+                      title={d.title}
+                      className="text-[11px] font-medium truncate max-w-[140px]"
+                    >
                       {d.title}
                     </div>
                     <div className="text-[10px] font-mono text-slate-400">
@@ -4693,6 +4701,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             id="flow-status-msg"
             role="status"
             aria-live="polite"
+            title={statusMessage}
             className="truncate cq-flow-status"
           >
             {statusMessage}
@@ -4709,39 +4718,70 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           )}
         </div>
         <div className="flex items-center gap-1.5 flex-wrap">
-          <div className="relative flex items-center">
-            <Search
-              className="w-3 h-3 text-indigo-300/70 absolute left-2 pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              id="flow-node-search-input"
-              data-testid="flow-search-nodes-input"
-              type="text"
-              aria-label="Find node on canvas"
-              value={nodeSearchQuery}
-              onChange={(e) => {
-                setNodeSearchQuery(e.target.value);
-                setNodeSearchFocusIdx(0);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleFocusNextSearchMatch();
-                } else if (e.key === 'Escape') {
-                  setNodeSearchQuery('');
-                }
-              }}
-              placeholder="Find node (Ctrl+F)..."
-              className="min-h-[24px] w-32 sm:w-40 bg-slate-900/90 border border-slate-500/80 focus:border-cyan-400 rounded-md pl-6 pr-6 py-0.5 text-[11px] text-white placeholder-slate-400 focus:outline-none"
-            />
+          <div className="flex items-center gap-1.5">
+            <div className="relative flex items-center">
+              <Search
+                className="w-3 h-3 text-indigo-300/70 absolute left-2 pointer-events-none"
+                aria-hidden="true"
+              />
+              <input
+                ref={nodeSearchInputRef}
+                id="flow-node-search-input"
+                data-testid="flow-search-nodes-input"
+                type="text"
+                aria-label="Find node on canvas"
+                value={nodeSearchQuery}
+                onChange={(e) => {
+                  setNodeSearchQuery(e.target.value);
+                  setNodeSearchFocusIdx(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleFocusNextSearchMatch();
+                  } else if (e.key === 'Escape') {
+                    setNodeSearchQuery('');
+                  }
+                }}
+                placeholder="Find node (Ctrl+F)..."
+                className="min-h-[24px] w-32 sm:w-40 bg-slate-900/90 border border-slate-500/80 focus:border-cyan-400 rounded-md pl-6 pr-7 py-0.5 text-[11px] text-white placeholder-slate-400 focus:outline-none"
+              />
+              {nodeSearchQuery && (
+                <button
+                  type="button"
+                  data-testid="flow-node-search-clear-btn"
+                  aria-label="Clear node search"
+                  title="Clear node search"
+                  onClick={() => {
+                    setNodeSearchQuery('');
+                    setNodeSearchFocusIdx(0);
+                    nodeSearchInputRef.current?.focus();
+                  }}
+                  className="absolute right-0.5 top-1/2 -translate-y-1/2 min-w-[24px] min-h-[24px] w-6 h-6 flex items-center justify-center rounded text-slate-400 hover:text-white transition"
+                >
+                  <X className="w-3 h-3" aria-hidden="true" />
+                </button>
+              )}
+            </div>
             {nodeSearchQuery && (
-              <div className="flex items-center gap-1.5 ml-1">
+              <div className="flex items-center gap-1.5">
                 <span
                   data-testid="flow-search-match-count"
-                  className="px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-[10px] font-mono text-cyan-200"
+                  role={matchedSearchNodeIds.length === 0 ? 'status' : undefined}
+                  aria-label={
+                    matchedSearchNodeIds.length === 0
+                      ? '0 matching nodes'
+                      : `${matchedSearchNodeIds.length} matching nodes`
+                  }
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
+                    matchedSearchNodeIds.length === 0
+                      ? 'bg-rose-500/20 border border-rose-400/40 text-rose-200'
+                      : 'bg-cyan-500/20 border border-cyan-400/40 text-cyan-200'
+                  }`}
                 >
-                  {matchedSearchNodeIds.length}
+                  {matchedSearchNodeIds.length === 0
+                    ? '0 matches'
+                    : matchedSearchNodeIds.length}
                 </span>
                 {matchedSearchNodeIds.length > 0 && (
                   <button
@@ -4945,6 +4985,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 </span>
               </div>
               <input
+                ref={studioShapeSearchRef}
                 type="text"
                 data-testid="studio-shape-search"
                 aria-label="Search flowchart shapes"
@@ -4974,29 +5015,55 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   </button>
                 ))}
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {filteredPaletteShapes.map((item) => (
+              {filteredPaletteShapes.length === 0 ? (
+                <div
+                  data-testid="studio-shape-empty-state"
+                  role="status"
+                  className="p-3 rounded-lg bg-slate-900/80 border border-slate-800 text-center space-y-2"
+                >
+                  <p className="text-[11px] text-slate-300 break-words">
+                    {shapeSearchQuery.trim()
+                      ? `No shapes match "${shapeSearchQuery.trim()}"`
+                      : 'No shapes in this category'}
+                  </p>
                   <button
-                    key={`studio-add-${item.type}`}
                     type="button"
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData(
-                        'application/x-sideflow-shape',
-                        item.type
-                      );
-                      e.dataTransfer.effectAllowed = 'copy';
+                    data-testid="studio-clear-shape-search-btn"
+                    onClick={() => {
+                      setShapeSearchQuery('');
+                      setShapeCategory('all');
+                      studioShapeSearchRef.current?.focus();
                     }}
-                    aria-label={`Studio: Add ${item.label}`}
-                    title={`${item.label} ${item.syntaxHint} • Click to add or Drag onto canvas`}
-                    onClick={() => handleAddNode(item.type)}
-                    className="px-2 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/50 text-slate-200 text-[11px] flex items-center gap-1.5 truncate transition cursor-grab active:cursor-grabbing"
+                    className="min-h-[24px] px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-medium transition"
                   >
-                    <MiniShapeIcon type={item.type} />
-                    <span className="truncate">{item.shortLabel}</span>
+                    Clear search
                   </button>
-                ))}
-              </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-1.5">
+                  {filteredPaletteShapes.map((item) => (
+                    <button
+                      key={`studio-add-${item.type}`}
+                      type="button"
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData(
+                          'application/x-sideflow-shape',
+                          item.type
+                        );
+                        e.dataTransfer.effectAllowed = 'copy';
+                      }}
+                      aria-label={`Studio: Add ${item.label}`}
+                      title={`${item.label} ${item.syntaxHint} • Click to add or Drag onto canvas`}
+                      onClick={() => handleAddNode(item.type)}
+                      className="px-2 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/50 text-slate-200 text-[11px] flex items-center gap-1.5 truncate transition cursor-grab active:cursor-grabbing"
+                    >
+                      <MiniShapeIcon type={item.type} />
+                      <span className="truncate">{item.shortLabel}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {selectedNode ? (
@@ -5364,38 +5431,64 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 ))}
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 overflow-y-auto pr-0.5 max-h-64">
-                {filteredPaletteShapes.map((item) => (
+              {filteredPaletteShapes.length === 0 ? (
+                <div
+                  data-testid="shape-palette-empty-state"
+                  role="status"
+                  className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 text-center space-y-2"
+                >
+                  <p className="text-xs text-slate-300 break-words">
+                    {shapeSearchQuery.trim()
+                      ? `No shapes match "${shapeSearchQuery.trim()}"`
+                      : 'No shapes in this category'}
+                  </p>
                   <button
-                    key={`palette-shape-${item.type}`}
                     type="button"
-                    data-testid={`palette-shape-${item.type}`}
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData(
-                        'application/x-sideflow-shape',
-                        item.type
-                      );
-                      e.dataTransfer.effectAllowed = 'copy';
-                    }}
+                    data-testid="clear-shape-search-btn"
                     onClick={() => {
-                      handleAddNode(item.type);
+                      setShapeSearchQuery('');
+                      setShapeCategory('all');
+                      shapePaletteSearchRef.current?.focus();
                     }}
-                    title={`${item.label} ${item.syntaxHint} • Click to spawn or Drag onto canvas / connector`}
-                    className="min-h-[34px] px-2 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/60 text-slate-100 text-[11px] flex items-center gap-2 transition cursor-grab active:cursor-grabbing group"
+                    className="min-h-[24px] px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition"
                   >
-                    <MiniShapeIcon type={item.type} />
-                    <div className="min-w-0 flex-1 text-left">
-                      <div className="font-medium truncate leading-tight">
-                        {item.shortLabel}
-                      </div>
-                      <div className="text-[9px] font-mono text-slate-400 truncate">
-                        {item.syntaxHint}
-                      </div>
-                    </div>
+                    Clear search
                   </button>
-                ))}
-              </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-1.5 overflow-y-auto pr-0.5 max-h-64">
+                  {filteredPaletteShapes.map((item) => (
+                    <button
+                      key={`palette-shape-${item.type}`}
+                      type="button"
+                      data-testid={`palette-shape-${item.type}`}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData(
+                          'application/x-sideflow-shape',
+                          item.type
+                        );
+                        e.dataTransfer.effectAllowed = 'copy';
+                      }}
+                      onClick={() => {
+                        handleAddNode(item.type);
+                      }}
+                      title={`${item.label} ${item.syntaxHint} • Click to spawn or Drag onto canvas / connector`}
+                      className="min-h-[34px] px-2 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/60 text-slate-100 text-[11px] flex items-center gap-2 transition cursor-grab active:cursor-grabbing group"
+                    >
+                      <MiniShapeIcon type={item.type} />
+                      <div className="min-w-0 flex-1 text-left">
+                        <div className="font-medium truncate leading-tight">
+                          {item.shortLabel}
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-400 truncate">
+                          {item.syntaxHint}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="text-[10px] text-slate-400 border-t border-slate-800/80 pt-1.5 flex items-center justify-between">
                 <span>Drag onto canvas or connector</span>
                 <span className="font-mono text-indigo-300">14 stencils</span>
@@ -5561,7 +5654,11 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 viewportHeight={viewportSize.height}
                 compact={layoutMode === 'compact' || viewportSize.height < 340}
                 dimmedForPopover={
-                  compartmentNodeId !== null || editingEdgeIdx !== null
+                  compartmentNodeId !== null ||
+                  editingEdgeIdx !== null ||
+                  (isShapePaletteOpen &&
+                    containerWidthPx > 0 &&
+                    containerWidthPx <= 480)
                 }
                 onPanToOffset={(nextOffset) => setPanOffset(nextOffset)}
                 onClose={() => {
@@ -6058,7 +6155,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                       {bounds.collapsed && (
                         <span
                           data-testid={`subgraph-collapsed-badge-${bounds.id}`}
-                          className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/30 text-[9px] font-mono text-indigo-200"
+                          className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/30 text-[10px] font-mono text-indigo-200"
                         >
                           {bounds.memberCount || 0} nodes
                         </span>
@@ -6625,6 +6722,15 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         closeOnTabOut={true}
                         closeOnOutsidePointerDown={true}
                         returnFocusRef={edgeReturnFocusRef}
+                        onEscape={() => {
+                          edgeToolbarCancelOnCloseRef.current = true;
+                          setEditingEdgeIdx(null);
+                          document
+                            .querySelector<HTMLElement>(
+                              `[data-testid="edge-label-pill-${idx}"]`
+                            )
+                            ?.focus();
+                        }}
                         onClose={() => {
                           if (edgeToolbarCancelOnCloseRef.current) {
                             setEditingEdgeIdx(null);
@@ -7010,7 +7116,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                       startEditingNode(node);
                     }}
                     onKeyDown={(e) => handleNodeKeyDown(e, node)}
-                    className={`pointer-events-auto absolute w-36 min-h-[52px] px-3 py-2 flex flex-col items-center justify-center text-center text-xs font-medium cursor-move select-none transition-transform group ${shapeClasses}`}
+                    className={`pointer-events-auto absolute min-w-[144px] max-w-[220px] min-h-[52px] px-3 py-2 flex flex-col items-center justify-center text-center text-xs font-medium cursor-move select-none transition-transform group ${shapeClasses}`}
                   >
                     {/* True Vector SVG Silhouette Layer */}
                     <NodeShapeSvg
@@ -7280,7 +7386,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         {node.members.map((member, mIdx) => (
                           <div
                             key={`${node.id}-m-${mIdx}`}
-                            className="truncate"
+                            className="break-words whitespace-normal"
                           >
                             {member}
                           </div>

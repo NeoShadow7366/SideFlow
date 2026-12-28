@@ -13,12 +13,14 @@ import {
   HelpCircle,
 } from 'lucide-react';
 import { PanelEdge, TabId } from '../types/sideflow';
+import { getPrimaryModLabel, isMacOsPlatform } from '../utils/lazyWithPreload';
 import { SideFlowIcon } from './SideFlowIcon';
 
 interface HeaderProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
   onPrefetchTab?: (tab: TabId) => void;
+  onPrefetchCommandPalette?: () => void;
   isPinned: boolean;
   onTogglePin: () => void;
   onClosePanel: () => void;
@@ -36,6 +38,7 @@ export const Header: React.FC<HeaderProps> = ({
   activeTab,
   onSelectTab,
   onPrefetchTab,
+  onPrefetchCommandPalette,
   isPinned,
   onTogglePin,
   onClosePanel,
@@ -48,6 +51,9 @@ export const Header: React.FC<HeaderProps> = ({
   isWideStudio = false,
   onToggleWideStudio,
 }) => {
+  const modLabel = getPrimaryModLabel();
+  const isMac = isMacOsPlatform();
+
   const navTabs: {
     id: TabId;
     label: string;
@@ -57,25 +63,25 @@ export const Header: React.FC<HeaderProps> = ({
     {
       id: 'drawers',
       label: 'Dock',
-      title: 'App Drawers (Ctrl+1)',
+      title: `App Drawers (${modLabel}+1)`,
       icon: <Grid className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
     },
     {
       id: 'flowchart',
       label: 'Flow',
-      title: 'Flowchart Scratchpad (Ctrl+2)',
+      title: `Flowchart Scratchpad (${modLabel}+2)`,
       icon: <GitBranch className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
     },
     {
       id: 'notes',
       label: 'Notes',
-      title: 'Voice & Quick Notes (Ctrl+3)',
+      title: `Voice & Quick Notes (${modLabel}+3)`,
       icon: <Mic className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
     },
     {
       id: 'settings',
       label: 'Config',
-      title: 'Shortcut & Tray Settings (Ctrl+4)',
+      title: `Shortcut & Tray Settings (${modLabel}+4)`,
       icon: <Sliders className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />,
     },
   ];
@@ -229,16 +235,18 @@ export const Header: React.FC<HeaderProps> = ({
           <button
             type="button"
             data-testid="open-command-palette-btn"
+            onPointerEnter={() => onPrefetchCommandPalette?.()}
+            onFocus={() => onPrefetchCommandPalette?.()}
             onClick={onOpenCommandPalette}
-            aria-label="Open Command Palette (Ctrl+K)"
+            aria-label={`Open Command Palette (${modLabel}+K)`}
             aria-haspopup="dialog"
-            aria-keyshortcuts="Control+K"
-            title="Search Apps, Flows, Notes & Commands (Ctrl+K)"
+            aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'}
+            title={`Search Apps, Flows, Notes & Commands (${modLabel}+K)`}
             className="cq-header-action-btn min-h-[28px] min-w-[28px] sm:min-h-[32px] sm:min-w-[32px] px-1.5 sm:px-2 rounded-xl flex items-center justify-center gap-1.5 bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-indigo-500/40 text-slate-300 hover:text-white transition"
           >
             <Search className="w-3.5 h-3.5 text-indigo-400 shrink-0" aria-hidden="true" />
             <kbd className="cq-header-cmdk font-mono text-[10px] text-slate-300 bg-slate-950/90 border border-slate-700/80 px-1.5 py-0.5 rounded-md">
-              Ctrl+K
+              {modLabel}+K
             </kbd>
           </button>
         )}

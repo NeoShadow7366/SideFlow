@@ -85,6 +85,7 @@ import {
 import {
   adfInlineToEditorHtml,
   getInlineSelectionOffsets,
+  parseClipboardToAdfBlocks,
   parseClipboardToAdfInline,
   parseEditorDomToAdfInline,
   setInlineSelectionOffsets,
@@ -302,6 +303,7 @@ interface RichInlineEditableProps {
       | { type: 'codeBlock'; language?: string }
   ) => void;
   onEnterSplit?: (before: AdfInlineNode[], after: AdfInlineNode[]) => void;
+  onPasteBlocks?: (blocks: AdfBlockNode[]) => void;
   onBackspaceAtStart?: () => void;
   onSlashTriggerChange: (
     payload: {
@@ -336,6 +338,7 @@ const RichInlineEditable: React.FC<RichInlineEditableProps> = ({
   onRegister,
   onAutoFormatTrigger,
   onEnterSplit,
+  onPasteBlocks,
   onBackspaceAtStart,
   onSlashTriggerChange,
   slashMenuOpenForThisTarget,
@@ -628,6 +631,19 @@ const RichInlineEditable: React.FC<RichInlineEditableProps> = ({
     e.preventDefault();
     const htmlData = e.clipboardData?.getData('text/html') || '';
     const plainText = e.clipboardData?.getData('text/plain') || '';
+
+    if (onPasteBlocks) {
+      const pastedBlocks = parseClipboardToAdfBlocks(htmlData, plainText);
+      const isMultiOrRichBlock =
+        pastedBlocks.length > 1 ||
+        (pastedBlocks.length === 1 && pastedBlocks[0].type !== 'paragraph');
+      if (isMultiOrRichBlock) {
+        onSlashTriggerChange(null);
+        onPasteBlocks(pastedBlocks);
+        return;
+      }
+    }
+
     const pastedNodes = parseClipboardToAdfInline(htmlData, plainText);
     if (pastedNodes.length === 0) return;
 
@@ -2112,6 +2128,101 @@ export const JiraAdfEditor = forwardRef<
       ? 'blockquote'
       : 'paragraph';
 
+  const handleCodeBlockKeyDown = (
+    e: React.KeyboardEvent<HTMLTextAreaElement>
+  ) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (!mod || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) {
+        onRedo?.();
+      } else {
+        onUndo?.();
+      }
+    } else if (k === 'y' && !e.shiftKey) {
+      e.preventDefault();
+      onRedo?.();
+    }
+  };
+
+  const buildSplicedBlocksForPaste = (
+    currentBlock: Extract<AdfBlockNode, { type: 'paragraph' | 'heading' }>,
+    targetId: string,
+    pastedBlocks: AdfBlockNode[]
+  ): {
+    spliced: AdfBlockNode[];
+    focusBlockOffset: number;
+    focusCharOffset: number;
+  } => {
+    const inlineLen = getInlineNodesLength(currentBlock.content);
+    const reg = registryRef.current.get(targetId);
+    const sel = reg?.getSelection() ?? { start: inlineLen, end: inlineLen };
+    const { before } = splitInlineNodesAtOffset(
+      currentBlock.content,
+      sel.start
+    );
+    const { after } = splitInlineNodesAtOffset(currentBlock.content, sel.end);
+    const hasBefore = getInlineNodesLength(before) > 0;
+    const hasAfter = getInlineNodesLength(after) > 0;
+
+    const spliced: AdfBlockNode[] = [];
+    if (hasBefore) {
+      const first = pastedBlocks[0];
+      if (
+        first &&
+        first.type === 'paragraph' &&
+        currentBlock.type === 'paragraph'
+      ) {
+        spliced.push({
+          ...currentBlock,
+          content: normalizeInlineNodes([
+            ...before,
+            ...(first.content || []),
+          ]),
+        });
+        spliced.push(...pastedBlocks.slice(1));
+      } else {
+        spliced.push({ ...currentBlock, content: before });
+        spliced.push(...pastedBlocks);
+      }
+    } else {
+      spliced.push(...pastedBlocks);
+    }
+
+    let focusBlockOffset = Math.max(0, spliced.length - 1);
+    let focusCharOffset = 0;
+    const lastBlock = spliced[spliced.length - 1];
+    if (hasAfter) {
+      if (
+        lastBlock &&
+        (lastBlock.type === 'paragraph' || lastBlock.type === 'heading')
+      ) {
+        const mergedLen = getInlineNodesLength(lastBlock.content);
+        spliced[spliced.length - 1] = {
+          ...lastBlock,
+          content: normalizeInlineNodes([
+            ...(lastBlock.content || []),
+            ...after,
+          ]),
+        };
+        focusCharOffset = mergedLen;
+      } else {
+        spliced.push({ type: 'paragraph', content: after });
+        focusBlockOffset = spliced.length - 1;
+        focusCharOffset = 0;
+      }
+    } else if (
+      lastBlock &&
+      (lastBlock.type === 'paragraph' || lastBlock.type === 'heading')
+    ) {
+      focusCharOffset = getInlineNodesLength(lastBlock.content);
+    }
+
+    return { spliced, focusBlockOffset, focusCharOffset };
+  };
+
   const renderNestedBlockList = (
     blocks: AdfBlockNode[],
     prefix: string,
@@ -2159,6 +2270,21 @@ export const JiraAdfEditor = forwardRef<
                     nextFocusTargetRef.current = {
                       targetId: `${prefix}-${sIdx + 1}`,
                       offset: 0,
+                    };
+                    onChangeBlocks(updated);
+                  }}
+                  onPasteBlocks={(pastedBlocks) => {
+                    const { spliced, focusBlockOffset, focusCharOffset } =
+                      buildSplicedBlocksForPaste(
+                        subBlock,
+                        subTargetId,
+                        pastedBlocks
+                      );
+                    const updated = [...blocks];
+                    updated.splice(sIdx, 1, ...spliced);
+                    nextFocusTargetRef.current = {
+                      targetId: `${prefix}-${sIdx + focusBlockOffset}`,
+                      offset: focusCharOffset,
                     };
                     onChangeBlocks(updated);
                   }}
@@ -2367,6 +2493,7 @@ export const JiraAdfEditor = forwardRef<
                 aria-label="Nested code snippet"
                 spellCheck={false}
                 value={nestedCode}
+                onKeyDown={handleCodeBlockKeyDown}
                 onChange={(e) => {
                   const updated = [...blocks];
                   updated[sIdx] = {
@@ -2583,6 +2710,15 @@ export const JiraAdfEditor = forwardRef<
                   { ...block, content: before },
                   { type: 'paragraph', content: after },
                 ]);
+              }}
+              onPasteBlocks={(pastedBlocks) => {
+                const { spliced, focusBlockOffset, focusCharOffset } =
+                  buildSplicedBlocksForPaste(block, baseTargetId, pastedBlocks);
+                nextFocusTargetRef.current = {
+                  targetId: `b-${idx + focusBlockOffset}`,
+                  offset: focusCharOffset,
+                };
+                updateBlockAtTopIndex(idx, spliced);
               }}
               onBackspaceAtStart={() => {
                 if (isHeading) {
@@ -3861,6 +3997,7 @@ export const JiraAdfEditor = forwardRef<
               spellCheck={false}
               value={rawCode}
               onFocus={() => setActiveTopLevelIndex(idx)}
+              onKeyDown={handleCodeBlockKeyDown}
               onChange={(e) => {
                 const val = e.target.value;
                 updateBlockAtTopIndex(idx, {

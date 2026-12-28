@@ -2,8 +2,6 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Mic,
   Clock,
-  Copy,
-  Download,
   Cpu,
   SlidersHorizontal,
   Zap,
@@ -83,8 +81,6 @@ export interface LiveInterimPayload {
 interface VoiceBarProps {
   onTranscript: (text: string, meta?: TranscriptCommitMeta) => void;
   onInsertTimestamp: () => void;
-  onCopyNote?: () => void;
-  onExportNote?: () => void;
   isPanelOpen?: boolean;
   isActiveTab?: boolean;
   promptContext?: string;
@@ -212,8 +208,6 @@ interface SttErrorBannerState {
 export const VoiceBar: React.FC<VoiceBarProps> = ({
   onTranscript,
   onInsertTimestamp,
-  onCopyNote,
-  onExportNote,
   isPanelOpen = true,
   isActiveTab = true,
   promptContext = '',
@@ -2077,6 +2071,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
 
   return (
     <div className="rounded-2xl bg-slate-950/80 border border-slate-800 p-2.5 space-y-2">
+      <h2 className="sr-only">Voice Dictation Controls</h2>
       {/* Row 1: Mic Trigger + Engine/Latency Status + Dialogue / Instant Mode & Quick Controls */}
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
         <div className="flex items-center gap-2 min-w-[155px] flex-1">
@@ -2244,30 +2239,6 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
             <Clock className="w-3.5 h-3.5" aria-hidden="true" />
             <span className="cq-show-440">Time</span>
           </button>
-
-          {onExportNote && (
-            <button
-              type="button"
-              onClick={onExportNote}
-              aria-label="Export Note"
-              title="Download Note as Markdown (.md)"
-              className="min-h-[28px] min-w-[28px] px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
-            >
-              <Download className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          )}
-          {onCopyNote && (
-            <button
-              type="button"
-              onClick={onCopyNote}
-              aria-label="Copy Note"
-              title="Copy Note"
-              className="min-h-[28px] min-w-[28px] px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 flex items-center gap-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
-            >
-              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="cq-show-440">Copy</span>
-            </button>
-          )}
         </div>
       </div>
 

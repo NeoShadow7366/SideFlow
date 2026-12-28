@@ -897,7 +897,10 @@ function updateTrayMenu(): void {
       click: () => navigateToTabFromMain('settings'),
     },
     {
-      label: 'Command Palette (Ctrl+K)',
+      label:
+        process.platform === 'darwin'
+          ? 'Command Palette (Cmd+K)'
+          : 'Command Palette (Ctrl+K)',
       click: () => triggerMainOverlayFromTray('open-command-palette'),
     },
     {
@@ -3564,9 +3567,8 @@ app.whenReady().then(() => {
         typeof restored.sideflow_panel_width_percent === 'number' &&
         Number.isFinite(restored.sideflow_panel_width_percent)
       ) {
-        currentPanelWidthPercent = Math.max(
-          20,
-          Math.min(85, Math.round(restored.sideflow_panel_width_percent))
+        currentPanelWidthPercent = clampPanelWidthPercent(
+          restored.sideflow_panel_width_percent
         );
       }
       if (

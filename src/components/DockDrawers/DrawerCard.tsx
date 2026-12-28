@@ -290,13 +290,13 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
             <span className="text-xs font-semibold text-white truncate">
               {drawer.title}
             </span>
-            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono shrink-0">
+            <span className="text-xs px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono shrink-0">
               {filteredApps.length}
             </span>
             {drawer.folderPath && (
               <span
                 title={`ObjectDock Folder-View synced to: ${drawer.folderPath}`}
-                className="cq-show-440 text-[10px] px-1.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono max-w-[130px]"
+                className="cq-show-440 text-xs px-1.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-mono max-w-[140px]"
               >
                 <span className="truncate">Folder: {drawer.folderPath}</span>
               </span>
@@ -312,7 +312,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
               onClick={() => onLaunchAll(drawer.id, filteredApps)}
               aria-label={`Launch all apps in ${drawer.title}`}
               title={`Launch all ${filteredApps.length} apps in "${drawer.title}"`}
-              className="min-w-[28px] min-h-[28px] sf-coarse-target px-2 py-0.5 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-500/40 text-[10px] text-indigo-200 hover:text-white flex items-center justify-center gap-1 transition"
+              className="min-w-[28px] min-h-[28px] sf-coarse-target px-2 py-0.5 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-500/40 text-xs text-indigo-200 hover:text-white flex items-center justify-center gap-1 transition"
             >
               <Play className="w-2.5 h-2.5 fill-current" aria-hidden="true" />
               <span className="cq-show-440">Launch All</span>
@@ -323,7 +323,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
             onClick={() => onBrowseFiles(drawer.id)}
             aria-label={`Add files to ${drawer.title}`}
             title="Browse & Add Local Files or Shortcuts to this Drawer"
-            className="min-w-[28px] min-h-[28px] sf-coarse-target px-2 py-0.5 rounded-lg bg-slate-800/90 hover:bg-indigo-600/30 border border-slate-500/80 hover:border-indigo-500/40 text-[10px] text-slate-200 hover:text-indigo-200 flex items-center justify-center gap-1 transition"
+            className="min-w-[28px] min-h-[28px] sf-coarse-target px-2 py-0.5 rounded-lg bg-slate-800/90 hover:bg-indigo-600/30 border border-slate-500/80 hover:border-indigo-500/40 text-xs text-slate-200 hover:text-indigo-200 flex items-center justify-center gap-1 transition"
           >
             <Plus className="w-3 h-3" aria-hidden="true" />
             <span className="cq-show-440">Add</span>
@@ -337,7 +337,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
                 onClick={() => onSyncFolder(drawer.id)}
                 aria-label={`Sync folder for ${drawer.title}`}
                 title={`Refresh Live Folder (${drawer.folderPath})`}
-                className="min-w-[28px] min-h-[28px] sf-coarse-target px-2 py-0.5 rounded-lg bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-500/30 text-[10px] text-emerald-300 flex items-center justify-center gap-1 transition"
+                className="min-w-[28px] min-h-[28px] sf-coarse-target px-2 py-0.5 rounded-lg bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-500/30 text-xs text-emerald-300 flex items-center justify-center gap-1 transition"
               >
                 <FolderSync className="w-3 h-3" aria-hidden="true" />
                 <span className="cq-show-440">Sync</span>
@@ -349,7 +349,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
                 onClick={cycleSortMode}
                 aria-label={`Sort ${drawer.title} drawer`}
                 title={`Sort order: ${currentSort.toUpperCase()} (Click to cycle Manual / Name / Type)`}
-                className={`min-w-[28px] min-h-[28px] sf-coarse-target px-2 py-0.5 rounded-lg border text-[10px] flex items-center justify-center gap-1 transition ${
+                className={`min-w-[28px] min-h-[28px] sf-coarse-target px-2 py-0.5 rounded-lg border text-xs flex items-center justify-center gap-1 transition ${
                   currentSort !== 'manual'
                     ? 'bg-indigo-600/25 border-indigo-500/40 text-indigo-200'
                     : 'bg-slate-800/90 border-slate-500/80 text-slate-300 hover:text-indigo-200'
@@ -550,7 +550,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
                 type="button"
                 data-testid={`drawer-folder-retry-${drawer.id}`}
                 onClick={() => onSyncFolder(drawer.id)}
-                className="min-h-[24px] px-2 py-0.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-[11px] font-medium text-white transition"
+                className="min-h-[24px] px-2 py-0.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-xs font-medium text-white transition"
               >
                 Retry
               </button>
@@ -559,7 +559,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
               type="button"
               data-testid={`drawer-folder-browse-${drawer.id}`}
               onClick={() => onBrowseFiles(drawer.id)}
-              className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-[11px] text-slate-200 transition"
+              className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-xs text-slate-200 transition"
             >
               Browse
             </button>
@@ -569,7 +569,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
                 data-testid={`drawer-folder-dismiss-${drawer.id}`}
                 aria-label={`Dismiss folder error for ${drawer.title}`}
                 onClick={() => onClearFolderError(drawer.id)}
-                className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 hover:text-white transition"
+                className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 hover:text-white transition"
               >
                 Dismiss
               </button>
@@ -631,7 +631,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
               <p className="text-xs font-medium text-slate-300">
                 Drag &amp; drop local apps, shortcuts, or files here
               </p>
-              <p className="text-[11px] text-slate-400 mt-0.5">
+              <p className="text-xs text-slate-400 mt-0.5">
                 Or click to browse your computer
               </p>
             </button>

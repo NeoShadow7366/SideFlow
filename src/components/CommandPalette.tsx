@@ -38,6 +38,7 @@ import { defaultFlowData } from '../utils/defaults';
 import { readSharedStorage } from '../hooks/useLocalStorage';
 import { extractFilenameFromPath, sortDrawerApps } from '../utils/fileMeta';
 import { getMermaidTemplatePreset } from '../utils/mermaid';
+import { getPrimaryModLabel } from '../utils/lazyWithPreload';
 import { DynamicIcon } from './DynamicIcon';
 import { Modal } from './Modal';
 
@@ -353,6 +354,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listboxRef = useRef<HTMLDivElement | null>(null);
   const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
+  const wasPointerFilterClickRef = useRef(false);
+  const filterBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const modLabel = getPrimaryModLabel();
 
   useEffect(() => {
     if (isOpen) {
@@ -524,7 +528,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         subtitle: 'Browse application drawers and live system telemetry',
         keywords: 'tab dock drawers apps launcher home',
         badge: activeTab === 'drawers' ? 'Current' : undefined,
-        shortcutHint: 'Ctrl+1',
+        shortcutHint: `${modLabel}+1`,
         accent: 'indigo',
         renderIcon: () => <Grid className="w-4 h-4" aria-hidden="true" />,
         onSelect: () => {
@@ -539,7 +543,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         subtitle: 'Visual Mermaid diagram editor, minimap, and PNG/SVG export',
         keywords: 'tab flow flowchart mermaid diagram canvas',
         badge: activeTab === 'flowchart' ? 'Current' : undefined,
-        shortcutHint: 'Ctrl+2',
+        shortcutHint: `${modLabel}+2`,
         accent: 'cyan',
         renderIcon: () => <GitBranch className="w-4 h-4" aria-hidden="true" />,
         onSelect: () => {
@@ -554,7 +558,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         subtitle: 'Markdown scratchpad with offline Whisper & Web Speech dictation',
         keywords: 'tab notes voice dictation markdown whisper',
         badge: activeTab === 'notes' ? 'Current' : undefined,
-        shortcutHint: 'Ctrl+3',
+        shortcutHint: `${modLabel}+3`,
         accent: 'amber',
         renderIcon: () => <FileText className="w-4 h-4" aria-hidden="true" />,
         onSelect: () => {
@@ -569,7 +573,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         subtitle: 'Configure global hotkeys, multi-monitor rules, and backups',
         keywords: 'tab config settings preferences hotkey monitor backup',
         badge: activeTab === 'settings' ? 'Current' : undefined,
-        shortcutHint: 'Ctrl+4',
+        shortcutHint: `${modLabel}+4`,
         accent: 'purple',
         renderIcon: () => <Sliders className="w-4 h-4" aria-hidden="true" />,
         onSelect: () => {
@@ -703,7 +707,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   ? 'Resume Clipboard Capture'
                   : 'Pause Clipboard Capture',
               subtitle: !clipboardSettings?.enabled
-                ? 'Opt in to capture recent copied snippets & pinned items in Ctrl+K'
+                ? `Opt in to capture recent copied snippets & pinned items in ${modLabel}+K`
                 : 'Pause or resume local clipboard capture without clearing pinned snippets',
               keywords:
                 'clipboard history snippets copy paste pause resume enable',
@@ -806,6 +810,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onCopyClipboardEntry,
     onToggleClipboardMonitorEnabled,
     onToggleClipboardMonitorPaused,
+    modLabel,
   ]);
 
   const showClipboardTab = Boolean(
@@ -1053,22 +1058,59 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               e.currentTarget.scrollLeft += e.deltaY;
             }
           }}
-          className="px-4 py-2 border-b border-slate-800/80 bg-slate-900/80 flex items-center gap-1.5 overflow-x-auto"
+          className="px-4 py-2.5 scroll-px-4 border-b border-slate-800/80 bg-slate-900/80 flex items-center gap-1.5 overflow-x-auto"
         >
-          {filterTabs.map((tab) => {
+          {filterTabs.map((tab, tabIdx) => {
             const isSelected = category === tab.id;
             const count = categoryCounts[tab.id];
             return (
               <button
                 key={tab.id}
+                ref={(el) => {
+                  filterBtnRefs.current[tabIdx] = el;
+                }}
                 type="button"
                 data-testid={`cmd-filter-${tab.id}`}
                 aria-label={`${tab.label} (${count})`}
                 aria-pressed={isSelected}
-                onClick={() => {
+                onPointerDown={() => {
+                  wasPointerFilterClickRef.current = true;
+                }}
+                onMouseDown={() => {
+                  wasPointerFilterClickRef.current = true;
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    wasPointerFilterClickRef.current = false;
+                    return;
+                  }
+                  if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    filterBtnRefs.current[
+                      (tabIdx + 1) % filterTabs.length
+                    ]?.focus();
+                  } else if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    filterBtnRefs.current[
+                      (tabIdx - 1 + filterTabs.length) % filterTabs.length
+                    ]?.focus();
+                  } else if (e.key === 'Home') {
+                    e.preventDefault();
+                    filterBtnRefs.current[0]?.focus();
+                  } else if (e.key === 'End') {
+                    e.preventDefault();
+                    filterBtnRefs.current[filterTabs.length - 1]?.focus();
+                  }
+                }}
+                onClick={(e) => {
                   setCategory(tab.id);
                   setActiveIndex(0);
-                  inputRef.current?.focus();
+                  const isPointerActivation =
+                    wasPointerFilterClickRef.current || e.detail > 0;
+                  wasPointerFilterClickRef.current = false;
+                  if (isPointerActivation) {
+                    inputRef.current?.focus();
+                  }
                 }}
                 className={`min-h-[26px] px-2.5 py-1 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 transition shrink-0 ${
                   isSelected
@@ -1164,11 +1206,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     const isActive = flatIndex === safeActiveIndex;
                     const accentStyle =
                       ACCENT_ICON_BADGE[item.accent || 'indigo'];
+                    const clipboardShortcutHint = item.clipboardEntry
+                      ? `, ${modLabel}+P to pin, ${modLabel}+S to save as note`
+                      : '';
                     const optionAriaLabel = `${item.title}${
                       item.badge ? `, ${item.badge}` : ''
                     } — ${item.subtitle}${
                       item.shortcutHint ? ` (${item.shortcutHint})` : ''
-                    }`;
+                    }${clipboardShortcutHint}`;
                     return (
                       <div
                         key={item.id}
@@ -1272,7 +1317,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 <button
                   type="button"
                   data-testid="cmd-clipboard-pin-btn"
-                  title="Pin or unpin snippet (Ctrl+P)"
+                  title={`Pin or unpin snippet (${modLabel}+P)`}
                   onClick={() => {
                     onTogglePinClipboardEntry(activeItem.clipboardEntry!.id);
                     inputRef.current?.focus();
@@ -1293,7 +1338,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 <button
                   type="button"
                   data-testid="cmd-clipboard-save-note-btn"
-                  title="Save snippet as Scratchpad Note (Ctrl+S)"
+                  title={`Save snippet as Scratchpad Note (${modLabel}+S)`}
                   onClick={() => {
                     onClose();
                     onSaveClipboardEntryAsNote(activeItem.clipboardEntry!);
@@ -1343,7 +1388,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             </div>
           )}
           <span className="hidden sm:inline font-mono text-slate-300">
-            Ctrl+K Palette
+            {modLabel}+K Palette
           </span>
         </div>
       </div>

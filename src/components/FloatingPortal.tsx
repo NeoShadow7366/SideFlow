@@ -55,6 +55,7 @@ export interface FloatingPortalProps {
   offsetPx?: number;
   viewportPaddingPx?: number;
   onClose?: () => void;
+  onEscape?: () => void;
   closeOnEscape?: boolean;
   returnFocusRef?: React.RefObject<HTMLElement | null>;
   initialFocusRef?: React.RefObject<HTMLElement | null>;
@@ -148,6 +149,7 @@ export const FloatingPortal = forwardRef<HTMLDivElement, FloatingPortalProps>(
       offsetPx = 6,
       viewportPaddingPx = 8,
       onClose,
+      onEscape,
       closeOnEscape = true,
       returnFocusRef,
       initialFocusRef,
@@ -176,6 +178,8 @@ export const FloatingPortal = forwardRef<HTMLDivElement, FloatingPortalProps>(
 
     const onCloseRef = useRef(onClose);
     onCloseRef.current = onClose;
+    const onEscapeRef = useRef(onEscape);
+    onEscapeRef.current = onEscape;
     const returnFocusHolderRef = useRef(returnFocusRef);
     returnFocusHolderRef.current = returnFocusRef;
     const initialFocusHolderRef = useRef(initialFocusRef);
@@ -319,7 +323,9 @@ export const FloatingPortal = forwardRef<HTMLDivElement, FloatingPortalProps>(
 
     useEffect(() => {
       if (!isOpen) return;
-      const needsEscape = Boolean(closeOnEscape && onCloseRef.current);
+      const needsEscape = Boolean(
+        closeOnEscape && (onEscapeRef.current || onCloseRef.current)
+      );
       const needsTab = Boolean(
         trapFocus || (closeOnTabOut && onCloseRef.current)
       );
@@ -327,9 +333,12 @@ export const FloatingPortal = forwardRef<HTMLDivElement, FloatingPortalProps>(
 
       const onKeyDown = (e: KeyboardEvent) => {
         if (e.key === 'Escape' && needsEscape) {
+          if (document.body.hasAttribute('data-sideflow-modal-open')) {
+            return;
+          }
           e.preventDefault();
           e.stopPropagation();
-          onCloseRef.current?.();
+          (onEscapeRef.current ?? onCloseRef.current)?.();
           restoreFocus(autoFocusFirst);
           return;
         }
@@ -389,8 +398,8 @@ export const FloatingPortal = forwardRef<HTMLDivElement, FloatingPortalProps>(
         }
       };
 
-      window.addEventListener('keydown', onKeyDown);
-      return () => window.removeEventListener('keydown', onKeyDown);
+      window.addEventListener('keydown', onKeyDown, true);
+      return () => window.removeEventListener('keydown', onKeyDown, true);
     }, [
       isOpen,
       closeOnEscape,
@@ -399,6 +408,20 @@ export const FloatingPortal = forwardRef<HTMLDivElement, FloatingPortalProps>(
       autoFocusFirst,
       restoreFocus,
     ]);
+
+    useEffect(() => {
+      if (!isOpen || typeof window === 'undefined') return;
+      const handleDismissPortals = () => {
+        onCloseRef.current?.();
+      };
+      window.addEventListener('sideflow:dismiss-portals', handleDismissPortals);
+      return () => {
+        window.removeEventListener(
+          'sideflow:dismiss-portals',
+          handleDismissPortals
+        );
+      };
+    }, [isOpen]);
 
     useEffect(() => {
       if (!isOpen || !closeOnOutsidePointerDown || !onCloseRef.current) return;

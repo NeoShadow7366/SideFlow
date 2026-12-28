@@ -82,6 +82,7 @@ export const Modal: React.FC<ModalProps> = ({
 }) => {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const pointerDownOnBackdropRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
   const initialFocusRefHolder = useRef(initialFocusRef);
@@ -90,6 +91,7 @@ export const Modal: React.FC<ModalProps> = ({
   onEscapeInterceptRef.current = onEscapeIntercept;
 
   useEffect(() => {
+    pointerDownOnBackdropRef.current = false;
     if (!isOpen) return;
 
     previousFocusRef.current = document.activeElement as HTMLElement | null;
@@ -158,6 +160,7 @@ export const Modal: React.FC<ModalProps> = ({
     window.addEventListener('keydown', handleKeyDownCapture, true);
 
     return () => {
+      pointerDownOnBackdropRef.current = false;
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('keydown', handleKeyDownCapture, true);
       releaseModalGuard();
@@ -181,12 +184,34 @@ export const Modal: React.FC<ModalProps> = ({
       role={role}
       aria-modal="true"
       aria-label={ariaLabel}
-      onClick={onClose}
+      onPointerDown={(e) => {
+        pointerDownOnBackdropRef.current = e.target === e.currentTarget;
+      }}
+      onMouseDown={(e) => {
+        pointerDownOnBackdropRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (
+          e.target === e.currentTarget &&
+          pointerDownOnBackdropRef.current
+        ) {
+          pointerDownOnBackdropRef.current = false;
+          onClose();
+        } else {
+          pointerDownOnBackdropRef.current = false;
+        }
+      }}
       className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto"
     >
       <div
         ref={panelRef}
         tabIndex={-1}
+        onPointerUp={() => {
+          pointerDownOnBackdropRef.current = false;
+        }}
+        onMouseUp={() => {
+          pointerDownOnBackdropRef.current = false;
+        }}
         onClick={(e) => e.stopPropagation()}
         className={`bg-slate-900 border rounded-2xl ${maxWidthClass} w-full max-h-[90vh] overflow-y-auto p-5 shadow-2xl focus:outline-none ${panelClassName}`}
       >

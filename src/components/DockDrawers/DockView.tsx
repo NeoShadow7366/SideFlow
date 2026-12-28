@@ -1593,6 +1593,9 @@ export const DockView: React.FC<DockViewProps> = ({
       >
         {liveAnnouncement}
       </div>
+      <h2 className="text-sm font-semibold text-white leading-tight">
+        App Drawers
+      </h2>
       {/* Search & Quick Add Bar */}
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative flex-1 min-w-[110px]">
@@ -1716,7 +1719,7 @@ export const DockView: React.FC<DockViewProps> = ({
               <Activity className="w-3.5 h-3.5" aria-hidden="true" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between text-[10px] font-medium text-slate-200">
+              <div className="flex flex-wrap items-center justify-between gap-x-1 text-xs font-medium text-slate-200">
                 <span>CPU {systemMetrics.cpuPercent}%</span>
                 <span className="text-slate-400">RAM {systemMetrics.memPercent}%</span>
               </div>
@@ -1770,10 +1773,10 @@ export const DockView: React.FC<DockViewProps> = ({
               <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="text-[10px] font-medium text-slate-200 break-words leading-tight">
+              <div className="text-xs font-medium text-slate-200 break-words leading-tight">
                 Recycle Bin
               </div>
-              <div className="text-[10px] text-slate-400 break-words leading-tight">
+              <div className="text-xs text-slate-400 break-words leading-tight">
                 {isTrashDragOver ? 'Drop tile to remove' : 'Open or drop tile'}
               </div>
             </div>
@@ -1821,10 +1824,10 @@ export const DockView: React.FC<DockViewProps> = ({
               <Clock className="w-3.5 h-3.5" aria-hidden="true" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="text-[10px] font-mono font-semibold text-slate-200 break-words leading-tight">
+              <div className="text-xs font-mono font-semibold text-slate-200 break-words leading-tight">
                 {dockletTime}
               </div>
-              <div className="text-[10px] text-slate-400 break-words leading-tight">
+              <div className="text-xs text-slate-400 break-words leading-tight">
                 Up {systemMetrics.uptimeHours}h • Copy
               </div>
             </div>
@@ -1859,10 +1862,10 @@ export const DockView: React.FC<DockViewProps> = ({
               <FolderDown className="w-3.5 h-3.5" aria-hidden="true" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="text-[10px] font-medium text-slate-200 break-words leading-tight">
+              <div className="text-xs font-medium text-slate-200 break-words leading-tight">
                 Downloads
               </div>
-              <div className="text-[10px] text-slate-400 break-words leading-tight">
+              <div className="text-xs text-slate-400 break-words leading-tight">
                 Quick OS Folder
               </div>
             </div>
@@ -1875,108 +1878,114 @@ export const DockView: React.FC<DockViewProps> = ({
         id="drawer-tabs-bar"
         role="group"
         aria-label="Filter by drawer"
-        onWheel={(e) => {
-          if (e.deltaY !== 0) {
-            e.currentTarget.scrollLeft += e.deltaY;
-          }
-        }}
-        className="flex items-center gap-1.5 overflow-x-auto pb-1"
+        className="flex flex-wrap items-center justify-between gap-2"
       >
-        <button
-          type="button"
-          aria-pressed={activeFilter === 'all'}
-          onClick={() => setActiveFilter('all')}
-          className={`px-3 py-1 rounded-full text-xs font-medium transition shrink-0 ${
-            activeFilter === 'all'
-              ? 'bg-indigo-600 text-white'
-              : 'bg-slate-800/80 text-slate-400 hover:text-white'
-          }`}
+        <div
+          onWheel={(e) => {
+            if (e.deltaY !== 0) {
+              e.currentTarget.scrollLeft += e.deltaY;
+            }
+          }}
+          className="flex-1 min-w-[160px] flex items-center gap-1.5 overflow-x-auto pb-1"
         >
-          All Drawers
-        </button>
-        {drawers.map((d) => (
           <button
-            key={d.id}
             type="button"
-            draggable={!isLocked}
-            data-testid={`drawer-pill-${d.id}`}
-            aria-pressed={activeFilter === d.id}
-            onClick={() => setActiveFilter(d.id)}
-            onDragStart={(e) => {
-              if (isLocked) {
-                e.preventDefault();
-                return;
-              }
-              e.dataTransfer?.setData('application/x-sideflow-drawer', d.id);
-            }}
-            onDragOver={(e) => {
-              if (!isLocked) {
-                e.preventDefault();
-              }
-            }}
-            onDrop={(e) => {
-              const srcDrawerId = e.dataTransfer?.getData(
-                'application/x-sideflow-drawer'
-              );
-              if (srcDrawerId) {
-                e.preventDefault();
-                e.stopPropagation();
-                handleReorderDrawer(srcDrawerId, d.id);
-              }
-            }}
-            className={`px-3 py-1 rounded-full text-xs font-medium transition shrink-0 ${
-              activeFilter === d.id
+            aria-pressed={activeFilter === 'all'}
+            onClick={() => setActiveFilter('all')}
+            className={`min-h-[28px] px-3 py-1 rounded-full text-xs font-medium transition shrink-0 ${
+              activeFilter === 'all'
                 ? 'bg-indigo-600 text-white'
                 : 'bg-slate-800/80 text-slate-400 hover:text-white'
             }`}
           >
-            {d.title}
+            All Drawers
           </button>
-        ))}
+          {drawers.map((d) => (
+            <button
+              key={d.id}
+              type="button"
+              draggable={!isLocked}
+              data-testid={`drawer-pill-${d.id}`}
+              aria-pressed={activeFilter === d.id}
+              onClick={() => setActiveFilter(d.id)}
+              onDragStart={(e) => {
+                if (isLocked) {
+                  e.preventDefault();
+                  return;
+                }
+                e.dataTransfer?.setData('application/x-sideflow-drawer', d.id);
+              }}
+              onDragOver={(e) => {
+                if (!isLocked) {
+                  e.preventDefault();
+                }
+              }}
+              onDrop={(e) => {
+                const srcDrawerId = e.dataTransfer?.getData(
+                  'application/x-sideflow-drawer'
+                );
+                if (srcDrawerId) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleReorderDrawer(srcDrawerId, d.id);
+                }
+              }}
+              className={`min-h-[28px] px-3 py-1 rounded-full text-xs font-medium transition shrink-0 ${
+                activeFilter === d.id
+                  ? 'bg-indigo-600 text-white'
+                  : 'bg-slate-800/80 text-slate-400 hover:text-white'
+              }`}
+            >
+              {d.title}
+            </button>
+          ))}
+        </div>
 
-        <button
-          type="button"
-          data-testid="filter-running-apps-btn"
-          aria-pressed={onlyRunningFilter}
-          onClick={() => setOnlyRunningFilter((prev) => !prev)}
-          title="Filter drawers to show only currently running applications"
-          className={`px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1.5 transition shrink-0 ${
-            onlyRunningFilter
-              ? 'bg-emerald-600/30 border border-emerald-400/50 text-emerald-200'
-              : 'bg-slate-800/80 text-slate-400 hover:text-white'
-          }`}
-        >
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-          <span>Running</span>
-        </button>
+        <div className="shrink-0 flex items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="filter-running-apps-btn"
+            aria-pressed={onlyRunningFilter}
+            onClick={() => setOnlyRunningFilter((prev) => !prev)}
+            title="Filter drawers to show only currently running applications"
+            className={`min-h-[28px] px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1.5 transition shrink-0 ${
+              onlyRunningFilter
+                ? 'bg-emerald-600/30 border border-emerald-400/50 text-emerald-200'
+                : 'bg-slate-800/80 text-slate-400 hover:text-white'
+            }`}
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            <span>Running</span>
+          </button>
 
-        <button
-          type="button"
-          data-testid="collapse-all-drawers-btn"
-          aria-pressed={allDrawersCollapsed}
-          aria-label={
-            allDrawersCollapsed ? 'Expand all drawers' : 'Collapse all drawers'
-          }
-          title={
-            allDrawersCollapsed
-              ? 'Expand all drawers'
-              : 'Collapse all drawers'
-          }
-          onClick={handleToggleCollapseAllDrawers}
-          className="ml-auto px-2.5 py-1 rounded-full bg-slate-800/90 hover:bg-slate-700 border border-slate-500/80 text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1 transition shrink-0"
-        >
-          {allDrawersCollapsed ? (
-            <>
-              <ChevronsUpDown className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-              <span>Expand All</span>
-            </>
-          ) : (
-            <>
-              <ChevronsDownUp className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-              <span>Collapse All</span>
-            </>
-          )}
-        </button>
+          <button
+            type="button"
+            data-testid="collapse-all-drawers-btn"
+            aria-pressed={allDrawersCollapsed}
+            aria-label={
+              allDrawersCollapsed ? 'Expand all drawers' : 'Collapse all drawers'
+            }
+            title={
+              allDrawersCollapsed
+                ? 'Expand all drawers'
+                : 'Collapse all drawers'
+            }
+            onClick={handleToggleCollapseAllDrawers}
+            className="min-h-[28px] px-2.5 py-1 rounded-full bg-slate-800/90 hover:bg-slate-700 border border-slate-500/80 text-xs font-medium text-slate-300 hover:text-white flex items-center gap-1 transition shrink-0"
+          >
+            {allDrawersCollapsed ? (
+              <>
+                <ChevronsUpDown className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                <span>Expand All</span>
+              </>
+            ) : (
+              <>
+                <ChevronsDownUp className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                <span>Collapse All</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Quick Favorites Strip (Shown when 1+ apps are starred) */}
@@ -1987,7 +1996,7 @@ export const DockView: React.FC<DockViewProps> = ({
           aria-label="Quick Favorites"
           className="px-3 py-2 rounded-2xl bg-amber-950/20 border border-amber-500/30 flex items-center gap-2 overflow-x-auto shrink-0"
         >
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-amber-300 flex items-center gap-1 shrink-0">
+          <span className="text-xs font-semibold uppercase tracking-wider text-amber-300 flex items-center gap-1 shrink-0">
             <Star className="w-3 h-3 fill-current" aria-hidden="true" />
             <span>Favorites</span>
           </span>
@@ -2042,9 +2051,9 @@ export const DockView: React.FC<DockViewProps> = ({
               )}
               {filterText &&
                 /^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(searchQuery.trim()) && (
-                  <span className="block text-[11px] text-slate-400 mt-0.5">
+                  <span className="block text-xs text-slate-400 mt-0.5">
                     Press{' '}
-                    <kbd className="px-1 py-0.5 bg-slate-800 rounded text-indigo-300 font-mono">
+                    <kbd className="px-1 py-0.5 bg-slate-800 rounded text-[11px] text-indigo-300 font-mono">
                       Enter
                     </kbd>{' '}
                     to launch this URI directly.
@@ -2114,7 +2123,7 @@ export const DockView: React.FC<DockViewProps> = ({
       </div>
 
       {/* Bottom Dock Status Footer */}
-      <div className="px-3.5 py-2.5 rounded-xl bg-slate-950/60 border border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400">
+      <div className="px-3.5 py-2.5 rounded-xl bg-slate-950/60 border border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
         <span className="flex items-center gap-1.5">
           <UploadCloud
             className="w-3.5 h-3.5 text-indigo-400 shrink-0"
@@ -2226,7 +2235,7 @@ export const DockView: React.FC<DockViewProps> = ({
               <div className="text-xs font-semibold text-white truncate">
                 {appName.trim() || 'Application Preview'}
               </div>
-              <div className="text-[11px] font-mono text-slate-400 truncate">
+              <div className="text-xs font-mono text-slate-400 truncate">
                 {appCmd.trim() || 'Select path or URI below...'}
               </div>
             </div>
@@ -2242,7 +2251,7 @@ export const DockView: React.FC<DockViewProps> = ({
           <div>
             <label
               htmlFor="new-app-name"
-              className="text-[11px] text-slate-300 block mb-1"
+              className="text-xs text-slate-300 block mb-1"
             >
               Application Name{' '}
               <span className="text-rose-400" aria-hidden="true">
@@ -2280,7 +2289,7 @@ export const DockView: React.FC<DockViewProps> = ({
               <p
                 id="new-app-name-error"
                 role="alert"
-                className="mt-1 text-[11px] text-rose-300 flex items-center gap-1.5"
+                className="mt-1 text-xs text-rose-300 flex items-center gap-1.5"
               >
                 <AlertTriangle
                   className="w-3.5 h-3.5 text-rose-400 shrink-0"
@@ -2294,7 +2303,7 @@ export const DockView: React.FC<DockViewProps> = ({
           <div>
             <label
               htmlFor="new-app-drawer"
-              className="text-[11px] text-slate-300 block mb-1"
+              className="text-xs text-slate-300 block mb-1"
             >
               Target Drawer Category
             </label>
@@ -2315,7 +2324,7 @@ export const DockView: React.FC<DockViewProps> = ({
           <div>
             <label
               htmlFor="new-app-cmd"
-              className="text-[11px] text-slate-300 block mb-1"
+              className="text-xs text-slate-300 block mb-1"
             >
               Executable Path / Custom URI Protocol / URL{' '}
               <span className="text-rose-400" aria-hidden="true">
@@ -2363,7 +2372,7 @@ export const DockView: React.FC<DockViewProps> = ({
               <p
                 id="new-app-cmd-error"
                 role="alert"
-                className="mt-1 text-[11px] text-rose-300 flex items-center gap-1.5"
+                className="mt-1 text-xs text-rose-300 flex items-center gap-1.5"
               >
                 <AlertTriangle
                   className="w-3.5 h-3.5 text-rose-400 shrink-0"
@@ -2386,7 +2395,7 @@ export const DockView: React.FC<DockViewProps> = ({
             <div>
               <label
                 htmlFor="new-app-icon"
-                className="text-[11px] text-slate-300 block mb-1"
+                className="text-xs text-slate-300 block mb-1"
               >
                 Icon Style
               </label>
@@ -2411,7 +2420,7 @@ export const DockView: React.FC<DockViewProps> = ({
             <div>
               <label
                 htmlFor="new-app-color"
-                className="text-[11px] text-slate-300 block mb-1"
+                className="text-xs text-slate-300 block mb-1"
               >
                 Tile Accent
               </label>
@@ -2444,10 +2453,10 @@ export const DockView: React.FC<DockViewProps> = ({
             }
             className="rounded-xl bg-slate-950/60 border border-slate-800 px-3 py-2"
           >
-            <summary className="text-[11px] font-medium text-slate-300 cursor-pointer select-none flex items-center justify-between">
+            <summary className="text-xs font-medium text-slate-300 cursor-pointer select-none flex items-center justify-between">
               <span>Custom Icon Image / Auto-Detect (Optional)</span>
               {appCustomIconUrl && (
-                <span className="text-[10px] font-mono text-emerald-400">
+                <span className="text-xs font-mono text-emerald-400">
                   Custom active
                 </span>
               )}
@@ -2522,7 +2531,7 @@ export const DockView: React.FC<DockViewProps> = ({
                 <p
                   id="new-app-custom-icon-error"
                   role="alert"
-                  className="text-[11px] text-rose-300 flex items-center gap-1.5"
+                  className="text-xs text-rose-300 flex items-center gap-1.5"
                 >
                   <AlertTriangle
                     className="w-3.5 h-3.5 text-rose-400 shrink-0"
@@ -2546,7 +2555,7 @@ export const DockView: React.FC<DockViewProps> = ({
           <div>
             <label
               htmlFor="new-app-hotkey"
-              className="text-[11px] text-slate-300 block mb-1"
+              className="text-xs text-slate-300 block mb-1"
             >
               Quick-Launch Hotkey (Optional)
             </label>
@@ -2644,7 +2653,7 @@ export const DockView: React.FC<DockViewProps> = ({
                 role="status"
                 aria-live="polite"
                 data-testid="new-app-hotkey-hint"
-                className="mt-1 text-[11px] text-amber-300"
+                className="mt-1 text-xs text-amber-300"
               >
                 {appHotkeyHint}
               </p>
@@ -2653,7 +2662,7 @@ export const DockView: React.FC<DockViewProps> = ({
               <p
                 id="new-app-hotkey-error"
                 role="alert"
-                className="mt-1 text-[11px] text-rose-300 flex items-center gap-1.5"
+                className="mt-1 text-xs text-rose-300 flex items-center gap-1.5"
               >
                 <AlertTriangle
                   className="w-3.5 h-3.5 text-rose-400 shrink-0"
@@ -2740,7 +2749,7 @@ export const DockView: React.FC<DockViewProps> = ({
           <div>
             <label
               htmlFor="new-drawer-title"
-              className="text-[11px] text-slate-300 block mb-1"
+              className="text-xs text-slate-300 block mb-1"
             >
               Drawer Title
             </label>
@@ -2761,7 +2770,7 @@ export const DockView: React.FC<DockViewProps> = ({
           <div>
             <label
               htmlFor="new-drawer-folder"
-              className="text-[11px] text-slate-300 block mb-1"
+              className="text-xs text-slate-300 block mb-1"
             >
               Live Folder Path (Optional — ObjectDock Folder-View)
             </label>
@@ -2794,7 +2803,7 @@ export const DockView: React.FC<DockViewProps> = ({
               <p
                 role="alert"
                 data-testid="new-drawer-unc-warning"
-                className="mt-1.5 text-[11px] text-rose-300 flex items-center gap-1.5"
+                className="mt-1.5 text-xs text-rose-300 flex items-center gap-1.5"
               >
                 <AlertTriangle
                   className="w-3.5 h-3.5 text-rose-400 shrink-0"
@@ -2811,7 +2820,7 @@ export const DockView: React.FC<DockViewProps> = ({
                 <p
                   role="status"
                   data-testid="new-drawer-watcher-limit-warning"
-                  className="mt-1.5 text-[11px] text-amber-300 flex items-center gap-1.5"
+                  className="mt-1.5 text-xs text-amber-300 flex items-center gap-1.5"
                 >
                   <AlertTriangle
                     className="w-3.5 h-3.5 text-amber-400 shrink-0"
@@ -2827,7 +2836,7 @@ export const DockView: React.FC<DockViewProps> = ({
               <p
                 role="alert"
                 data-testid="new-drawer-error"
-                className="mt-1.5 text-[11px] text-rose-300 flex items-center gap-1.5"
+                className="mt-1.5 text-xs text-rose-300 flex items-center gap-1.5"
               >
                 <AlertTriangle
                   className="w-3.5 h-3.5 text-rose-400 shrink-0"

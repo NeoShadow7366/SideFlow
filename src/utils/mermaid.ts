@@ -851,7 +851,15 @@ function formatClassRelationOperator(e: FlowEdge): string {
 interface SideflowLayoutMetadata {
   n?: Record<string, [number, number]>;
   e?: Record<string, { w?: [number, number]; c?: FlowEdgeCurve }>;
-  s?: Record<string, { col?: boolean; clr?: AccentColor }>;
+  s?: Record<string, { col?: boolean; clr?: AccentColor; t?: string }>;
+  nc?: Record<string, AccentColor>;
+  sg?: Array<{
+    id: string;
+    title: string;
+    nodeIds: string[];
+    collapsed?: boolean;
+    color?: AccentColor;
+  }>;
   ec?: FlowEdgeCurve;
 }
 
@@ -867,16 +875,28 @@ const VALID_ACCENT_COLORS = new Set<AccentColor>([
 
 function serializeSideflowLayoutComment(flowData: FlowchartState): string {
   if (flowData.nodes.length === 0) return '';
+  const diagramType: MermaidDiagramType = flowData.diagramType || 'flowchart';
   const meta: SideflowLayoutMetadata = {};
 
   const nodeCoords: Record<string, [number, number]> = {};
+  const nodeColors: Record<string, AccentColor> = {};
   for (const n of flowData.nodes) {
     if (Number.isFinite(n.x) && Number.isFinite(n.y)) {
       nodeCoords[n.id] = [Math.round(n.x), Math.round(n.y)];
     }
+    if (
+      diagramType !== 'flowchart' &&
+      n.color &&
+      VALID_ACCENT_COLORS.has(n.color)
+    ) {
+      nodeColors[n.id] = n.color;
+    }
   }
   if (Object.keys(nodeCoords).length > 0) {
     meta.n = nodeCoords;
+  }
+  if (Object.keys(nodeColors).length > 0) {
+    meta.nc = nodeColors;
   }
 
   const edgeMeta: Record<string, { w?: [number, number]; c?: FlowEdgeCurve }> =
@@ -901,17 +921,51 @@ function serializeSideflowLayoutComment(flowData: FlowchartState): string {
     meta.e = edgeMeta;
   }
 
-  const sgMeta: Record<string, { col?: boolean; clr?: AccentColor }> = {};
+  const sgMeta: Record<string, { col?: boolean; clr?: AccentColor; t?: string }> =
+    {};
   for (const sg of flowData.subgraphs || []) {
-    const entry: { col?: boolean; clr?: AccentColor } = {};
+    const entry: { col?: boolean; clr?: AccentColor; t?: string } = {};
     if (sg.collapsed) entry.col = true;
     if (sg.color && VALID_ACCENT_COLORS.has(sg.color)) entry.clr = sg.color;
-    if (entry.col || entry.clr) {
-      sgMeta[sg.id] = entry;
+    if (diagramType === 'classDiagram' && sg.title && sg.title !== sg.id) {
+      entry.t = sg.title;
+    }
+    if (entry.col || entry.clr || entry.t) {
+      const metaKey =
+        diagramType === 'classDiagram'
+          ? sg.id.replace(/[^A-Za-z0-9_-]/g, '_')
+          : sg.id;
+      sgMeta[metaKey] = entry;
     }
   }
   if (Object.keys(sgMeta).length > 0) {
     meta.s = sgMeta;
+  }
+
+  if (
+    (diagramType === 'sequenceDiagram' || diagramType === 'erDiagram') &&
+    flowData.subgraphs &&
+    flowData.subgraphs.length > 0
+  ) {
+    const validNodeIds = new Set(flowData.nodes.map((n) => n.id));
+    const serializedSubgraphs = flowData.subgraphs
+      .map((sg) => {
+        const nodeIds = sg.nodeIds.filter((id) => validNodeIds.has(id));
+        if (nodeIds.length === 0) return null;
+        return {
+          id: sg.id,
+          title: sg.title,
+          nodeIds,
+          ...(sg.collapsed ? { collapsed: true } : {}),
+          ...(sg.color && VALID_ACCENT_COLORS.has(sg.color)
+            ? { color: sg.color }
+            : {}),
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+    if (serializedSubgraphs.length > 0) {
+      meta.sg = serializedSubgraphs;
+    }
   }
 
   if (flowData.edgeCurve && VALID_CURVES.has(flowData.edgeCurve)) {
@@ -966,19 +1020,32 @@ function applySideflowLayoutMetadata(
       meta.n && Object.prototype.hasOwnProperty.call(meta.n, node.id)
         ? meta.n[node.id]
         : undefined;
-    if (
+    const preservedColor =
+      !node.color &&
+      meta.nc &&
+      Object.prototype.hasOwnProperty.call(meta.nc, node.id) &&
+      VALID_ACCENT_COLORS.has(meta.nc[node.id])
+        ? meta.nc[node.id]
+        : undefined;
+    const hasValidCoords =
       Array.isArray(coords) &&
       coords.length === 2 &&
       Number.isFinite(coords[0]) &&
-      Number.isFinite(coords[1])
-    ) {
-      return {
-        ...node,
-        x: clampLayoutCoord(coords[0]),
-        y: clampLayoutCoord(coords[1]),
-      };
+      Number.isFinite(coords[1]);
+
+    if (!hasValidCoords && !preservedColor) {
+      return node;
     }
-    return node;
+    return {
+      ...node,
+      ...(hasValidCoords
+        ? {
+            x: clampLayoutCoord(coords[0]),
+            y: clampLayoutCoord(coords[1]),
+          }
+        : {}),
+      ...(preservedColor ? { color: preservedColor } : {}),
+    };
   });
 
   const edges = state.edges.map((edge, idx) => {
@@ -1006,7 +1073,50 @@ function applySideflowLayoutMetadata(
     return nextEdge;
   });
 
-  const subgraphs = state.subgraphs?.map((sg) => {
+  let baseSubgraphs = state.subgraphs;
+  if (
+    (!baseSubgraphs || baseSubgraphs.length === 0) &&
+    Array.isArray(meta.sg) &&
+    meta.sg.length > 0
+  ) {
+    const survivingNodeIds = new Set(nodes.map((n) => n.id));
+    const restoredSubgraphs: FlowSubgraph[] = [];
+    for (const rawSg of meta.sg) {
+      if (
+        !rawSg ||
+        typeof rawSg !== 'object' ||
+        typeof rawSg.id !== 'string' ||
+        !rawSg.id.trim() ||
+        typeof rawSg.title !== 'string' ||
+        !Array.isArray(rawSg.nodeIds)
+      ) {
+        continue;
+      }
+      const filteredNodeIds = Array.from(
+        new Set(
+          rawSg.nodeIds.filter(
+            (id): id is string =>
+              typeof id === 'string' && survivingNodeIds.has(id)
+          )
+        )
+      );
+      if (filteredNodeIds.length === 0) continue;
+      restoredSubgraphs.push({
+        id: rawSg.id,
+        title: rawSg.title,
+        nodeIds: filteredNodeIds,
+        ...(rawSg.collapsed ? { collapsed: true } : {}),
+        ...(rawSg.color && VALID_ACCENT_COLORS.has(rawSg.color)
+          ? { color: rawSg.color }
+          : {}),
+      });
+    }
+    if (restoredSubgraphs.length > 0) {
+      baseSubgraphs = restoredSubgraphs;
+    }
+  }
+
+  const subgraphs = baseSubgraphs?.map((sg) => {
     const sm =
       meta.s && Object.prototype.hasOwnProperty.call(meta.s, sg.id)
         ? meta.s[sg.id]
@@ -1014,6 +1124,7 @@ function applySideflowLayoutMetadata(
     if (!sm || typeof sm !== 'object') return sg;
     return {
       ...sg,
+      ...(typeof sm.t === 'string' && sm.t.trim() ? { title: sm.t } : {}),
       ...(sm.col ? { collapsed: true } : {}),
       ...(sm.clr && VALID_ACCENT_COLORS.has(sm.clr) ? { color: sm.clr } : {}),
     };
@@ -1167,10 +1278,12 @@ export function generateMermaidCode(flowData: FlowchartState): string {
       const toNode = nodesById.get(e.to);
       const fromToken = fromNode?.text.trim() === '[*]' ? '[*]' : e.from;
       const toToken = toNode?.text.trim() === '[*]' ? '[*]' : e.to;
+      const op =
+        e.style === 'dotted' ? '-.->' : e.style === 'thick' ? '==>' : '-->';
       if (e.label && e.label.trim()) {
-        mermaid += `    ${fromToken} --> ${toToken} : ${e.label.trim()}\n`;
+        mermaid += `    ${fromToken} ${op} ${toToken} : ${e.label.trim()}\n`;
       } else {
-        mermaid += `    ${fromToken} --> ${toToken}\n`;
+        mermaid += `    ${fromToken} ${op} ${toToken}\n`;
       }
     });
 
@@ -2812,11 +2925,20 @@ export function generateStandaloneSVG(flowData: FlowchartState): string {
           ? `${edge.cardinality} ${edge.label}`
           : edge.label || edge.cardinality;
 
-      return `<path d="${pathData}" stroke="#818cf8" stroke-width="${strokeWidth}" fill="none"${dashAttr}${markerStartAttr}${markerEndAttr} />${
-        displayLabel
-          ? `<text x="${midX}" y="${midY - 6}" fill="#c7d2fe" font-family="Inter, sans-serif" font-size="10" text-anchor="middle">${escapeXml(displayLabel)}</text>`
-          : ''
-      }`;
+      const labelPillSvg = displayLabel
+        ? (() => {
+            const pillW = Math.max(
+              28,
+              Math.round(displayLabel.length * 6.4 + 14)
+            );
+            const pillH = 18;
+            const pillX = Math.round(midX - pillW / 2);
+            const pillY = Math.round(midY - 19);
+            return `<rect x="${pillX}" y="${pillY}" width="${pillW}" height="${pillH}" rx="6" fill="#0f172a" fill-opacity="0.92" stroke="#64748b" stroke-width="1" /><text x="${midX}" y="${midY - 6}" fill="#c7d2fe" font-family="Inter, sans-serif" font-size="10" text-anchor="middle">${escapeXml(displayLabel)}</text>`;
+          })()
+        : '';
+
+      return `<path d="${pathData}" stroke="#818cf8" stroke-width="${strokeWidth}" fill="none"${dashAttr}${markerStartAttr}${markerEndAttr} />${labelPillSvg}`;
     })
     .join('\n    ');
 
@@ -2890,8 +3012,12 @@ export function generateStandaloneSVG(flowData: FlowchartState): string {
       } else if (node.type === 'decision') {
         shapeSvg = `<polygon points="${w / 2},0 ${w},${h / 2} ${w / 2},${h} 0,${h / 2}" fill="${fill}" stroke="${stroke}" stroke-width="2" ${dash} />`;
       } else if (node.type === 'database') {
-        shapeSvg = `<rect x="0" y="6" width="${w}" height="${h - 12}" rx="6" fill="${fill}" stroke="${stroke}" stroke-width="2" />
-      <ellipse cx="${w / 2}" cy="8" rx="${w / 2}" ry="7" fill="${fill}" stroke="${stroke}" stroke-width="2" />`;
+        shapeSvg = `<path d="M 0,8 V ${h - 8} A ${w / 2},8 0 0,0 ${w},${h - 8} V 8 Z" fill="${fill}" stroke="${stroke}" stroke-width="2" stroke-linejoin="round" />
+      <ellipse cx="${w / 2}" cy="8" rx="${w / 2}" ry="8" fill="${fill}" stroke="${stroke}" stroke-width="2" />
+      <path d="M 10,14 A ${w / 2 - 10},6 0 0,0 ${w - 10},14" fill="none" stroke="${stroke}" stroke-opacity="0.35" stroke-width="1" />`;
+      } else if (node.type === 'circle') {
+        shapeSvg = `<rect x="0" y="0" width="${w}" height="${h}" rx="26" fill="${fill}" stroke="${stroke}" stroke-width="2" />
+      <rect x="4" y="4" width="${w - 8}" height="${h - 8}" rx="22" fill="none" stroke="${stroke}" stroke-opacity="0.45" stroke-width="1.2" />`;
       } else if (node.type === 'subroutine') {
         shapeSvg = `<rect width="${w}" height="${h}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="2" />
       <line x1="12" y1="0" x2="12" y2="${h}" stroke="${stroke}" stroke-width="2" />
