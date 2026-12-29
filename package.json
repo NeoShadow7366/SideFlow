@@ -1,6 +1,6 @@
 {
   "name": "sideflow-desktop",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "author": "NeoShadow7366",
   "description": "SideFlow — Background Slide-Out Desktop Utility Panel (Windows 10/11 primary; experimental macOS/Linux) — ObjectDock App Drawers, Flowchart Scratchpad with Lucidchart Mermaid Bridge, Voice-Dictated Notes",
   "main": "dist-electron/main.js",
