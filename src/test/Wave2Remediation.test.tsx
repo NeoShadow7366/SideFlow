@@ -225,10 +225,15 @@ describe('SideFlow Wave 2 UI/UX Remediation Acceptance & Regression Suite', () =
         fireEvent.click(screen.getByTestId('docklet-clock'));
       });
 
+      const toastContainer = document.getElementById('app-launch-toast')!;
+      expect(toastContainer).not.toHaveAttribute('role');
+      expect(toastContainer).not.toHaveAttribute('aria-live');
+
       const alertToast = screen.getByRole('alert');
       expect(alertToast).toHaveAttribute('data-testid', 'toast-item');
       expect(alertToast).toHaveAttribute('aria-live', 'assertive');
       expect(alertToast).toHaveTextContent(/Clipboard Copy Failed/i);
+      expect(alertToast.querySelector('[role="status"], [role="alert"], [aria-live]')).toBeNull();
 
       const toastTitle = document.getElementById('toast-title');
       const toastCmd = document.getElementById('toast-cmd');
@@ -308,9 +313,9 @@ describe('SideFlow Wave 2 UI/UX Remediation Acceptance & Regression Suite', () =
       ).toBeInTheDocument();
       unmount();
 
-      // 6. 320px Header CSS @container sf-header tightening + left-edge Electron dictating clearance
+      // 6. 320px Header CSS @container sf-header tightening + left-edge Electron dictating clearance + <nav> wrapping role="tablist"
       const indexCss = readWorkspaceFile('src/index.css');
-      expect(indexCss).toContain('@container sf-header (max-width: 355px)');
+      expect(indexCss).toContain('@container sf-header (max-width: 380px)');
       expect(indexCss).toContain('.panel-cq-header .cq-header-inner');
       expect(indexCss).toContain('.panel-cq-header .cq-header-action-btn');
 
@@ -332,6 +337,15 @@ describe('SideFlow Wave 2 UI/UX Remediation Acceptance & Regression Suite', () =
         />
       );
       const headerEl = screen.getByRole('banner');
+      const primaryNav = within(headerEl).getByRole('navigation', {
+        name: 'Primary',
+      });
+      const tablist = within(primaryNav).getByRole('tablist', {
+        name: 'SideFlow Sections',
+      });
+      expect(primaryNav.tagName).toBe('NAV');
+      expect(tablist.tagName).toBe('DIV');
+      expect(primaryNav).not.toHaveAttribute('role');
       expect(headerEl.className).toContain('panel-cq-header');
       expect(headerEl.className).toContain('pr-6');
       expect(headerEl.firstElementChild?.className).toContain(
@@ -950,6 +964,7 @@ describe('SideFlow Wave 2 UI/UX Remediation Acceptance & Regression Suite', () =
       expect(movedState.nodes[0].x).toBe(68);
       expect(movedState.nodes[1].x).toBe(248);
 
+      fireEvent.click(screen.getByTestId('subgraph-style-btn-sg-1'));
       fireEvent.click(screen.getByTestId('subgraph-nudge-toggle-sg-1'));
       fireEvent.click(screen.getByTestId('subgraph-nudge-left-sg-1'));
       expect(onChangeFlow).toHaveBeenCalledTimes(2);
@@ -1045,13 +1060,14 @@ describe('SideFlow Wave 2 UI/UX Remediation Acceptance & Regression Suite', () =
         document.getElementById('flow-primitives-bar')
       ).not.toHaveAttribute('hidden');
 
-      // 2. Width 665px with Studio (open by default in expanded mode) + Live Mermaid open docks Live Mermaid drawer at bottom (h-32) + close × button
+      // 2. Width 665px renders 'standard' layoutMode (Studio sidebar hidden) and docks Live Mermaid drawer at bottom (h-32); 840px (>= 820px) switches to 'expanded' with Studio open by default
       act(() => {
         dispatchResize(sectionEl, 665, 600);
       });
+      expect(sectionEl).toHaveAttribute('data-layout-mode', 'standard');
       expect(
-        screen.getByTestId('toggle-studio-sidebar-btn')
-      ).toHaveAttribute('aria-pressed', 'true');
+        screen.queryByTestId('toggle-studio-sidebar-btn')
+      ).not.toBeInTheDocument();
       fireEvent.click(
         screen.getByRole('button', { name: /Toggle Live Mermaid Editor/i })
       );
@@ -1061,6 +1077,14 @@ describe('SideFlow Wave 2 UI/UX Remediation Acceptance & Regression Suite', () =
       expect(
         screen.queryByTestId('live-mermaid-drawer')
       ).not.toBeInTheDocument();
+
+      act(() => {
+        dispatchResize(sectionEl, 840, 600);
+      });
+      expect(sectionEl).toHaveAttribute('data-layout-mode', 'expanded');
+      expect(
+        screen.getByTestId('toggle-studio-sidebar-btn')
+      ).toHaveAttribute('aria-pressed', 'true');
 
       // 3. Outside pointerdown closes quick-shape-palette-popover
       fireEvent.click(screen.getByTestId('toggle-shape-palette-btn'));
@@ -1469,12 +1493,13 @@ describe('SideFlow Wave 2 UI/UX Remediation Acceptance & Regression Suite', () =
 
     it('P-413: displays 4-part stt-error-banner with recovery CTA on STT failure and reconnect-external-source-btn when Dialogue source lacks audio', async () => {
       // 1. STT failure banner & recovery CTA
+      const warmupSpy = vi.fn().mockResolvedValue({
+        success: false,
+        error: 'CUDA OOM',
+      });
       window.sideflow = {
         isElectron: true,
-        warmupLocalStt: vi.fn().mockResolvedValue({
-          success: false,
-          error: 'CUDA OOM',
-        }),
+        warmupLocalStt: warmupSpy,
         transcribeAudioLocal: vi.fn(),
         getLocalSttStatus: vi.fn().mockResolvedValue({
           available: true,
@@ -1494,10 +1519,23 @@ describe('SideFlow Wave 2 UI/UX Remediation Acceptance & Regression Suite', () =
         />
       );
 
+      // Focus on #voice-record-btn must NOT trigger passive warmup
       await act(async () => {
         fireEvent.focus(
           screen.getByRole('button', { name: /Start voice dictation/i })
         );
+      });
+      expect(warmupSpy).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('stt-error-banner')).not.toBeInTheDocument();
+
+      // Explicit Preload Model trigger in STT config drawer warms up & displays 4-part error banner on failure
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: /Configure Local STT Engine & Microphone/i,
+        })
+      );
+      await act(async () => {
+        fireEvent.click(screen.getByTestId('preload-stt-model-btn'));
       });
 
       const errorBanner = await screen.findByTestId('stt-error-banner');

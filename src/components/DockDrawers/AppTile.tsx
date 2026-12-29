@@ -7,6 +7,9 @@ import {
   Play,
   ArrowLeft,
   ArrowRight,
+  FolderOpen,
+  Folder,
+  ChevronRight,
 } from 'lucide-react';
 import {
   AccentColor,
@@ -16,7 +19,12 @@ import {
 } from '../../types/sideflow';
 import { DynamicIcon } from '../DynamicIcon';
 import { FloatingPortal } from '../FloatingPortal';
-import { resolveDroppedFilePath } from '../../utils/fileMeta';
+import { acquireModalOpenGuard } from '../Modal';
+import {
+  extractFilenameFromPath,
+  isSafeAppIconUrl,
+  resolveDroppedFilePath,
+} from '../../utils/fileMeta';
 
 export const colorMap: Record<AccentColor, string> = {
   indigo: 'bg-indigo-500/20 border-indigo-500/40 text-indigo-300',
@@ -37,6 +45,7 @@ interface AppTileProps {
   dockIconSize?: DockIconSize;
   canMoveLeft?: boolean;
   canMoveRight?: boolean;
+  otherDrawers?: { id: string; title: string }[];
   onLaunch: (app: AppItem, drawerId: string) => void;
   onLaunchWithFile?: (
     app: AppItem,
@@ -47,7 +56,7 @@ interface AppTileProps {
     sourceDrawerId: string,
     draggedAppId: string,
     targetDrawerId: string,
-    targetAppId: string
+    targetAppId?: string
   ) => void;
   onMoveAppInDrawer?: (
     drawerId: string,
@@ -69,6 +78,7 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
   dockIconSize = 'normal',
   canMoveLeft = false,
   canMoveRight = false,
+  otherDrawers = [],
   onLaunch,
   onLaunchWithFile,
   onReorderApp,
@@ -79,8 +89,21 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
 }) => {
   const [isDragOverTile, setIsDragOverTile] = useState(false);
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const [isMoveToDrawerOpen, setIsMoveToDrawerOpen] = useState(false);
+  const [menuAnchorPoint, setMenuAnchorPoint] = useState<{
+    x: number;
+    y: number;
+  } | null>(null);
+  const [menuReturnFocus, setMenuReturnFocus] = useState<'launch' | 'more'>(
+    'more'
+  );
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
+  const launchBtnRef = useRef<HTMLButtonElement | null>(null);
+  const openWithFileInputRef = useRef<HTMLInputElement | null>(null);
   const styleClass = colorMap[app.color] || colorMap.indigo;
+  const safeCustomIconUrl = isSafeAppIconUrl(app.customIconUrl)
+    ? app.customIconUrl
+    : undefined;
 
   const effectClass =
     dockEffect === 'swing'
@@ -180,6 +203,30 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
     setIsDragOverTile(false);
   };
 
+  const handleOpenFileWithClick = async () => {
+    setIsMoreMenuOpen(false);
+    setIsMoveToDrawerOpen(false);
+    if (!onLaunchWithFile) return;
+    if (window.sideflow?.openFileDialog) {
+      const releaseBlurGuard = acquireModalOpenGuard();
+      let picked: string[] | null | undefined;
+      try {
+        picked = await window.sideflow.openFileDialog();
+      } finally {
+        releaseBlurGuard();
+      }
+      if (!picked || picked.length === 0) return;
+      const filePath = picked[0];
+      const fileName = extractFilenameFromPath(filePath);
+      onLaunchWithFile(app, filePath, fileName);
+      return;
+    }
+    if (openWithFileInputRef.current) {
+      openWithFileInputRef.current.value = '';
+      openWithFileInputRef.current.click();
+    }
+  };
+
   return (
     <div
       draggable={!isLocked}
@@ -187,11 +234,12 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
       data-app-cmd={app.cmd}
       title={`${app.name} — ${app.cmd}`}
       onContextMenu={(e) => {
-        if (onEdit) {
-          e.preventDefault();
-          e.stopPropagation();
-          onEdit(app, drawerId);
-        }
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuAnchorPoint({ x: e.clientX, y: e.clientY });
+        setMenuReturnFocus('launch');
+        setIsMoveToDrawerOpen(false);
+        setIsMoreMenuOpen(true);
       }}
       onDragStart={handleDragStart}
       onDragOver={handleDragOver}
@@ -203,22 +251,28 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
           : 'border-slate-800 hover:border-slate-600'
       }`}
     >
-      {/* Primary Un-Nested Launch Button (WCAG 4.1.2 — Single Tab Stop per Tile, Shift+F10/ContextMenu to Edit, Delete to Remove) */}
+      {/* Primary Un-Nested Launch Button (WCAG 4.1.2 — Shift+F10/ContextMenu for Actions, Delete to Remove) */}
       <button
+        ref={launchBtnRef}
         type="button"
         aria-label={`Launch ${app.name}`}
         aria-describedby={isRunning ? `running-status-${app.id}` : undefined}
-        aria-keyshortcuts="Shift+F10 Delete f"
+        aria-keyshortcuts="Shift+F10 Delete f Alt+ArrowLeft Alt+ArrowRight"
         title={`${app.name} — ${app.cmd}`}
         onClick={() => onLaunch(app, drawerId)}
         onKeyDown={(e) => {
-          if (
-            (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) &&
-            onEdit
-          ) {
+          if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
             e.preventDefault();
             e.stopPropagation();
-            onEdit(app, drawerId);
+            const rect = launchBtnRef.current?.getBoundingClientRect();
+            setMenuAnchorPoint(
+              rect
+                ? { x: rect.left + rect.width / 2, y: rect.bottom }
+                : null
+            );
+            setMenuReturnFocus('launch');
+            setIsMoveToDrawerOpen(false);
+            setIsMoreMenuOpen(true);
           } else if (e.key === 'Delete' && !isLocked) {
             e.preventDefault();
             e.stopPropagation();
@@ -266,9 +320,9 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
         <div
           className={`relative ${boxSizeClass} border ${styleClass} flex items-center justify-center mb-2 shadow-inner overflow-hidden`}
         >
-          {app.customIconUrl ? (
+          {safeCustomIconUrl ? (
             <img
-              src={app.customIconUrl}
+              src={safeCustomIconUrl}
               alt={`${app.name} icon`}
               data-testid={`custom-icon-${app.id}`}
               className={`${iconSizeClass} object-contain`}
@@ -302,7 +356,7 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
         </div>
       </button>
 
-      {/* Sibling Quick-Action Overlay Buttons (Edit / Remove — >= 28x28px hit targets) */}
+      {/* Sibling Quick-Action Overlay Buttons (Desktop-only via .sf-coarse-hide; >= 28x28px hit targets) */}
       <div
         data-tile-actions="true"
         draggable={false}
@@ -312,12 +366,11 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
           e.preventDefault();
           e.stopPropagation();
         }}
-        className="sf-hover-reveal absolute top-1 right-1 flex items-center gap-1.5 z-30"
+        className="sf-hover-reveal sf-coarse-hide absolute top-1 right-1 flex items-center gap-1.5 z-30"
       >
         {onToggleFavorite && (
           <button
             type="button"
-            tabIndex={-1}
             draggable={false}
             data-testid={`app-favorite-btn-${app.id}`}
             aria-pressed={Boolean(app.favorite)}
@@ -347,7 +400,6 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
         {onEdit && (
           <button
             type="button"
-            tabIndex={-1}
             draggable={false}
             data-testid={`edit-app-btn-${app.id}`}
             onMouseDown={(e) => e.stopPropagation()}
@@ -358,7 +410,7 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
               onEdit(app, drawerId);
             }}
             aria-label={`Edit ${app.name}`}
-            title={`Edit ${app.name} (or right-click / Shift+F10)`}
+            title={`Edit ${app.name} (or Shift+F10 -> Edit)`}
             className="min-w-[28px] min-h-[28px] sf-coarse-target rounded-full bg-slate-950/95 border border-slate-500/80 hover:border-indigo-400 text-slate-300 hover:text-indigo-300 hover:bg-indigo-950/90 flex items-center justify-center shadow-md transition cursor-pointer"
           >
             <Pencil className="w-3 h-3 pointer-events-none" aria-hidden="true" />
@@ -367,7 +419,6 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
         {!isLocked && (
           <button
             type="button"
-            tabIndex={-1}
             draggable={false}
             data-testid={`remove-app-btn-${app.id}`}
             onMouseDown={(e) => e.stopPropagation()}
@@ -386,7 +437,26 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
         )}
       </div>
 
-      {/* Touch / Coarse-Pointer Overflow Actions Button + FloatingPortal Menu (P-202, P-203) */}
+      {/* Hidden File Input for "Open File With..." Browser Fallback */}
+      {onLaunchWithFile && (
+        <input
+          ref={openWithFileInputRef}
+          type="file"
+          tabIndex={-1}
+          aria-hidden="true"
+          data-testid={`app-open-with-input-${app.id}`}
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            const filePath = resolveDroppedFilePath(file);
+            onLaunchWithFile(app, filePath, file.name);
+            e.target.value = '';
+          }}
+        />
+      )}
+
+      {/* Touch / Coarse-Pointer Overflow Actions Button + FloatingPortal Menu (P-202, P-203, R1.7) */}
       <button
         ref={moreBtnRef}
         type="button"
@@ -400,6 +470,9 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
+          setMenuAnchorPoint(null);
+          setMenuReturnFocus('more');
+          setIsMoveToDrawerOpen(false);
           setIsMoreMenuOpen((prev) => !prev);
         }}
         className="sf-coarse-only sf-coarse-target min-w-[28px] min-h-[28px] absolute bottom-1 right-1 rounded-full bg-slate-950/95 border border-slate-500/80 hover:border-indigo-400 text-slate-200 hover:text-white items-center justify-center shadow-md transition z-30 cursor-pointer"
@@ -410,16 +483,20 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
       <FloatingPortal
         isOpen={isMoreMenuOpen}
         anchorRef={moreBtnRef}
-        returnFocusRef={moreBtnRef}
+        anchorPoint={menuAnchorPoint}
+        returnFocusRef={menuReturnFocus === 'launch' ? launchBtnRef : moreBtnRef}
         placement="bottom-end"
-        onClose={() => setIsMoreMenuOpen(false)}
+        onClose={() => {
+          setIsMoreMenuOpen(false);
+          setIsMoveToDrawerOpen(false);
+        }}
         autoFocusFirst
         trapFocus
         closeOnOutsidePointerDown
         role="menu"
         ariaLabel={`${app.name} actions`}
         dataTestId={`app-more-menu-${app.id}`}
-        className="min-w-[164px] rounded-xl bg-slate-900 border border-slate-500/80 shadow-2xl p-1.5 space-y-0.5 text-xs"
+        className="min-w-[180px] rounded-xl bg-slate-900 border border-slate-500/80 shadow-2xl p-1.5 space-y-0.5 text-xs"
       >
         <button
           type="button"
@@ -428,11 +505,23 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
             setIsMoreMenuOpen(false);
             onLaunch(app, drawerId);
           }}
-          className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-indigo-600/30 flex items-center gap-2 transition"
+          className="w-full min-h-[32px] sf-coarse-target px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-indigo-600/30 flex items-center gap-2 transition"
         >
           <Play className="w-3.5 h-3.5 text-indigo-400 shrink-0" aria-hidden="true" />
           <span>Launch</span>
         </button>
+        {onLaunchWithFile && (
+          <button
+            type="button"
+            role="menuitem"
+            data-testid={`app-open-with-btn-${app.id}`}
+            onClick={() => void handleOpenFileWithClick()}
+            className="w-full min-h-[32px] sf-coarse-target px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-indigo-600/30 flex items-center gap-2 transition"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-cyan-400 shrink-0" aria-hidden="true" />
+            <span>Open File With...</span>
+          </button>
+        )}
         {onToggleFavorite && (
           <button
             type="button"
@@ -441,7 +530,7 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
               setIsMoreMenuOpen(false);
               onToggleFavorite(drawerId, app.id);
             }}
-            className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-amber-600/20 flex items-center gap-2 transition"
+            className="w-full min-h-[32px] sf-coarse-target px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-amber-600/20 flex items-center gap-2 transition"
           >
             <Star
               className={`w-3.5 h-3.5 text-amber-400 shrink-0 ${
@@ -460,7 +549,7 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
               setIsMoreMenuOpen(false);
               onEdit(app, drawerId);
             }}
-            className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-slate-800 flex items-center gap-2 transition"
+            className="w-full min-h-[32px] sf-coarse-target px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-slate-800 flex items-center gap-2 transition"
           >
             <Pencil className="w-3.5 h-3.5 text-indigo-300 shrink-0" aria-hidden="true" />
             <span>Edit</span>
@@ -476,7 +565,7 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
                 setIsMoreMenuOpen(false);
                 onMoveAppInDrawer(drawerId, app.id, 'left');
               }}
-              className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 transition"
+              className="w-full min-h-[32px] sf-coarse-target px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 transition"
             >
               <ArrowLeft className="w-3.5 h-3.5 text-cyan-300 shrink-0" aria-hidden="true" />
               <span>Move Left</span>
@@ -489,12 +578,59 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
                 setIsMoreMenuOpen(false);
                 onMoveAppInDrawer(drawerId, app.id, 'right');
               }}
-              className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 transition"
+              className="w-full min-h-[32px] sf-coarse-target px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none flex items-center gap-2 transition"
             >
               <ArrowRight className="w-3.5 h-3.5 text-cyan-300 shrink-0" aria-hidden="true" />
               <span>Move Right</span>
             </button>
           </>
+        )}
+        {onReorderApp && !isLocked && otherDrawers.length > 0 && (
+          <div>
+            <button
+              type="button"
+              role="menuitem"
+              aria-expanded={isMoveToDrawerOpen}
+              data-testid={`app-move-drawer-btn-${app.id}`}
+              onClick={() => setIsMoveToDrawerOpen((prev) => !prev)}
+              className="w-full min-h-[32px] sf-coarse-target px-2.5 py-1.5 rounded-lg text-left text-slate-100 hover:bg-slate-800 flex items-center justify-between gap-2 transition"
+            >
+              <span className="flex items-center gap-2">
+                <Folder className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+                <span>Move to Drawer</span>
+              </span>
+              <ChevronRight
+                className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-transform ${
+                  isMoveToDrawerOpen ? 'rotate-90' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+            {isMoveToDrawerOpen && (
+              <div
+                role="group"
+                aria-label="Target drawers"
+                className="pl-4 pr-1 py-0.5 space-y-0.5"
+              >
+                {otherDrawers.map((targetDrawer) => (
+                  <button
+                    key={targetDrawer.id}
+                    type="button"
+                    role="menuitem"
+                    data-testid={`app-move-to-drawer-${app.id}-${targetDrawer.id}`}
+                    onClick={() => {
+                      setIsMoreMenuOpen(false);
+                      setIsMoveToDrawerOpen(false);
+                      onReorderApp(drawerId, app.id, targetDrawer.id);
+                    }}
+                    className="w-full min-h-[28px] sf-coarse-target px-2 py-1 rounded-lg text-left text-slate-200 hover:bg-indigo-600/30 hover:text-white truncate transition"
+                  >
+                    {targetDrawer.title}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         )}
         {!isLocked && (
           <button
@@ -504,7 +640,7 @@ export const AppTile: React.FC<AppTileProps> = React.memo(({
               setIsMoreMenuOpen(false);
               onDelete(drawerId, app.id);
             }}
-            className="w-full min-h-[32px] px-2.5 py-1.5 rounded-lg text-left text-rose-300 hover:bg-rose-950/60 flex items-center gap-2 transition"
+            className="w-full min-h-[32px] sf-coarse-target px-2.5 py-1.5 rounded-lg text-left text-rose-300 hover:bg-rose-950/60 flex items-center gap-2 transition"
           >
             <X className="w-3.5 h-3.5 text-rose-400 shrink-0" aria-hidden="true" />
             <span>Remove</span>

@@ -308,6 +308,9 @@ describe('E2E Workflow 4: Notes, Jira ADF, Spellcheck Proofing & Voice STT', () 
     expect(
       screen.queryByTestId('stt-model-progressbar-container')
     ).not.toBeInTheDocument();
+    expect(screen.getByTestId('stt-download-status-live')).toHaveTextContent(
+      /cancelled/i
+    );
 
     act(() => {
       activeRecognition?.onresult?.({
@@ -500,13 +503,13 @@ describe('E2E Workflow 4: Notes, Jira ADF, Spellcheck Proofing & Voice STT', () 
       target: { value: 'webgpu-whisper' },
     });
     await act(async () => {
-      fireEvent.focus(
-        screen.getByRole('button', { name: /Start voice dictation/i })
-      );
+      fireEvent.click(screen.getByTestId('preload-stt-model-btn'));
     });
     const errBanner = await screen.findByTestId('stt-error-banner');
     expect(errBanner).toHaveAttribute('role', 'alert');
     expect(errBanner).toHaveTextContent(/Strict Offline Mode/i);
+    expect(screen.getByTestId('stt-error-retry-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('stt-error-recovery-btn')).toBeInTheDocument();
 
     // -----------------------------------------------------------------------
     // 8. Delete Note & Undo (Trash Restore)

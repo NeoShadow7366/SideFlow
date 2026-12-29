@@ -1,11 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import {
+  clearLastSelfWrittenImageSignature,
   ClipboardApiLike,
   ClipboardNativeImageLike,
   computeBitmapSampleSignature,
   decodePngDataUrl,
   NativeImageFactoryLike,
+  readPngFromClipboardIfChanged,
   verifyClipboardMatchesImage,
   writePngDataUrlToClipboard,
 } from '../../electron/clipboardImage';
@@ -18,7 +20,8 @@ const VALID_PNG_DATA_URL = `data:image/png;base64,${VALID_PNG_BASE64}`;
 function makeFakeNativeImage(
   width: number,
   height: number,
-  rgb: [number, number, number]
+  rgb: [number, number, number],
+  pngBytes?: Buffer
 ): ClipboardNativeImageLike {
   const buf = Buffer.alloc(width * height * 4);
   for (let i = 0; i < width * height; i += 1) {
@@ -28,10 +31,12 @@ function makeFakeNativeImage(
     buf[o + 2] = rgb[2];
     buf[o + 3] = 255;
   }
+  const effectivePng = pngBytes ?? Buffer.from(VALID_PNG_BASE64, 'base64');
   return {
     isEmpty: () => width <= 0 || height <= 0,
     getSize: () => ({ width, height }),
     toBitmap: () => buf,
+    toPNG: () => effectivePng,
   };
 }
 
@@ -203,5 +208,97 @@ describe('Electron clipboardImage helper', () => {
 
     expect(ok).toBe(false);
     expect(windowsFallback).toHaveBeenCalledTimes(1);
+  });
+
+  it('readPngFromClipboardIfChanged detects new PNG images, deduplicates unchanged images, and skips self-writes', async () => {
+    clearLastSelfWrittenImageSignature();
+    const selfImg = makeFakeNativeImage(4, 4, [10, 20, 30]);
+    const externalImg1 = makeFakeNativeImage(8, 8, [100, 150, 200]);
+    const externalImg2 = makeFakeNativeImage(8, 8, [220, 10, 10]);
+    let currentClipImg: ClipboardNativeImageLike = makeEmptyNativeImage();
+
+    const nativeImage: NativeImageFactoryLike = {
+      createFromBuffer: vi.fn(() => selfImg),
+      createFromDataURL: vi.fn(() => selfImg),
+    };
+    const clipboard: ClipboardApiLike = {
+      writeImage: vi.fn((img) => {
+        currentClipImg = img;
+      }),
+      readImage: vi.fn(() => currentClipImg),
+      clear: vi.fn(),
+    };
+
+    // 1. Self-write via writePngDataUrlToClipboard is skipped by readPngFromClipboardIfChanged
+    const wrote = await writePngDataUrlToClipboard(VALID_PNG_DATA_URL, {
+      nativeImage,
+      clipboard,
+      platform: 'linux',
+      sleep: async () => {},
+    });
+    expect(wrote).toBe(true);
+
+    const selfPoll = readPngFromClipboardIfChanged(clipboard);
+    expect(selfPoll.changed).toBe(false);
+    expect(selfPoll.skippedSelfWrite).toBe(true);
+
+    // 2. External PNG image change is captured
+    currentClipImg = externalImg1;
+    const firstExternal = readPngFromClipboardIfChanged(clipboard, {
+      lastCapturedKey: selfPoll.key,
+    });
+    expect(firstExternal.changed).toBe(true);
+    expect(firstExternal.width).toBe(8);
+    expect(firstExternal.height).toBe(8);
+    expect(firstExternal.dataUrl).toMatch(/^data:image\/png;base64,/);
+
+    // 3. Repeated poll with same image does not re-emit
+    const samePoll = readPngFromClipboardIfChanged(clipboard, {
+      lastCapturedKey: firstExternal.key,
+    });
+    expect(samePoll.changed).toBe(false);
+
+    // 4. Subsequent external image emits again
+    currentClipImg = externalImg2;
+    const secondExternal = readPngFromClipboardIfChanged(clipboard, {
+      lastCapturedKey: samePoll.key,
+    });
+    expect(secondExternal.changed).toBe(true);
+    expect(secondExternal.key).not.toBe(firstExternal.key);
+  });
+
+  it('readPngFromClipboardIfChanged downscales oversized PNG images or fails closed if still over bound', () => {
+    clearLastSelfWrittenImageSignature();
+    const pngHeader = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+    const bigPng = Buffer.concat([pngHeader, Buffer.alloc(4096, 0x41)]);
+    const smallPng = Buffer.from(VALID_PNG_BASE64, 'base64');
+
+    const resizeSpy = vi.fn(({ width, height }: { width?: number; height?: number }) =>
+      makeFakeNativeImage(width || 200, height || 200, [50, 60, 70], smallPng)
+    );
+    const oversizedWithResize: ClipboardNativeImageLike = {
+      ...makeFakeNativeImage(800, 600, [50, 60, 70], bigPng),
+      resize: resizeSpy,
+    };
+
+    const res = readPngFromClipboardIfChanged(
+      { readImage: () => oversizedWithResize },
+      { maxDataUrlLength: 1024 }
+    );
+    expect(resizeSpy).toHaveBeenCalled();
+    expect(res.changed).toBe(true);
+    expect(res.dataUrl!.length).toBeLessThanOrEqual(1024);
+    expect(res.width).toBe(800);
+    expect(res.height).toBe(600);
+
+    // Without resize capability, oversized PNG fails closed (changed: false)
+    const oversizedNoResize = makeFakeNativeImage(800, 600, [50, 60, 70], bigPng);
+    const blocked = readPngFromClipboardIfChanged(
+      { readImage: () => oversizedNoResize },
+      { maxDataUrlLength: 1024 }
+    );
+    expect(blocked.changed).toBe(false);
   });
 });

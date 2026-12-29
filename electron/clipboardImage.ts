@@ -7,6 +7,7 @@ import { resolveWinSystem32Binary } from './updateVerifier';
 
 const PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
 const MAX_PNG_DATA_URL_LENGTH = 40 * 1024 * 1024;
+const DEFAULT_CAPTURED_PNG_MAX_DATA_URL_LENGTH = 500 * 1024;
 const PNG_SIGNATURE = Buffer.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
 ]);
@@ -16,6 +17,8 @@ export interface ClipboardNativeImageLike {
   isEmpty(): boolean;
   getSize(): { width: number; height: number };
   toBitmap(): Buffer;
+  toPNG?(): Buffer;
+  resize?(options: { width?: number; height?: number }): ClipboardNativeImageLike;
 }
 
 export interface NativeImageFactoryLike {
@@ -33,6 +36,31 @@ export interface BitmapSampleSignature {
   width: number;
   height: number;
   sig: string;
+}
+
+export interface ReadPngClipboardOptions {
+  lastCapturedKey?: string | null;
+  ignoredSignature?: BitmapSampleSignature | null;
+  maxDataUrlLength?: number;
+}
+
+export interface ReadPngClipboardResult {
+  changed: boolean;
+  key: string | null;
+  dataUrl?: string;
+  width?: number;
+  height?: number;
+  skippedSelfWrite?: boolean;
+}
+
+let lastSelfWrittenImageSig: BitmapSampleSignature | null = null;
+
+export function clearLastSelfWrittenImageSignature(): void {
+  lastSelfWrittenImageSig = null;
+}
+
+export function getLastSelfWrittenImageSignature(): BitmapSampleSignature | null {
+  return lastSelfWrittenImageSig;
 }
 
 export interface WritePngClipboardDeps {
@@ -264,6 +292,7 @@ export async function writePngDataUrlToClipboard(
     }
 
     if (verifyClipboardMatchesImage(clipboard, expectedSig)) {
+      lastSelfWrittenImageSig = expectedSig;
       return true;
     }
   }
@@ -272,6 +301,7 @@ export async function writePngDataUrlToClipboard(
     try {
       const fallbackOk = await windowsFallback(pngBuffer);
       if (fallbackOk && verifyClipboardMatchesImage(clipboard, expectedSig)) {
+        lastSelfWrittenImageSig = expectedSig;
         return true;
       }
     } catch {
@@ -280,4 +310,137 @@ export async function writePngDataUrlToClipboard(
   }
 
   return false;
+}
+
+/**
+ * Reads the current OS clipboard image if it changed since `lastCapturedKey`,
+ * skipping self-writes performed via `writePngDataUrlToClipboard` and bounding
+ * the resulting PNG data URL length (scaling down when `resize()` is available).
+ */
+export function readPngFromClipboardIfChanged(
+  clip: Pick<ClipboardApiLike, 'readImage'>,
+  options?: ReadPngClipboardOptions
+): ReadPngClipboardResult {
+  let img: ClipboardNativeImageLike | null | undefined;
+  try {
+    img = clip.readImage();
+  } catch {
+    return { changed: false, key: options?.lastCapturedKey ?? null };
+  }
+
+  if (!img || img.isEmpty()) {
+    return { changed: false, key: null };
+  }
+
+  const sampleSig = computeBitmapSampleSignature(img);
+  if (!sampleSig) {
+    return { changed: false, key: null };
+  }
+
+  let bmpHash: string;
+  try {
+    bmpHash = crypto.createHash('sha1').update(img.toBitmap()).digest('hex');
+  } catch {
+    return { changed: false, key: null };
+  }
+  const key = `${sampleSig.width}x${sampleSig.height}:${bmpHash}`;
+
+  const ignoredSig =
+    options?.ignoredSignature !== undefined
+      ? options.ignoredSignature
+      : lastSelfWrittenImageSig;
+
+  if (
+    ignoredSig &&
+    ignoredSig.width === sampleSig.width &&
+    ignoredSig.height === sampleSig.height &&
+    ignoredSig.sig === sampleSig.sig
+  ) {
+    return { changed: false, key, skippedSelfWrite: true };
+  }
+
+  if (options?.ignoredSignature === undefined && lastSelfWrittenImageSig) {
+    lastSelfWrittenImageSig = null;
+  }
+
+  if (options?.lastCapturedKey && key === options.lastCapturedKey) {
+    return { changed: false, key };
+  }
+
+  if (typeof img.toPNG !== 'function') {
+    return { changed: false, key };
+  }
+
+  let pngBuf: Buffer;
+  try {
+    pngBuf = img.toPNG();
+  } catch {
+    return { changed: false, key };
+  }
+  if (
+    !pngBuf ||
+    pngBuf.length < 24 ||
+    !pngBuf.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+  ) {
+    return { changed: false, key };
+  }
+
+  const maxLen = Math.max(
+    1024,
+    Math.min(
+      1_500_000,
+      options?.maxDataUrlLength ?? DEFAULT_CAPTURED_PNG_MAX_DATA_URL_LENGTH
+    )
+  );
+  let dataUrl = `${PNG_DATA_URL_PREFIX}${pngBuf.toString('base64')}`;
+
+  if (dataUrl.length > maxLen && typeof img.resize === 'function') {
+    let currentImg: ClipboardNativeImageLike = img;
+    for (let attempt = 0; attempt < 3 && dataUrl.length > maxLen; attempt += 1) {
+      const curSize = currentImg.getSize();
+      if (!curSize || curSize.width <= 0 || curSize.height <= 0) break;
+      const ratio = Math.min(
+        0.75,
+        Math.sqrt((maxLen * 0.78) / dataUrl.length)
+      );
+      const nextWidth = Math.max(64, Math.round(curSize.width * ratio));
+      const nextHeight = Math.max(64, Math.round(curSize.height * ratio));
+      if (nextWidth >= curSize.width && nextHeight >= curSize.height) break;
+      if (typeof currentImg.resize !== 'function') break;
+      try {
+        const resized = currentImg.resize({
+          width: nextWidth,
+          height: nextHeight,
+        });
+        if (!resized || resized.isEmpty() || typeof resized.toPNG !== 'function') {
+          break;
+        }
+        const nextPng = resized.toPNG();
+        if (
+          !nextPng ||
+          nextPng.length < 24 ||
+          !nextPng.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+        ) {
+          break;
+        }
+        currentImg = resized;
+        pngBuf = nextPng;
+        dataUrl = `${PNG_DATA_URL_PREFIX}${pngBuf.toString('base64')}`;
+      } catch {
+        break;
+      }
+    }
+  }
+
+  if (dataUrl.length > maxLen) {
+    return { changed: false, key };
+  }
+
+  return {
+    changed: true,
+    key,
+    dataUrl,
+    width: sampleSig.width,
+    height: sampleSig.height,
+  };
 }

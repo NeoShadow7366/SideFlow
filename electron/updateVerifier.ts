@@ -90,7 +90,7 @@ export function resolveWinSystem32Binary(
  */
 export function splitCliArgs(rawArgs?: string | null): string[] {
   if (!rawArgs || typeof rawArgs !== 'string') return [];
-  const trimmed = rawArgs.trim();
+  const trimmed = rawArgs.replace(/[\r\n\0]/g, '').trim();
   if (!trimmed) return [];
 
   const tokens: string[] = [];
@@ -103,21 +103,28 @@ export function splitCliArgs(rawArgs?: string | null): string[] {
       if (ch === '\\' && i + 1 < trimmed.length && trimmed[i + 1] === quoteChar) {
         current += quoteChar;
         i += 1;
+      } else if (quoteChar === '"' && ch === '"' && trimmed[i + 1] === '"') {
+        current += '"';
+        i += 1;
       } else if (ch === quoteChar) {
         quoteChar = null;
       } else {
         current += ch;
       }
-    } else if (ch === '"' || ch === "'") {
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
       quoteChar = ch;
-    } else if (/\s/.test(ch)) {
+      continue;
+    }
+    if (/\s/.test(ch)) {
       if (current.length > 0) {
         tokens.push(current);
         current = '';
       }
-    } else {
-      current += ch;
+      continue;
     }
+    current += ch;
   }
   if (current.length > 0) {
     tokens.push(current);

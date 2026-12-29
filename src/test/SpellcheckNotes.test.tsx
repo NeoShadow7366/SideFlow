@@ -13,6 +13,7 @@ import {
   fireEvent,
   within,
   waitFor,
+  act,
 } from '@testing-library/react';
 import {
   AdfDocNode,
@@ -474,6 +475,266 @@ describe('Chrome & Word-Style Spellcheck Engine, Context Menu & Proofing Suite',
       // Toggle spellcheck off via popover toggle switch
       fireEvent.click(within(popover).getByTestId('toggle-spellcheck-switch'));
       expect(textarea).toHaveAttribute('spellcheck', 'false');
+    });
+
+    it('supports en-GB variants, extended contractions, non-English locale pass-through, and setSpellCheckerLanguages IPC sync', () => {
+      // en-GB variants & contractions should not be flagged as misspelled
+      const ukAndContractions =
+        "The programme will analyse colour and centre behaviour for our favourite organisation, and it'll work as they'll verify what we would've, could've, and should've shipped — that'll help.";
+      expect(
+        findMisspellingsInText(ukAndContractions, { lang: 'en-GB' })
+      ).toHaveLength(0);
+      expect(isWordSpelledCorrectly('colour', undefined, undefined, 'en-GB')).toBe(
+        true
+      );
+      expect(isWordSpelledCorrectly("would've")).toBe(true);
+      expect(isWordSpelledCorrectly("it'll")).toBe(true);
+
+      // Non-English lang skips English-only JS underlining so native Hunspell handles it
+      expect(
+        findMisspellingsInText('Hola mundo bonjour merci', { lang: 'es-ES' })
+      ).toHaveLength(0);
+      expect(
+        findMisspellingsInAdfDoc(markdownToAdf('Hallo Welt merci'), {
+          lang: 'de-DE',
+        })
+      ).toHaveLength(0);
+
+      // NotesView reads sideflow_stt_settings and calls setSpellCheckerLanguages
+      const setLangsSpy = vi.fn().mockResolvedValue(true);
+      window.sideflow = {
+        setSpellCheckerLanguages: setLangsSpy,
+      } as unknown as typeof window.sideflow;
+
+      render(
+        <NotesHarness
+          initialNotes={[
+            {
+              id: 'note-locale-sync',
+              title: 'Locale Test',
+              body: 'Hola mundo amigo',
+              format: 'markdown',
+            },
+          ]}
+        />
+      );
+      expect(setLangsSpy).toHaveBeenCalledWith(['en-US']);
+
+      const langSelect = screen.getByLabelText(
+        'Dictation Language'
+      ) as HTMLSelectElement;
+      fireEvent.change(langSelect, { target: { value: 'es-ES' } });
+      expect(setLangsSpy).toHaveBeenCalledWith(['es-ES']);
+      expect(
+        screen.queryByTestId('spellcheck-issue-count-badge')
+      ).not.toBeInTheDocument();
+    });
+
+    it('resolves Electron onSpellCheckContextMenu wordStart/wordEnd nearest pointer/caret (never stale selectionStart), restores title focus, portals context menu to document.body at z-[90], and shows >=100 match truncation notice', async () => {
+      type SpellCtxParams = {
+        x: number;
+        y: number;
+        misspelledWord: string;
+        dictionarySuggestions: string[];
+        selectionText: string;
+        isEditable: boolean;
+      };
+      let registeredCtxHandler: ((params: SpellCtxParams) => void) | null = null;
+
+      window.sideflow = {
+        onSpellCheckContextMenu: vi.fn((cb: (params: SpellCtxParams) => void) => {
+          registeredCtxHandler = cb;
+          return () => {
+            registeredCtxHandler = null;
+          };
+        }),
+      } as unknown as typeof window.sideflow;
+
+      const manyTypos = Array.from({ length: 105 }, () => 'teh').join(' ');
+      render(
+        <NotesHarness
+          initialNotes={[
+            {
+              id: 'note-r1-2',
+              title: 'Release recieve plan',
+              body: `First line clean.\nSecond line has recieve here.\n${manyTypos}`,
+              format: 'markdown',
+            },
+          ]}
+        />
+      );
+
+      // 1. Stale caret at offset 0 while Electron reports right-clicked "recieve"
+      const textarea = screen.getByLabelText('Note Body') as HTMLTextAreaElement;
+      textarea.focus();
+      textarea.setSelectionRange(0, 0);
+      fireEvent.contextMenu(textarea);
+
+      const triggerCtx = registeredCtxHandler as
+        | ((params: SpellCtxParams) => void)
+        | null;
+      expect(triggerCtx).not.toBeNull();
+      act(() => {
+        triggerCtx!({
+          x: 120,
+          y: 680,
+          misspelledWord: 'recieve',
+          dictionarySuggestions: ['receive'],
+          selectionText: '',
+          isEditable: true,
+        });
+      });
+
+      const menu = screen.getByTestId('spellcheck-context-menu');
+      expect(menu.parentElement).toBe(document.body);
+      expect(menu.className).toContain('z-[90]');
+      expect(menu.className).toContain('max-h-[calc(100vh-16px)]');
+      expect(menu.className).toContain('overflow-y-auto');
+
+      fireEvent.click(within(menu).getByTestId('spellcheck-suggestion-receive'));
+      // "First" at index 0 must remain intact; "recieve" on line 2 was replaced!
+      expect(textarea.value.startsWith('First line clean.\nSecond line has receive here.')).toBe(
+        true
+      );
+
+      // 2. Title right-click replacement restores focus to #note-title-input
+      const titleInput = screen.getByLabelText('Note Title') as HTMLInputElement;
+      titleInput.focus();
+      titleInput.setSelectionRange(10, 10);
+      fireEvent.contextMenu(titleInput);
+      const titleMenu = screen.getByTestId('spellcheck-context-menu');
+      fireEvent.click(
+        within(titleMenu).getByTestId('spellcheck-suggestion-receive')
+      );
+      expect(titleInput.value).toBe('Release receive plan');
+      await waitFor(() => {
+        expect(document.activeElement).toBe(titleInput);
+      });
+
+      // 3. Proofing popover shows truncation notice when >= 100 misspellings
+      fireEvent.keyDown(window, { key: 'F7' });
+      const popover = screen.getByTestId('spellcheck-proofing-popover');
+      expect(
+        within(popover).getByTestId('proofing-truncation-notice')
+      ).toHaveTextContent(/Showing the first 100 spelling issues/i);
+    });
+
+    it('re-resolves duplicate misspelled word nearest backdrop pointer even when cursor sits on earlier matching occurrence, and renders sf-adf-active-badge on active ADF note', () => {
+      type SpellCtxParams = {
+        x: number;
+        y: number;
+        misspelledWord: string;
+        dictionarySuggestions: string[];
+        selectionText: string;
+        isEditable: boolean;
+      };
+      let registeredCtxHandler: ((params: SpellCtxParams) => void) | null = null;
+
+      window.sideflow = {
+        onSpellCheckContextMenu: vi.fn((cb: (params: SpellCtxParams) => void) => {
+          registeredCtxHandler = cb;
+          return () => {
+            registeredCtxHandler = null;
+          };
+        }),
+      } as unknown as typeof window.sideflow;
+
+      render(
+        <NotesHarness
+          initialNotes={[
+            {
+              id: 'note-dup-teh',
+              title: 'Duplicate Test',
+              body: 'teh first and teh second',
+              format: 'markdown',
+            },
+            {
+              id: 'note-adf-badge',
+              title: 'Active ADF Badge',
+              body: '',
+              format: 'adf',
+            },
+          ]}
+        />
+      );
+
+      const textarea = screen.getByLabelText('Note Body') as HTMLTextAreaElement;
+      const backdrop = screen.getByTestId('markdown-spellcheck-backdrop');
+
+      // Find the second "teh" text node inside the backdrop
+      const textNodes: Text[] = [];
+      const walker = document.createTreeWalker(backdrop, NodeFilter.SHOW_TEXT);
+      let node = walker.nextNode();
+      while (node) {
+        textNodes.push(node as Text);
+        node = walker.nextNode();
+      }
+      const tehNodes = textNodes.filter((n) => n.textContent === 'teh');
+      expect(tehNodes.length).toBeGreaterThanOrEqual(2);
+      const secondTehNode = tehNodes[1];
+
+      // Place caret at 0 (sitting right on the FIRST "teh"!)
+      textarea.focus();
+      textarea.setSelectionRange(0, 0);
+      fireEvent.contextMenu(textarea);
+
+      const observedPointerStates: Array<{
+        textareaPE: string;
+        backdropPE: string;
+      }> = [];
+      const originalCaretPos = (
+        document as unknown as { caretPositionFromPoint?: unknown }
+      ).caretPositionFromPoint;
+      (
+        document as unknown as {
+          caretPositionFromPoint?: (
+            x: number,
+            y: number
+          ) => { offsetNode: Node; offset: number } | null;
+        }
+      ).caretPositionFromPoint = vi.fn(() => {
+        observedPointerStates.push({
+          textareaPE: textarea.style.pointerEvents,
+          backdropPE: backdrop.style.pointerEvents,
+        });
+        return { offsetNode: secondTehNode, offset: 1 };
+      });
+
+      try {
+        expect(registeredCtxHandler).not.toBeNull();
+        act(() => {
+          registeredCtxHandler!({
+            x: 240,
+            y: 120,
+            misspelledWord: 'teh',
+            dictionarySuggestions: ['the'],
+            selectionText: '',
+            isEditable: true,
+          });
+        });
+      } finally {
+        (
+          document as unknown as { caretPositionFromPoint?: unknown }
+        ).caretPositionFromPoint = originalCaretPos;
+      }
+
+      expect(observedPointerStates).toEqual([
+        { textareaPE: 'none', backdropPE: 'auto' },
+      ]);
+      expect(textarea.style.pointerEvents).toBe('');
+      expect(backdrop.style.pointerEvents).toBe('');
+
+      const menu = screen.getByTestId('spellcheck-context-menu');
+      fireEvent.click(within(menu).getByTestId('spellcheck-suggestion-the'));
+      expect(textarea.value).toBe('teh first and the second');
+
+      // Switch to ADF note tab and confirm active ADF badge has sf-adf-active-badge
+      const adfTab = screen.getByText('Active ADF Badge').closest('button')!;
+      fireEvent.click(adfTab);
+      const adfBadge = within(adfTab).getByText('ADF');
+      expect(adfBadge.className).toContain('sf-adf-active-badge');
+      expect(adfBadge.className).toContain('bg-slate-950/90');
+      expect(adfBadge.className).toContain('text-white');
     });
   });
 });

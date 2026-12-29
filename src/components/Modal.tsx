@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 
 export interface ModalProps {
   isOpen: boolean;
@@ -95,6 +96,9 @@ export const Modal: React.FC<ModalProps> = ({
     if (!isOpen) return;
 
     previousFocusRef.current = document.activeElement as HTMLElement | null;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('sideflow:dismiss-portals'));
+    }
     const releaseModalGuard = acquireModalOpenGuard();
 
     // Ensure initial focus lands on initialFocusRef (if provided) or inside the modal
@@ -171,13 +175,24 @@ export const Modal: React.FC<ModalProps> = ({
         } catch {
           // ignore
         }
+      } else if (!document.body.hasAttribute('data-sideflow-modal-open')) {
+        const fallbackEl =
+          document.getElementById('sideflow-main') ??
+          document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+        if (fallbackEl && document.body.contains(fallbackEl)) {
+          try {
+            fallbackEl.focus();
+          } catch {
+            // ignore
+          }
+        }
       }
     };
   }, [isOpen]);
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div
       id={id}
       data-testid={dataTestId}
@@ -201,7 +216,7 @@ export const Modal: React.FC<ModalProps> = ({
           pointerDownOnBackdropRef.current = false;
         }
       }}
-      className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 overflow-y-auto"
+      className="fixed inset-0 bg-black/75 backdrop-blur-sm z-[70] flex items-center justify-center p-4 overflow-y-auto"
     >
       <div
         ref={panelRef}
@@ -217,6 +232,7 @@ export const Modal: React.FC<ModalProps> = ({
       >
         {children}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

@@ -13,6 +13,8 @@ import {
   isAppProcessRunning,
   formatQuickHotkeyBadge,
   executeAppCommand,
+  isSafeAppIconUrl,
+  splitCliArgs,
 } from '../utils/fileMeta';
 import {
   alignOrDistributeNodes,
@@ -949,7 +951,7 @@ describe('Mermaid & SVG Flowchart utilities', () => {
         {
           from: 'JwtAuthService',
           to: 'SessionStore',
-          cardinality: '*--',
+          cardinality: '"1" *-- "many"',
           label: 'manages',
           arrow: 'circle',
         },
@@ -961,7 +963,7 @@ describe('Mermaid & SVG Flowchart utilities', () => {
       expect(regenerated).toContain('<<interface>>');
       expect(regenerated).toContain('+verify(token) bool');
       expect(regenerated).toContain('IAuthenticator <|.. JwtAuthService : implements');
-      expect(regenerated).toContain('JwtAuthService *-- SessionStore : manages');
+      expect(regenerated).toContain('JwtAuthService "1" *-- "many" SessionStore : manages');
 
       const svg = generateStandaloneSVG(parsed!);
       expect(svg).toContain('&lt;&lt;interface&gt;&gt;');
@@ -1856,6 +1858,33 @@ describe('Shared Storage Sync, Spellcheck Cache & WhisperWorker Pipeline Cache',
     expect(flow!.edges).toEqual([
       { from: 'n1', to: 'n2' },
       { from: 'n2', to: 'n3', label: 'Next' },
+    ]);
+  });
+
+  it('validates icon URLs via shared isSafeAppIconUrl and tokenizes CLI flags via unified splitCliArgs', () => {
+    const validHash = 'a'.repeat(40);
+    expect(isSafeAppIconUrl(`sideflow-icon://cache/${validHash}.png`)).toBe(true);
+    expect(isSafeAppIconUrl('data:image/png;base64,iVBORw0KGgo=')).toBe(true);
+    expect(isSafeAppIconUrl('blob:https://sideflow.local/1234')).toBe(true);
+    expect(isSafeAppIconUrl('https://cdn.example.com/app.png')).toBe(true);
+
+    expect(isSafeAppIconUrl('javascript:alert(1)')).toBe(false);
+    expect(isSafeAppIconUrl('vbscript:msgbox(1)')).toBe(false);
+    expect(isSafeAppIconUrl('file:///C:/Windows/System32/calc.exe')).toBe(false);
+    expect(isSafeAppIconUrl('//server/share/icon.png')).toBe(false);
+    expect(isSafeAppIconUrl('\\\\server\\share\\icon.png')).toBe(false);
+    expect(isSafeAppIconUrl(`sideflow-icon://cache/../${validHash}.png`)).toBe(false);
+    expect(isSafeAppIconUrl('sideflow-icon://cache/short.png')).toBe(false);
+
+    expect(splitCliArgs('--processStart "Discord.exe" --flag=\'ok\'')).toEqual([
+      '--processStart',
+      'Discord.exe',
+      '--flag=ok',
+    ]);
+    expect(splitCliArgs('--title "Say ""Hi"" \\"Now\\""\r\n\0 --next')).toEqual([
+      '--title',
+      'Say "Hi" "Now"',
+      '--next',
     ]);
   });
 });

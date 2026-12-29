@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { AdfStatusColor } from '../../types/sideflow';
 import {
+  isSafeAdfUrl,
   JIRA_EMOJIS,
   JIRA_HIGHLIGHT_COLORS,
   JIRA_STATUS_COLORS,
@@ -327,16 +328,58 @@ export const JIRA_SLASH_COMMANDS: JiraSlashCommandDef[] = [
   },
 ];
 
+export const JIRA_SLASH_CATEGORIES = [
+  'Formatting',
+  'Lists',
+  'Panels & Layout',
+  'Inline & Media',
+] as const;
+
+export function groupSlashCommandsByCategory(
+  commands: JiraSlashCommandDef[]
+): Array<{
+  category: JiraSlashCommandDef['category'];
+  items: JiraSlashCommandDef[];
+}> {
+  const byCategory = new Map<
+    JiraSlashCommandDef['category'],
+    JiraSlashCommandDef[]
+  >();
+  for (const cat of JIRA_SLASH_CATEGORIES) {
+    byCategory.set(cat, []);
+  }
+  for (const cmd of commands) {
+    const list = byCategory.get(cmd.category);
+    if (list) {
+      list.push(cmd);
+    } else {
+      byCategory.set(cmd.category, [cmd]);
+    }
+  }
+  const groups: Array<{
+    category: JiraSlashCommandDef['category'];
+    items: JiraSlashCommandDef[];
+  }> = [];
+  for (const [category, items] of byCategory.entries()) {
+    if (items.length > 0) {
+      groups.push({ category, items });
+    }
+  }
+  return groups;
+}
+
 export function filterSlashCommands(query: string): JiraSlashCommandDef[] {
   const q = query.trim().toLowerCase();
-  if (!q) return JIRA_SLASH_COMMANDS;
-  return JIRA_SLASH_COMMANDS.filter(
-    (cmd) =>
-      cmd.title.toLowerCase().includes(q) ||
-      cmd.id.toLowerCase().includes(q) ||
-      cmd.keywords.toLowerCase().includes(q) ||
-      (cmd.shortcut && cmd.shortcut.toLowerCase().includes(q))
-  );
+  const filtered = !q
+    ? JIRA_SLASH_COMMANDS
+    : JIRA_SLASH_COMMANDS.filter(
+        (cmd) =>
+          cmd.title.toLowerCase().includes(q) ||
+          cmd.id.toLowerCase().includes(q) ||
+          cmd.keywords.toLowerCase().includes(q) ||
+          (cmd.shortcut && cmd.shortcut.toLowerCase().includes(q))
+      );
+  return groupSlashCommandsByCategory(filtered).flatMap((g) => g.items);
 }
 
 interface JiraSlashMenuProps {
@@ -371,6 +414,7 @@ export const JiraSlashMenu: React.FC<JiraSlashMenuProps> = ({
   onClose,
 }) => {
   const matches = filterSlashCommands(query);
+  const groupedMatches = groupSlashCommandsByCategory(matches);
   const safeIdx =
     matches.length === 0
       ? -1
@@ -443,7 +487,7 @@ export const JiraSlashMenu: React.FC<JiraSlashMenuProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close slash menu"
-              className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center text-slate-400 hover:text-white rounded"
+              className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center text-slate-400 hover:text-white rounded"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -454,50 +498,66 @@ export const JiraSlashMenu: React.FC<JiraSlashMenuProps> = ({
               No Jira blocks match &ldquo;/{query}&rdquo;
             </div>
           ) : (
-            <div className="max-h-52 overflow-y-auto py-1">
-              {matches.map((cmd, idx) => {
-                const isSelected = idx === safeIdx;
-                return (
-                  <button
-                    key={cmd.id}
-                    ref={isSelected ? activeOptionRef : null}
-                    id={`jira-slash-opt-${cmd.id}`}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    data-testid={`slash-cmd-${cmd.id}`}
-                    onMouseEnter={() => onHighlightIndex(idx)}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                    }}
-                    onClick={() => onSelect(cmd)}
-                    className={`w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 transition ${
-                      isSelected
-                        ? 'bg-sky-600/25 text-white'
-                        : 'text-slate-300 hover:bg-slate-800/80'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-6 h-6 rounded-lg bg-slate-950/90 border border-slate-800 flex items-center justify-center shrink-0">
-                        {cmd.renderIcon()}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-[11px] font-semibold text-white truncate">
-                          {cmd.title}
-                        </div>
-                        <div className="text-[11px] text-slate-400 truncate">
-                          {cmd.description}
-                        </div>
-                      </div>
+            <div className="max-h-56 overflow-y-auto pb-1">
+              {(() => {
+                let runningIndex = 0;
+                return groupedMatches.map((group) => (
+                  <div key={group.category}>
+                    <div
+                      role="presentation"
+                      data-testid={`slash-category-${group.category}`}
+                      className="sticky top-0 z-10 px-2.5 py-1 bg-slate-950/95 backdrop-blur-sm border-y border-slate-800/80 text-[11px] font-semibold uppercase tracking-wider text-slate-400"
+                    >
+                      {group.category}
                     </div>
-                    {cmd.shortcut && (
-                      <span className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-400 shrink-0">
-                        {cmd.shortcut}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+                    {group.items.map((cmd) => {
+                      const idx = runningIndex;
+                      runningIndex += 1;
+                      const isSelected = idx === safeIdx;
+                      return (
+                        <button
+                          key={cmd.id}
+                          ref={isSelected ? activeOptionRef : null}
+                          id={`jira-slash-opt-${cmd.id}`}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          data-testid={`slash-cmd-${cmd.id}`}
+                          onMouseEnter={() => onHighlightIndex(idx)}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                          }}
+                          onClick={() => onSelect(cmd)}
+                          className={`sf-coarse-target w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 transition ${
+                            isSelected
+                              ? 'bg-sky-600/25 text-white'
+                              : 'text-slate-300 hover:bg-slate-800/80'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="w-6 h-6 rounded-lg bg-slate-950/90 border border-slate-800 flex items-center justify-center shrink-0">
+                              {cmd.renderIcon()}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-[11px] font-semibold text-white truncate">
+                                {cmd.title}
+                              </div>
+                              <div className="text-[11px] text-slate-400 truncate">
+                                {cmd.description}
+                              </div>
+                            </div>
+                          </div>
+                          {cmd.shortcut && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-950 border border-slate-800 font-mono text-[11px] text-slate-400 shrink-0">
+                              {cmd.shortcut}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ));
+              })()}
             </div>
           )}
         </div>
@@ -550,7 +610,7 @@ export const StatusEditorPopover: React.FC<StatusEditorPopoverProps> = ({
           type="button"
           onClick={onClose}
           aria-label="Close status editor"
-          className="w-6 h-6 flex items-center justify-center text-slate-400 hover:text-white rounded"
+          className="sf-coarse-target w-6 h-6 flex items-center justify-center text-slate-400 hover:text-white rounded"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -575,7 +635,7 @@ export const StatusEditorPopover: React.FC<StatusEditorPopoverProps> = ({
             aria-pressed={color === sc.id}
             title={sc.label}
             onClick={() => setColor(sc.id)}
-            className={`w-7 h-6 rounded-md border flex items-center justify-center transition ${
+            className={`sf-coarse-target w-7 h-6 rounded-md border flex items-center justify-center transition ${
               sc.pillClass
             } ${color === sc.id ? 'ring-2 ring-white scale-105' : 'opacity-75 hover:opacity-100'}`}
           >
@@ -590,7 +650,7 @@ export const StatusEditorPopover: React.FC<StatusEditorPopoverProps> = ({
             type="button"
             onClick={onRemove}
             aria-label="Remove status lozenge"
-            className="min-h-[24px] px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[11px] flex items-center gap-1"
+            className="sf-coarse-target min-h-[24px] px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[11px] flex items-center gap-1"
           >
             <Trash2 className="w-3 h-3" /> Remove
           </button>
@@ -599,7 +659,7 @@ export const StatusEditorPopover: React.FC<StatusEditorPopoverProps> = ({
         )}
         <button
           type="submit"
-          className="min-h-[24px] px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-semibold"
+          className="sf-coarse-target min-h-[24px] px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-semibold"
         >
           Apply Status
         </button>
@@ -632,11 +692,18 @@ export const LinkEditorPopover: React.FC<LinkEditorPopoverProps> = ({
   const [displayMode, setDisplayMode] = useState<
     'link' | 'inlineCard' | 'blockCard'
   >(initialDisplayMode);
+  const [urlError, setUrlError] = useState<string | null>(null);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const cleanUrl = url.trim();
-    if (!cleanUrl) return;
+    if (!cleanUrl || !isSafeAdfUrl(cleanUrl)) {
+      setUrlError(
+        'Enter a valid http://, https://, or mailto: URL.'
+      );
+      return;
+    }
+    setUrlError(null);
     onApply({
       url: cleanUrl,
       text: text.trim() || cleanUrl,
@@ -660,7 +727,7 @@ export const LinkEditorPopover: React.FC<LinkEditorPopoverProps> = ({
           type="button"
           onClick={onClose}
           aria-label="Close link popover"
-          className="w-6 h-6 flex items-center justify-center text-slate-400 hover:text-white rounded"
+          className="sf-coarse-target w-6 h-6 flex items-center justify-center text-slate-400 hover:text-white rounded"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -669,12 +736,32 @@ export const LinkEditorPopover: React.FC<LinkEditorPopoverProps> = ({
       <input
         type="text"
         aria-label="Link URL"
+        aria-invalid={Boolean(urlError)}
+        aria-describedby={urlError ? 'jira-link-url-error' : undefined}
         value={url}
-        onChange={(e) => setUrl(e.target.value)}
+        onChange={(e) => {
+          const nextVal = e.target.value;
+          setUrl(nextVal);
+          if (urlError && isSafeAdfUrl(nextVal.trim())) {
+            setUrlError(null);
+          }
+        }}
         placeholder="https://your-domain.atlassian.net/browse/PROJ-123"
         autoFocus
-        className="px-2 py-1 rounded-lg bg-slate-950 border border-slate-500/80 text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
+        className={`px-2 py-1 rounded-lg bg-slate-950 border text-xs text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500 ${
+          urlError ? 'border-rose-500' : 'border-slate-500/80'
+        }`}
       />
+      {urlError && (
+        <p
+          id="jira-link-url-error"
+          role="alert"
+          data-testid="jira-link-url-error"
+          className="text-[11px] text-rose-300"
+        >
+          {urlError}
+        </p>
+      )}
 
       {displayMode === 'link' && (
         <input
@@ -696,7 +783,7 @@ export const LinkEditorPopover: React.FC<LinkEditorPopoverProps> = ({
           type="button"
           aria-pressed={displayMode === 'link'}
           onClick={() => setDisplayMode('link')}
-          className={`min-h-[24px] py-1 rounded font-medium ${
+          className={`sf-coarse-target min-h-[24px] py-1 rounded font-medium ${
             displayMode === 'link'
               ? 'bg-sky-700 text-white'
               : 'text-slate-400 hover:text-white'
@@ -708,7 +795,7 @@ export const LinkEditorPopover: React.FC<LinkEditorPopoverProps> = ({
           type="button"
           aria-pressed={displayMode === 'inlineCard'}
           onClick={() => setDisplayMode('inlineCard')}
-          className={`min-h-[24px] py-1 rounded font-medium ${
+          className={`sf-coarse-target min-h-[24px] py-1 rounded font-medium ${
             displayMode === 'inlineCard'
               ? 'bg-sky-700 text-white'
               : 'text-slate-400 hover:text-white'
@@ -720,7 +807,7 @@ export const LinkEditorPopover: React.FC<LinkEditorPopoverProps> = ({
           type="button"
           aria-pressed={displayMode === 'blockCard'}
           onClick={() => setDisplayMode('blockCard')}
-          className={`min-h-[24px] py-1 rounded font-medium ${
+          className={`sf-coarse-target min-h-[24px] py-1 rounded font-medium ${
             displayMode === 'blockCard'
               ? 'bg-sky-700 text-white'
               : 'text-slate-400 hover:text-white'
@@ -733,7 +820,7 @@ export const LinkEditorPopover: React.FC<LinkEditorPopoverProps> = ({
       <div className="flex justify-end">
         <button
           type="submit"
-          className="min-h-[24px] px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-semibold"
+          className="sf-coarse-target min-h-[24px] px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-semibold"
         >
           Insert
         </button>
@@ -772,7 +859,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
           type="button"
           onClick={onClose}
           aria-label="Close color picker"
-          className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center text-slate-400 hover:text-white rounded"
+          className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center text-slate-400 hover:text-white rounded"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -791,7 +878,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                 onSelectTextColor(c.value);
                 onClose();
               }}
-              className={`w-6 h-6 min-w-[24px] min-h-[24px] rounded border border-slate-500/80 hover:scale-110 motion-reduce:hover:scale-100 transition ${
+              className={`sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] rounded border border-slate-500/80 hover:scale-110 motion-reduce:hover:scale-100 transition ${
                 isPressed ? 'ring-2 ring-white' : ''
               } ${c.swatchClass}`}
             />
@@ -817,7 +904,7 @@ export const ColorPickerPopover: React.FC<ColorPickerPopoverProps> = ({
                 onSelectHighlightColor(c.value);
                 onClose();
               }}
-              className={`relative overflow-hidden w-6 h-6 min-w-[24px] min-h-[24px] rounded border border-slate-500/80 hover:scale-110 motion-reduce:hover:scale-100 transition flex items-center justify-center ${
+              className={`sf-coarse-target relative overflow-hidden w-6 h-6 min-w-[24px] min-h-[24px] rounded border border-slate-500/80 hover:scale-110 motion-reduce:hover:scale-100 transition flex items-center justify-center ${
                 isPressed ? 'ring-2 ring-white' : ''
               } ${c.swatchClass}`}
             >
@@ -869,7 +956,7 @@ export const EmojiPickerPopover: React.FC<EmojiPickerPopoverProps> = ({
           type="button"
           onClick={onClose}
           aria-label="Close emoji picker"
-          className="w-6 h-6 flex items-center justify-center text-slate-400 hover:text-white rounded"
+          className="sf-coarse-target w-6 h-6 flex items-center justify-center text-slate-400 hover:text-white rounded"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -885,7 +972,7 @@ export const EmojiPickerPopover: React.FC<EmojiPickerPopoverProps> = ({
               onSelectEmoji(em);
               onClose();
             }}
-            className="w-7 h-7 rounded-lg hover:bg-slate-800 flex items-center justify-center text-sm transition"
+            className="sf-coarse-target w-7 h-7 rounded-lg hover:bg-slate-800 flex items-center justify-center text-sm transition"
           >
             {em.text}
           </button>

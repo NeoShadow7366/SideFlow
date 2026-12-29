@@ -15,6 +15,31 @@ import {
   protocol,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
+
+type UpdaterCancellationToken = NonNullable<
+  Parameters<typeof autoUpdater.downloadUpdate>[0]
+>;
+
+function createUpdaterCancellationToken(): UpdaterCancellationToken {
+  try {
+    const updaterDir = path.dirname(require.resolve('electron-updater'));
+    const runtimePath = require.resolve('builder-util-runtime', {
+      paths: [updaterDir],
+    });
+    const mod = require(runtimePath) as {
+      CancellationToken?: new () => UpdaterCancellationToken;
+    };
+    if (mod?.CancellationToken) {
+      return new mod.CancellationToken();
+    }
+  } catch {
+    // fallback below
+  }
+  const { CancellationToken } = require('builder-util-runtime') as {
+    CancellationToken: new () => UpdaterCancellationToken;
+  };
+  return new CancellationToken();
+}
 import {
   execFile,
   spawn,
@@ -47,7 +72,10 @@ import {
   splitCliArgs,
   verifyReleaseManifest,
 } from './updateVerifier';
-import { writePngDataUrlToClipboard } from './clipboardImage';
+import {
+  readPngFromClipboardIfChanged,
+  writePngDataUrlToClipboard,
+} from './clipboardImage';
 import { FolderWatcherManager } from './folderWatcher';
 import type { ThemePreset } from './ipcContract';
 
@@ -120,7 +148,7 @@ interface MainDisplayStatePayload {
 
 const EDGE_TAB_WIN_WIDTH = 40;
 const EDGE_TAB_WIN_HEIGHT = 96;
-const RETRACT_HIDE_DELAY_MS = 260;
+const RETRACT_HIDE_DELAY_MS = 400;
 const MAX_CLIPBOARD_CAPTURE_CHARS = 16_384;
 const MAX_CLIPBOARD_IPC_WRITE_CHARS = 262_144;
 
@@ -131,6 +159,7 @@ let clipboardMonitorEnabled = false;
 let clipboardMonitorPaused = false;
 let clipboardMonitorTimer: NodeJS.Timeout | null = null;
 let lastCapturedClipboardText = '';
+let lastCapturedClipboardImageKey: string | null = null;
 let tray: Tray | null = null;
 
 function stopClipboardMonitor(): void {
@@ -153,6 +182,11 @@ function syncClipboardMonitorState(enabled: boolean, paused: boolean): boolean {
     } catch {
       lastCapturedClipboardText = '';
     }
+    try {
+      lastCapturedClipboardImageKey = readPngFromClipboardIfChanged(clipboard).key;
+    } catch {
+      lastCapturedClipboardImageKey = null;
+    }
     clipboardMonitorTimer = setInterval(() => {
       if (
         !clipboardMonitorEnabled ||
@@ -165,20 +199,35 @@ function syncClipboardMonitorState(enabled: boolean, paused: boolean): boolean {
       try {
         const currentText = clipboard.readText();
         if (
-          !currentText ||
-          !currentText.trim() ||
-          currentText === lastCapturedClipboardText ||
-          currentText.length > MAX_CLIPBOARD_CAPTURE_CHARS
+          currentText &&
+          currentText.trim() &&
+          currentText !== lastCapturedClipboardText &&
+          currentText.length <= MAX_CLIPBOARD_CAPTURE_CHARS
         ) {
-          return;
+          lastCapturedClipboardText = currentText;
+          mainWindow.webContents.send('clipboard-text-captured', {
+            text: currentText,
+            capturedAt: Date.now(),
+          });
         }
-        lastCapturedClipboardText = currentText;
-        mainWindow.webContents.send('clipboard-text-captured', {
-          text: currentText,
-          capturedAt: Date.now(),
-        });
       } catch {
-        // ignore transient clipboard read locks on Windows
+        // ignore transient clipboard text read locks on Windows
+      }
+      try {
+        const imgRes = readPngFromClipboardIfChanged(clipboard, {
+          lastCapturedKey: lastCapturedClipboardImageKey,
+        });
+        lastCapturedClipboardImageKey = imgRes.key;
+        if (imgRes.changed && imgRes.dataUrl) {
+          mainWindow.webContents.send('clipboard-image-captured', {
+            dataUrl: imgRes.dataUrl,
+            width: imgRes.width ?? 0,
+            height: imgRes.height ?? 0,
+            capturedAt: Date.now(),
+          });
+        }
+      } catch {
+        // ignore transient clipboard image read locks on Windows
       }
     }, 1000);
   }
@@ -212,6 +261,10 @@ interface AppHotkeyBindingEntry {
 }
 let cachedAppHotkeyBindings: AppHotkeyBindingEntry[] = [];
 let updateCheckInterval: NodeJS.Timeout | null = null;
+let iconCachePruneTimer: NodeJS.Timeout | null = null;
+let activeUpdateCancellationToken: UpdaterCancellationToken | null = null;
+let updateDownloadCancelled = false;
+let lastMainWindowDisplayId: number | null = null;
 let lastCpuSample: { totalIdle: number; totalTick: number } | null = null;
 
 interface MainUpdateState {
@@ -427,9 +480,11 @@ function setAutoLaunchState(enabled: boolean): { enabled: boolean; isPackaged: b
   writeLocalStore('sideflow_open_at_login', nextEnabled);
   if (app.isPackaged && (process.platform === 'win32' || process.platform === 'darwin')) {
     try {
+      const launchPath =
+        process.env.PORTABLE_EXECUTABLE_FILE?.trim() || process.execPath;
       app.setLoginItemSettings({
         openAtLogin: nextEnabled,
-        path: process.execPath,
+        path: launchPath,
       });
     } catch (err) {
       console.error('[SideFlow] Failed to set login item settings:', err);
@@ -617,16 +672,18 @@ function checkGitHubReleaseFallback(): Promise<MainUpdateState> {
   });
 }
 
-async function performUpdateCheck(): Promise<MainUpdateState> {
+async function performUpdateCheck(isManual = false): Promise<MainUpdateState> {
   const store = readLocalStore();
   if (store.sideflow_strict_offline === true) {
-    broadcastUpdateState({
-      status: 'not-available',
-      latestVersion: app.getVersion(),
-      lastCheckedAt: Date.now(),
-      canQuitAndInstall: false,
-      error: undefined,
-    });
+    if (isManual) {
+      broadcastUpdateState({
+        status: 'error',
+        latestVersion: app.getVersion(),
+        lastCheckedAt: Date.now(),
+        canQuitAndInstall: false,
+        error: 'Update checks paused (Strict Offline Mode)',
+      });
+    }
     return updateState;
   }
   if (updateState.status === 'checking' || updateState.status === 'downloading') {
@@ -759,6 +816,8 @@ function setupAutoUpdater(): void {
   });
 
   autoUpdater.on('update-downloaded', (info) => {
+    activeUpdateCancellationToken = null;
+    updateDownloadCancelled = false;
     broadcastUpdateState({
       status: 'downloaded',
       latestVersion: info.version,
@@ -779,9 +838,44 @@ function setupAutoUpdater(): void {
     });
   });
 
+  autoUpdater.on('update-cancelled', () => {
+    activeUpdateCancellationToken = null;
+    updateDownloadCancelled = false;
+    if (updateState.status === 'downloading') {
+      broadcastUpdateState({
+        status:
+          updateState.latestVersion &&
+          isNewerSemver(app.getVersion(), updateState.latestVersion)
+            ? 'available'
+            : 'idle',
+        downloadPercent: undefined,
+        canQuitAndInstall: false,
+        error: undefined,
+      });
+    }
+  });
+
   autoUpdater.on('error', (err) => {
-    console.warn('[SideFlow] autoUpdater error, falling back to GitHub API:', err?.message || err);
-    void checkGitHubReleaseFallback();
+    activeUpdateCancellationToken = null;
+    if (updateDownloadCancelled) {
+      return;
+    }
+    const msg = err?.message || String(err || 'Update operation failed');
+    if (updateState.status === 'checking') {
+      console.warn(
+        '[SideFlow] autoUpdater error during check, falling back to GitHub API:',
+        msg
+      );
+      void checkGitHubReleaseFallback();
+      return;
+    }
+    console.error('[SideFlow] autoUpdater error during', updateState.status, msg);
+    broadcastUpdateState({
+      status: 'error',
+      downloadPercent: undefined,
+      canQuitAndInstall: false,
+      error: msg,
+    });
   });
 }
 
@@ -949,7 +1043,7 @@ function updateTrayMenu(): void {
         }
         navigateToTabFromMain('settings');
         if (updateState.status !== 'available') {
-          void performUpdateCheck();
+          void performUpdateCheck(true);
         }
       },
     },
@@ -1014,7 +1108,9 @@ function openPanelOnDisplay(
     effectiveEdge,
     currentPanelWidthPercent
   );
-  setWindowBoundsCrossDpiSafe(mainWindow, nextBounds);
+  setWindowBoundsCrossDpiSafe(mainWindow, nextBounds, {
+    displayId: targetDisplay.id,
+  });
 
   isPanelVisible = true;
   mainWindow.setIgnoreMouseEvents(false);
@@ -1138,12 +1234,22 @@ function triggerMainOverlayFromTray(
   mainWindow.webContents.send(channel);
 }
 
-const VALID_ACCELERATOR_RE =
-  /^(?:(?:CommandOrControl|Ctrl|Alt|Shift|Super)\+)+(?:[A-Za-z0-9]|Space|Tab|Enter|Backspace|Delete|Up|Down|Left|Right|F[1-9]|F1[0-2]|Plus|Minus)$/i;
+const ACCELERATOR_KEY_TOKENS =
+  '(?:[A-Za-z0-9]|Space|Tab|Enter|Backspace|Delete|Up|Down|Left|Right|F[1-9]|F1[0-2]|Plus|Minus|Equal|Comma|Period|Slash|Backslash|BracketLeft|BracketRight|Semicolon|Quote|Backquote)';
+
+const VALID_ACCELERATOR_RE = new RegExp(
+  `^(?:(?:CommandOrControl|Ctrl|Alt|Shift|Super)\\+)+${ACCELERATOR_KEY_TOKENS}$`,
+  'i'
+);
+
+const VALID_APP_ACCELERATOR_RE = new RegExp(
+  `^(?:(?:(?:CommandOrControl|Ctrl|Alt|Shift|Super)\\+)+${ACCELERATOR_KEY_TOKENS}|F(?:[1-9]|1[0-2]))$`,
+  'i'
+);
 
 function applyRegisteredAppHotkeys(
   bindings: AppHotkeyBindingEntry[]
-): number {
+): { registeredCount: number; skippedConflicts: string[] } {
   for (const acc of registeredAppAccelerators) {
     try {
       globalShortcut.unregister(acc);
@@ -1156,17 +1262,28 @@ function applyRegisteredAppHotkeys(
 
   const panelAccLower = currentAccelerator.replace(/\s+/g, '').toLowerCase();
   const seenLower = new Set<string>();
-
-  if (isE2eHeadless) {
-    return 0;
-  }
+  const skippedConflicts: string[] = [];
 
   for (const binding of bindings) {
     if (!binding || typeof binding.hotkey !== 'string' || !binding.cmd) continue;
     const normalized = binding.hotkey.replace(/\s+/g, '');
-    if (!VALID_ACCELERATOR_RE.test(normalized)) continue;
+    const conflictLabel = binding.name
+      ? `${binding.name} (${normalized})`
+      : normalized;
+    if (!VALID_APP_ACCELERATOR_RE.test(normalized)) {
+      skippedConflicts.push(conflictLabel);
+      continue;
+    }
     const lower = normalized.toLowerCase();
-    if (lower === panelAccLower || seenLower.has(lower)) continue;
+    if (lower === panelAccLower || seenLower.has(lower)) {
+      skippedConflicts.push(conflictLabel);
+      continue;
+    }
+
+    if (isE2eHeadless) {
+      seenLower.add(lower);
+      continue;
+    }
 
     try {
       const ok = globalShortcut.register(normalized, () => {
@@ -1184,13 +1301,18 @@ function applyRegisteredAppHotkeys(
       if (ok) {
         registeredAppAccelerators.add(normalized);
         seenLower.add(lower);
+      } else {
+        skippedConflicts.push(conflictLabel);
       }
     } catch {
-      // ignore unavailable OS shortcut
+      skippedConflicts.push(conflictLabel);
     }
   }
 
-  return registeredAppAccelerators.size;
+  return {
+    registeredCount: registeredAppAccelerators.size,
+    skippedConflicts,
+  };
 }
 
 function registerGlobalHotkey(accelerator: string): boolean {
@@ -1350,7 +1472,17 @@ function launchNativeCommand(
         }
       };
       try {
-        const child = spawn(resolvedPath, safeArgs, {
+        const isBatchScript =
+          process.platform === 'win32' && /\.(bat|cmd)$/i.test(resolvedPath);
+        const spawnBin =
+          isBatchScript && safeArgs.length > 0
+            ? resolveWinSystem32Binary('cmd.exe')
+            : resolvedPath;
+        const spawnArgs =
+          isBatchScript && safeArgs.length > 0
+            ? ['/c', resolvedPath, ...safeArgs]
+            : safeArgs;
+        const child = spawn(spawnBin, spawnArgs, {
           shell: false,
           windowsVerbatimArguments: false,
           detached: true,
@@ -2232,14 +2364,26 @@ function computePanelBoundsForDisplay(
 
 function setWindowBoundsCrossDpiSafe(
   win: BrowserWindow,
-  bounds: { x: number; y: number; width: number; height: number }
+  bounds: { x: number; y: number; width: number; height: number },
+  options?: { displayId?: number; sameDisplayOnly?: boolean }
 ): void {
   if (win.isDestroyed()) return;
   try {
+    if (
+      options?.sameDisplayOnly &&
+      options.displayId != null &&
+      lastMainWindowDisplayId === options.displayId
+    ) {
+      win.setBounds(bounds);
+      return;
+    }
     win.setResizable(true);
     win.setBounds(bounds);
     win.setBounds(bounds);
     win.setResizable(false);
+    if (options?.displayId != null) {
+      lastMainWindowDisplayId = options.displayId;
+    }
   } catch {
     try {
       win.setBounds(bounds);
@@ -2489,7 +2633,7 @@ function syncEdgeTabWindows(): void {
 function applyMainWindowBounds(
   edge?: 'left' | 'right',
   widthPercent?: number,
-  options?: { skipCompanionSync?: boolean }
+  options?: { skipCompanionSync?: boolean; sameDisplayResize?: boolean }
 ): void {
   if (edge === 'left' || edge === 'right') {
     currentPanelEdge = edge;
@@ -2511,7 +2655,11 @@ function applyMainWindowBounds(
         activeDisplay,
         effectiveEdge,
         currentPanelWidthPercent
-      )
+      ),
+      {
+        displayId: activeDisplay.id,
+        sameDisplayOnly: options?.sameDisplayResize,
+      }
     );
   }
   if (!options?.skipCompanionSync) {
@@ -2917,6 +3065,66 @@ app.whenReady().then(() => {
     }, 4 * 60 * 60 * 1000);
   }
 
+  const pruneOrphanedIconCacheFiles = async (): Promise<void> => {
+    try {
+      const iconDir = getIconCacheDir();
+      if (!fs.existsSync(iconDir)) return;
+      const storeSnapshot = readLocalStore();
+      const referenced = new Set<string>();
+      const drawers = storeSnapshot.sideflow_drawers;
+      if (Array.isArray(drawers)) {
+        for (const drawer of drawers) {
+          if (!drawer || typeof drawer !== 'object') continue;
+          const apps = (drawer as { apps?: unknown }).apps;
+          if (!Array.isArray(apps)) continue;
+          for (const item of apps) {
+            if (!item || typeof item !== 'object') continue;
+            const customIconUrl = (item as { customIconUrl?: unknown }).customIconUrl;
+            if (typeof customIconUrl === 'string') {
+              const m = customIconUrl.match(
+                /^sideflow-icon:\/\/cache\/([a-f0-9]{40}\.(?:png|jpg|webp|bmp|ico))$/i
+              );
+              if (m?.[1]) referenced.add(m[1].toLowerCase());
+            }
+          }
+        }
+      }
+
+      const entries = await fs.promises.readdir(iconDir, { withFileTypes: true });
+      const now = Date.now();
+      for (const entry of entries) {
+        if (!entry.isFile()) continue;
+        const lowerName = entry.name.toLowerCase();
+        const isHashedIcon = /^[a-f0-9]{40}\.(png|jpg|webp|bmp|ico)$/i.test(lowerName);
+        const isTempIcon = /\.tmp$/i.test(lowerName);
+        if (!isHashedIcon && !isTempIcon) continue;
+        if (isHashedIcon && referenced.has(lowerName)) continue;
+
+        const fullPath = path.join(iconDir, entry.name);
+        try {
+          const stat = await fs.promises.stat(fullPath);
+          const ageMs = now - stat.mtimeMs;
+          const minAgeMs = isTempIcon ? 60 * 60 * 1000 : 60 * 1000;
+          if (ageMs >= minAgeMs) {
+            await fs.promises.unlink(fullPath);
+          }
+        } catch {
+          // ignore per-file prune errors
+        }
+      }
+    } catch {
+      // ignore non-critical icon-cache pruning error
+    }
+  };
+
+  setTimeout(() => {
+    void pruneOrphanedIconCacheFiles();
+  }, 5000).unref?.();
+  iconCachePruneTimer = setInterval(() => {
+    void pruneOrphanedIconCacheFiles();
+  }, 30 * 60 * 1000);
+  iconCachePruneTimer.unref?.();
+
   const isMainSender = (
     event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent
   ): boolean =>
@@ -2987,7 +3195,10 @@ app.whenReady().then(() => {
   ipcMain.on('set-panel-width-percent', (event, widthPercent: number) => {
     if (!isMainSender(event)) return;
     const clamped = clampPanelWidthPercent(widthPercent);
-    applyMainWindowBounds(undefined, clamped, { skipCompanionSync: true });
+    applyMainWindowBounds(undefined, clamped, {
+      skipCompanionSync: true,
+      sameDisplayResize: true,
+    });
     if (readLocalStore().sideflow_panel_width_percent !== clamped) {
       writeLocalStore('sideflow_panel_width_percent', clamped);
     }
@@ -3145,25 +3356,37 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle('read-directory-items', async (event, dirPath: string) => {
-    if (!isMainSender(event)) return [];
-    if (!dirPath || typeof dirPath !== 'string' || isUncPath(dirPath)) return [];
-    try {
-      const resolvedDir = path.resolve(dirPath.trim());
-      if (isUncPath(resolvedDir)) return [];
-      const entries = await fs.promises.readdir(resolvedDir, {
-        withFileTypes: true,
-      });
-      return entries
-        .filter((e) => !e.name.startsWith('.'))
-        .slice(0, 48)
-        .map((e) => ({
-          name: e.name,
-          path: path.join(resolvedDir, e.name),
-          isDirectory: e.isDirectory(),
-        }));
-    } catch {
-      return [];
+    if (!isMainSender(event)) {
+      throw new Error('Unauthorized IPC sender');
     }
+    if (!dirPath || typeof dirPath !== 'string' || !dirPath.trim()) {
+      throw new Error('Invalid folder path');
+    }
+    if (isUncPath(dirPath)) {
+      throw new Error('Blocked unsafe UNC network path');
+    }
+    const resolvedDir = path.resolve(dirPath.trim());
+    if (isUncPath(resolvedDir)) {
+      throw new Error('Blocked unsafe UNC network path');
+    }
+    const entries = await fs.promises.readdir(resolvedDir, {
+      withFileTypes: true,
+    });
+    const visible = entries.filter((e) => !e.name.startsWith('.'));
+    visible.sort((a, b) => {
+      const aDir = a.isDirectory() ? 0 : 1;
+      const bDir = b.isDirectory() ? 0 : 1;
+      if (aDir !== bDir) return aDir - bDir;
+      return (
+        a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) ||
+        a.name.localeCompare(b.name)
+      );
+    });
+    return visible.slice(0, 48).map((e) => ({
+      name: e.name,
+      path: path.join(resolvedDir, e.name),
+      isDirectory: e.isDirectory(),
+    }));
   });
 
   ipcMain.handle('set-watched-folders', (event, rawPaths: unknown) => {
@@ -3296,6 +3519,38 @@ app.whenReady().then(() => {
     return null;
   };
 
+  const expandWindowsEnvVars = (raw: string): string => {
+    if (!raw || typeof raw !== 'string') return raw;
+    return raw.replace(/%([^%\r\n]+)%/g, (match, varName: string) => {
+      const key = varName.trim();
+      if (!key) return match;
+      if (process.env[key] !== undefined) {
+        return process.env[key]!;
+      }
+      const upper = key.toUpperCase();
+      for (const [envKey, envVal] of Object.entries(process.env)) {
+        if (envKey.toUpperCase() === upper && envVal !== undefined) {
+          return envVal;
+        }
+      }
+      return match;
+    });
+  };
+
+  const splitPathAndIconIndex = (
+    raw: string
+  ): { filePath: string; iconIndex: number | null } => {
+    const match = raw.match(/^(.+?),\s*(-?\d+)$/);
+    if (!match) {
+      return { filePath: raw.trim(), iconIndex: null };
+    }
+    const idx = Number.parseInt(match[2], 10);
+    return {
+      filePath: match[1].trim(),
+      iconIndex: Number.isFinite(idx) ? idx : null,
+    };
+  };
+
   const resolveShortcutAndIcon = async (
     rawInput: string
   ): Promise<{
@@ -3308,15 +3563,18 @@ app.whenReady().then(() => {
     if (isUncPath(trimmed)) {
       return { name: 'Blocked UNC Path', cmd: '', iconDataUrl: null };
     }
-    let candidatePath = trimmed;
-    if (trimmed.toLowerCase().startsWith('file://')) {
+    let candidatePath = expandWindowsEnvVars(trimmed);
+    if (isUncPath(candidatePath)) {
+      return { name: 'Blocked UNC Path', cmd: '', iconDataUrl: null };
+    }
+    if (candidatePath.toLowerCase().startsWith('file://')) {
       try {
-        candidatePath = decodeURIComponent(new URL(trimmed).pathname).replace(
+        candidatePath = decodeURIComponent(new URL(candidatePath).pathname).replace(
           /^\/([A-Za-z]:)/,
           '$1'
         );
       } catch {
-        // keep trimmed
+        // keep candidatePath
       }
     }
 
@@ -3343,14 +3601,20 @@ app.whenReady().then(() => {
     if (lowerPath.endsWith('.lnk') && fs.existsSync(resolvedPath)) {
       try {
         const link = shell.readShortcutLink(resolvedPath);
-        if (link.target && !isUncPath(link.target)) {
-          targetPath = link.target;
+        if (link.target) {
+          const expandedTarget = expandWindowsEnvVars(link.target.trim());
+          if (expandedTarget && !isUncPath(expandedTarget)) {
+            targetPath = expandedTarget;
+          }
         }
         if (link.args && !isUncPath(link.args)) {
           shortcutArgs = link.args;
         }
-        if (link.icon && !isUncPath(link.icon)) {
-          customIconFilePath = link.icon;
+        if (link.icon) {
+          const expandedIcon = expandWindowsEnvVars(link.icon.trim());
+          if (expandedIcon && !isUncPath(expandedIcon)) {
+            customIconFilePath = expandedIcon;
+          }
         }
       } catch {
         // Fallback to .lnk path itself
@@ -3362,11 +3626,17 @@ app.whenReady().then(() => {
           const content = await fs.promises.readFile(resolvedPath, 'utf-8');
           const urlMatch = content.match(/^URL=(.+)$/im);
           const iconMatch = content.match(/^IconFile=(.+)$/im);
-          if (urlMatch && urlMatch[1] && !isUncPath(urlMatch[1].trim())) {
-            targetPath = urlMatch[1].trim();
+          if (urlMatch && urlMatch[1]) {
+            const expandedUrl = expandWindowsEnvVars(urlMatch[1].trim());
+            if (expandedUrl && !isUncPath(expandedUrl)) {
+              targetPath = expandedUrl;
+            }
           }
-          if (iconMatch && iconMatch[1] && !isUncPath(iconMatch[1].trim())) {
-            customIconFilePath = iconMatch[1].trim();
+          if (iconMatch && iconMatch[1]) {
+            const expandedIcon = expandWindowsEnvVars(iconMatch[1].trim());
+            if (expandedIcon && !isUncPath(expandedIcon)) {
+              customIconFilePath = expandedIcon;
+            }
           }
         }
       } catch {
@@ -3375,7 +3645,7 @@ app.whenReady().then(() => {
     }
 
     let iconDataUrl: string | null = null;
-    const iconCandidatePaths = [
+    const rawIconCandidates = [
       customIconFilePath,
       targetPath,
       resolvedPath,
@@ -3383,9 +3653,29 @@ app.whenReady().then(() => {
       (p): p is string => Boolean(p && typeof p === 'string' && !isUncPath(p))
     );
 
+    // If a .lnk specifies a non-zero resource icon index (e.g. shell32.dll,4), prefer
+    // extracting from the .lnk itself first so Windows shell returns the indexed icon.
+    const iconCandidatePaths: string[] = [];
+    if (
+      customIconFilePath &&
+      splitPathAndIconIndex(customIconFilePath).iconIndex &&
+      splitPathAndIconIndex(customIconFilePath).iconIndex !== 0 &&
+      lowerPath.endsWith('.lnk') &&
+      fs.existsSync(resolvedPath)
+    ) {
+      iconCandidatePaths.push(resolvedPath);
+    }
+    for (const candidate of rawIconCandidates) {
+      if (!iconCandidatePaths.includes(candidate)) {
+        iconCandidatePaths.push(candidate);
+      }
+    }
+
     for (const candidate of iconCandidatePaths) {
       if (iconDataUrl) break;
-      const cleanCandidate = candidate.split(',')[0].trim();
+      const expandedCandidate = expandWindowsEnvVars(candidate);
+      if (!expandedCandidate || isUncPath(expandedCandidate)) continue;
+      const { filePath: cleanCandidate } = splitPathAndIconIndex(expandedCandidate);
       if (!cleanCandidate) continue;
       try {
         if (
@@ -4116,6 +4406,7 @@ app.whenReady().then(() => {
         modelSize?: string;
         preferEngine?: string;
         promptContext?: string;
+        vocabulary?: unknown;
         lowLatency?: boolean;
         isPartial?: boolean;
         preTrimmed?: boolean;
@@ -4153,6 +4444,16 @@ app.whenReady().then(() => {
         typeof payload.promptContext === 'string'
           ? payload.promptContext.slice(-600)
           : '';
+      const safeVocabulary: string[] = Array.isArray(payload.vocabulary)
+        ? Array.from(
+            new Set(
+              payload.vocabulary
+                .filter((w): w is string => typeof w === 'string')
+                .map((w) => w.trim().slice(0, 64))
+                .filter((w) => w.length > 0)
+            )
+          ).slice(0, 64)
+        : [];
 
       // Explicit Windows Offline Speech (SAPI) via persistent MemoryStream daemon
       if (preferEngine === 'os-speech') {
@@ -4175,6 +4476,7 @@ app.whenReady().then(() => {
           modelSize: safeModelSize,
           preferEngine,
           promptContext: safePromptContext,
+          vocabulary: safeVocabulary,
           lowLatency: payload.lowLatency ?? !sttStatusCache.cudaAvailable,
           isPartial: Boolean(payload.isPartial),
           preTrimmed: Boolean(payload.preTrimmed),
@@ -4257,7 +4559,40 @@ app.whenReady().then(() => {
         currentVersion: app.getVersion(),
       };
     }
-    return performUpdateCheck();
+    return performUpdateCheck(true);
+  });
+
+  ipcMain.handle('cancel-update-download', async (event) => {
+    if (!isMainSender(event)) {
+      return { success: false, error: 'Unauthorized IPC sender' };
+    }
+    if (
+      updateState.status !== 'downloading' &&
+      !activeUpdateCancellationToken
+    ) {
+      return {
+        success: false,
+        error: 'No update download is currently in progress',
+      };
+    }
+    updateDownloadCancelled = true;
+    try {
+      activeUpdateCancellationToken?.cancel();
+    } catch {
+      // ignore
+    }
+    activeUpdateCancellationToken = null;
+    broadcastUpdateState({
+      status:
+        updateState.latestVersion &&
+        isNewerSemver(app.getVersion(), updateState.latestVersion)
+          ? 'available'
+          : 'idle',
+      downloadPercent: undefined,
+      canQuitAndInstall: false,
+      error: undefined,
+    });
+    return { success: true };
   });
 
   ipcMain.handle('install-update-now', async (event) => {
@@ -4270,6 +4605,7 @@ app.whenReady().then(() => {
         error: 'Strict Offline Mode is active. Disable it to download updates.',
       };
     }
+    updateDownloadCancelled = false;
     try {
       if (updateState.status === 'downloaded' && updateState.canQuitAndInstall) {
         flushLocalStoreSync();
@@ -4301,13 +4637,21 @@ app.whenReady().then(() => {
           };
         }
 
+        const cancellationToken = createUpdaterCancellationToken();
+        activeUpdateCancellationToken = cancellationToken;
         broadcastUpdateState({
           status: 'downloading',
           downloadPercent: 0,
           canQuitAndInstall: false,
           error: undefined,
         });
-        await autoUpdater.downloadUpdate();
+        try {
+          await autoUpdater.downloadUpdate(cancellationToken);
+        } finally {
+          if (activeUpdateCancellationToken === cancellationToken) {
+            activeUpdateCancellationToken = null;
+          }
+        }
         return { success: true };
       }
 
@@ -4318,12 +4662,22 @@ app.whenReady().then(() => {
       await shell.openExternal(GITHUB_RELEASES_URL);
       return { success: true };
     } catch (err) {
+      const isCancelled =
+        updateDownloadCancelled ||
+        (err instanceof Error && err.name === 'CancellationError');
+      if (isCancelled) {
+        updateDownloadCancelled = false;
+        return { success: false, error: 'Update download cancelled' };
+      }
       const msg =
-        err instanceof Error ? err.message : 'Failed to launch update installer';
-      broadcastUpdateState({
-        status: 'error',
-        error: msg,
-      });
+        (updateState.status === 'error' && updateState.error) ||
+        (err instanceof Error ? err.message : 'Failed to launch update installer');
+      if (updateState.status !== 'error' || updateState.error !== msg) {
+        broadcastUpdateState({
+          status: 'error',
+          error: msg,
+        });
+      }
       return {
         success: false,
         error: msg,
@@ -4423,6 +4777,7 @@ app.whenReady().then(() => {
     try {
       // Pre-seed lastCapturedClipboardText to prevent self-capture loops in monitor
       lastCapturedClipboardText = rawText;
+      lastCapturedClipboardImageKey = null;
       clipboard.writeText(rawText);
       return true;
     } catch {
@@ -4446,7 +4801,7 @@ app.whenReady().then(() => {
 
   ipcMain.handle('set-app-hotkeys', async (event, rawBindings: unknown) => {
     if (!isMainSender(event) || !Array.isArray(rawBindings)) {
-      return { registeredCount: 0 };
+      return { registeredCount: 0, skippedConflicts: [] };
     }
     const sanitized: AppHotkeyBindingEntry[] = [];
     for (const item of rawBindings.slice(0, 64)) {
@@ -4472,8 +4827,7 @@ app.whenReady().then(() => {
         });
       }
     }
-    const registeredCount = applyRegisteredAppHotkeys(sanitized);
-    return { registeredCount };
+    return applyRegisteredAppHotkeys(sanitized);
   });
 
   // Persistent disk cache for HuggingFace ONNX Whisper/Moonshine weights when running on packaged `file://` origin
@@ -4571,6 +4925,10 @@ app.on('will-quit', () => {
   if (updateCheckInterval) {
     clearInterval(updateCheckInterval);
     updateCheckInterval = null;
+  }
+  if (iconCachePruneTimer) {
+    clearInterval(iconCachePruneTimer);
+    iconCachePruneTimer = null;
   }
   sttInstallCancelled = true;
   killSttInstallProcess();

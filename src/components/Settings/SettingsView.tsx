@@ -20,6 +20,8 @@ import {
   WifiOff,
   Clipboard,
   Trash2,
+  X,
+  Copy,
 } from 'lucide-react';
 import {
   AppUpdateState,
@@ -36,6 +38,7 @@ import {
   WorkspaceDiagnosticsReport,
 } from '../../types/sideflow';
 import {
+  APP_VERSION,
   defaultMonitorSettings,
   defaultShortcut,
   DEFAULT_PANEL_WIDTH_PERCENT,
@@ -69,7 +72,7 @@ const MONITOR_MODE_OPTIONS = [
 ] as const;
 
 const PILL_SWITCH_TRACK_CLASS =
-  "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-slate-800 border border-slate-500/80 transition-colors peer-checked:bg-indigo-600 peer-checked:border-indigo-500 peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-400 peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-slate-950 peer-disabled:opacity-45 after:content-[''] after:h-3.5 after:w-3.5 after:translate-x-0.5 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-4";
+  "sf-pill-switch-track relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-slate-800 border border-slate-500/80 transition-colors peer-checked:bg-indigo-600 peer-checked:border-indigo-500 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:[outline-color:var(--sf-focus-ring)] peer-disabled:opacity-45 after:content-[''] after:h-3.5 after:w-3.5 after:translate-x-0.5 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-4";
 
 interface SettingsViewProps {
   shortcut: ShortcutConfig;
@@ -85,6 +88,7 @@ interface SettingsViewProps {
   onToggleOpenAtLogin?: (enabled: boolean) => void;
   updateState?: AppUpdateState;
   onCheckForUpdates?: () => void;
+  onCancelUpdateDownload?: () => void;
   onInstallUpdate?: () => void;
   panelEdge?: PanelEdge;
   onChangePanelEdge?: (edge: PanelEdge) => void;
@@ -132,8 +136,10 @@ interface SettingsViewProps {
         skippedUnsafeCommands?: number;
       };
   onResetAllData?: () => void;
+  onApplyRestoredStoreSnapshot?: (store: Record<string, unknown>) => void;
   clipboardSettings?: ClipboardHistorySettings;
   clipboardEntryCount?: number;
+  clipboardUnpinnedCount?: number;
   onChangeClipboardSettings?: (next: ClipboardHistorySettings) => void;
   onClearUnpinnedClipboardHistory?: () => void;
 }
@@ -152,6 +158,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToggleOpenAtLogin,
   updateState,
   onCheckForUpdates,
+  onCancelUpdateDownload,
   onInstallUpdate,
   panelEdge = 'right',
   onChangePanelEdge,
@@ -182,8 +189,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onExportBackup,
   onImportBackup,
   onResetAllData,
+  onApplyRestoredStoreSnapshot,
   clipboardSettings = DEFAULT_CLIPBOARD_HISTORY_SETTINGS,
   clipboardEntryCount = 0,
+  clipboardUnpinnedCount,
   onChangeClipboardSettings,
   onClearUnpinnedClipboardHistory,
 }) => {
@@ -197,6 +206,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [pendingRestoreSnapshot, setPendingRestoreSnapshot] =
     useState<StoreBackupSnapshot | null>(null);
   const [copiedPsInstall, setCopiedPsInstall] = useState(false);
+  const [copiedDiagnostics, setCopiedDiagnostics] = useState(false);
+  const [widthDraft, setWidthDraft] = useState<string>(String(panelWidthPercent));
   const [snapshots, setSnapshots] = useState<StoreBackupSnapshot[]>([]);
   const [diagnostics, setDiagnostics] =
     useState<WorkspaceDiagnosticsReport | null>(null);
@@ -207,6 +218,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   );
   const psInstallCmd =
     'irm https://raw.githubusercontent.com/NeoShadow7366/SideFlow/master/install.ps1 | iex';
+
+  useEffect(() => {
+    setWidthDraft(String(panelWidthPercent));
+  }, [panelWidthPercent]);
 
   useEffect(() => {
     let cancelled = false;
@@ -280,7 +295,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     ).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}.json`;
     const simulatedSnap: StoreBackupSnapshot = {
       fileName: fallbackName,
-      filePath: `local://${fallbackName}`,
+      filePath: `web-preview://${fallbackName}`,
       createdAt: Date.now(),
       sizeBytes: 4096,
     };
@@ -288,7 +303,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       simulatedSnap,
       ...prev.filter((s) => s.fileName !== fallbackName),
     ]);
-    setStatusFeedback(`Saved snapshot: ${fallbackName}`);
+    setStatusFeedback(
+      `Web Preview only (rolling disk snapshots require Desktop App): ${fallbackName}`
+    );
   };
 
   const handleRestoreSnapshot = async (fileName: string) => {
@@ -296,7 +313,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       const res = await window.sideflow.restoreStoreBackup(fileName);
       if (res?.success && res.store) {
         replaceSharedStoreSnapshot(res.store);
-        if (onImportBackup) {
+        if (onApplyRestoredStoreSnapshot) {
+          onApplyRestoredStoreSnapshot(res.store);
+        } else if (onImportBackup) {
           onImportBackup(JSON.stringify(res.store));
         }
         setStatusFeedback(`Restored workspace from ${fileName}`);
@@ -306,7 +325,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         setStatusFeedback(res?.error || 'Could not restore snapshot');
       }
     } else {
-      setStatusFeedback(`Restored workspace from ${fileName}`);
+      setStatusFeedback(
+        `Web Preview only — disk snapshot restore requires the Desktop App (${fileName})`
+      );
+    }
+  };
+
+  const handleCopyTextWithFallback = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+      const temp = document.createElement('textarea');
+      temp.value = text;
+      temp.setAttribute('readonly', '');
+      temp.style.position = 'fixed';
+      temp.style.opacity = '0';
+      document.body.appendChild(temp);
+      temp.select();
+      const copied = document.execCommand('copy');
+      temp.remove();
+      return copied;
+    } catch {
+      return false;
     }
   };
 
@@ -505,10 +547,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const unpinnedClipboardCount = clipboardUnpinnedCount ?? clipboardEntryCount;
+  const parsedWidthDraft = Number(widthDraft);
+  const isWidthDraftOutOfRange =
+    widthDraft.trim() === '' ||
+    !Number.isFinite(parsedWidthDraft) ||
+    parsedWidthDraft < MIN_PANEL_WIDTH_PERCENT ||
+    parsedWidthDraft > MAX_PANEL_WIDTH_PERCENT;
+
+  const commitWidthDraft = () => {
+    if (widthDraft.trim() === '' || !Number.isFinite(Number(widthDraft))) {
+      setWidthDraft(String(panelWidthPercent));
+      return;
+    }
+    const clamped = clampPanelWidthPercent(Number(widthDraft));
+    setWidthDraft(String(clamped));
+    if (clamped !== panelWidthPercent) {
+      onChangePanelWidthPercent?.(clamped);
+    }
+  };
+
   return (
     <section
       id="tab-settings"
       aria-label="Shortcut & Tray Settings"
+      style={{ scrollPaddingTop: '6rem' }}
       className="tab-content flex-1 overflow-y-auto p-4 space-y-4"
     >
       {/* Sticky Settings Category Filter Pills (De-bloats 1,600px vertical scroll while showing All by default) */}
@@ -518,7 +581,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         data-testid="settings-category-bar"
         className="sticky -top-4 -mx-4 px-4 py-2.5 z-20 bg-slate-900/95 backdrop-blur-md border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2"
       >
-        <div className="flex-1 min-w-[180px] flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        <div className="flex-1 min-w-[120px] flex items-center gap-1.5 overflow-x-auto pb-0.5">
           {(
             [
               { id: 'all', label: 'All' },
@@ -571,9 +634,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {showSection('shortcuts') && onOpenOnboardingWizard && (
         <div
           data-testid="onboarding-wizard-banner"
-          className="p-3.5 rounded-2xl bg-gradient-to-r from-indigo-950/60 via-slate-950/80 to-cyan-950/40 border border-indigo-500/30 flex items-center justify-between gap-3"
+          className="p-3.5 rounded-2xl bg-gradient-to-r from-indigo-950/60 via-slate-950/80 to-cyan-950/40 border border-indigo-500/30 flex flex-wrap items-center justify-between gap-3"
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <div className="w-8 h-8 rounded-xl bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center shrink-0">
               <Sparkles className="w-4 h-4 text-indigo-400" aria-hidden="true" />
             </div>
@@ -601,8 +664,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Global Toggle Shortcut */}
       {showSection('shortcuts') && (
         <div className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
               <h3 className="text-sm font-semibold text-white">
                 Global Toggle Shortcut
               </h3>
@@ -619,13 +682,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2 pt-1">
             <button
               type="button"
               id="record-hotkey-btn"
               aria-pressed={isRecordingHotkey}
               onClick={onStartRecordingHotkey}
-              className={`flex-1 py-2.5 px-4 rounded-xl text-xs font-medium text-white transition flex items-center justify-center gap-2 ${
+              className={`flex-1 min-w-0 py-2.5 px-4 rounded-xl text-xs font-medium text-white transition flex items-center justify-center gap-2 ${
                 isRecordingHotkey
                   ? 'bg-rose-700 hover:bg-rose-800'
                   : 'bg-indigo-600 hover:bg-indigo-500'
@@ -679,7 +742,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </h3>
 
           <label className="flex items-center justify-between gap-3 py-1.5 cursor-pointer">
-            <div>
+            <div className="min-w-0">
               <div className="text-[13px] font-medium text-slate-200">
                 Auto-Hide When Clicking Outside
               </div>
@@ -700,7 +763,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </label>
 
           <label className="flex items-center justify-between gap-3 py-1.5 cursor-pointer border-t border-slate-800/80 pt-3">
-            <div>
+            <div className="min-w-0">
               <div className="text-[13px] font-medium text-slate-200">
                 Show Screen-Edge Peek Handle
               </div>
@@ -721,7 +784,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </label>
 
           <label className="flex items-center justify-between gap-3 py-1.5 cursor-pointer border-t border-slate-800/80 pt-3">
-            <div>
+            <div className="min-w-0">
               <div className="text-[13px] font-medium text-slate-200">
                 Start SideFlow Automatically at Login
               </div>
@@ -1142,10 +1205,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           data-testid="screen-presence-settings-card"
           className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3"
         >
-          <div className="flex items-center justify-between gap-2">
-            <div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
               <h3 className="text-sm font-semibold text-white flex items-center gap-1.5">
-                <Maximize2 className="w-4 h-4 text-indigo-400" aria-hidden="true" />
+                <Maximize2 className="w-4 h-4 text-indigo-400 shrink-0" aria-hidden="true" />
                 <span>Screen Presence (Extended Panel Size)</span>
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
@@ -1176,24 +1239,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               }
               className="flex-1 min-w-[140px] min-h-[28px] py-2 h-2 bg-slate-700 border border-slate-500 rounded-lg appearance-none cursor-pointer accent-indigo-500"
             />
-            <div className="flex items-center gap-1 bg-slate-900 border border-slate-500/80 rounded-xl px-2 py-1 min-w-0">
-              <input
-                type="number"
-                id="setting-panel-width-number"
-                data-testid="setting-panel-width-number"
-                aria-label="Extended Panel Width Percentage Input"
-                min={MIN_PANEL_WIDTH_PERCENT}
-                max={MAX_PANEL_WIDTH_PERCENT}
-                value={panelWidthPercent}
-                onChange={(e) => {
-                  const raw = Number(e.target.value);
-                  if (Number.isFinite(raw)) {
-                    onChangePanelWidthPercent?.(clampPanelWidthPercent(raw));
-                  }
-                }}
-                className="w-11 min-w-0 bg-transparent text-xs font-mono text-white text-right focus:outline-none"
-              />
-              <span className="text-xs font-mono text-slate-400">%</span>
+            <div className="flex flex-col items-end gap-1">
+              <div className="flex items-center gap-1 bg-slate-900 border border-slate-500/80 rounded-xl px-2 py-1 min-w-0">
+                <input
+                  type="number"
+                  id="setting-panel-width-number"
+                  data-testid="setting-panel-width-number"
+                  aria-label="Extended Panel Width Percentage Input"
+                  aria-describedby="panel-width-range-hint"
+                  aria-invalid={isWidthDraftOutOfRange ? 'true' : undefined}
+                  min={MIN_PANEL_WIDTH_PERCENT}
+                  max={MAX_PANEL_WIDTH_PERCENT}
+                  value={widthDraft}
+                  onChange={(e) => setWidthDraft(e.target.value)}
+                  onBlur={commitWidthDraft}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitWidthDraft();
+                    } else if (e.key === 'Escape') {
+                      setWidthDraft(String(panelWidthPercent));
+                    }
+                  }}
+                  className="w-11 min-w-0 bg-transparent text-xs font-mono text-white text-right focus:outline-none"
+                />
+                <span className="text-xs font-mono text-slate-400">%</span>
+              </div>
+              <span
+                id="panel-width-range-hint"
+                data-testid="panel-width-range-hint"
+                className={`text-[11px] font-mono ${
+                  isWidthDraftOutOfRange ? 'text-amber-300' : 'text-slate-400'
+                }`}
+              >
+                {MIN_PANEL_WIDTH_PERCENT}–{MAX_PANEL_WIDTH_PERCENT}%
+              </span>
             </div>
           </div>
 
@@ -1234,8 +1314,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           data-testid="theme-settings-card"
           className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3"
         >
-          <div className="flex items-center justify-between gap-2">
-            <div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
               <h3 className="text-sm font-semibold text-white">
                 Appearance Theme
               </h3>
@@ -1393,7 +1473,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <label className="flex items-center justify-between gap-3 py-1.5 cursor-pointer border-t border-slate-800/80 pt-3">
-            <div>
+            <div className="min-w-0">
               <div className="text-[13px] font-medium text-slate-200">
                 Lock Dock Icons (Prevent Drag Reordering)
               </div>
@@ -1421,22 +1501,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           data-testid="app-updates-settings-card"
           className="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3"
         >
-          <div className="flex items-center justify-between gap-2">
-            <div>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
               <h3 className="text-sm font-semibold text-white flex items-center gap-1.5">
-                <Sparkles className="w-4 h-4 text-emerald-400" aria-hidden="true" />
+                <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
                 <span>Work Laptop Install &amp; Auto-Updates</span>
               </h3>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Per-user install (<code className="font-mono text-slate-300">%LOCALAPPDATA%\Programs\SideFlow</code>) • Zero Admin / UAC prompts • Delta updates via{' '}
-                <code className="font-mono text-indigo-300">NeoShadow7366/SideFlow</code>
+              <p className="text-xs text-slate-400 mt-0.5 break-words">
+                Per-user install (<code className="font-mono text-slate-300 break-all">%LOCALAPPDATA%\Programs\SideFlow</code>) • Zero Admin / UAC prompts • Delta updates via{' '}
+                <code className="font-mono text-indigo-300 break-all">NeoShadow7366/SideFlow</code>
               </p>
             </div>
             <span
               data-testid="app-version-badge"
-              className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 font-mono text-xs text-emerald-300 font-semibold whitespace-nowrap"
+              className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 font-mono text-xs text-emerald-300 font-semibold whitespace-nowrap shrink-0"
             >
-              v{updateState?.currentVersion || '1.0.0'}
+              v{updateState?.currentVersion || APP_VERSION}
             </span>
           </div>
 
@@ -1504,7 +1584,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       aria-hidden="true"
                     />
                     <span>
-                      SideFlow is up to date (v{updateState?.currentVersion || '1.0.0'})
+                      SideFlow is up to date (v{updateState?.currentVersion || APP_VERSION})
                     </span>
                   </>
                 )}
@@ -1541,7 +1621,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     className="h-full bg-amber-400 transition-all"
                   />
                 </div>
-                <div className="flex items-center justify-end">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    data-testid="cancel-update-download-btn"
+                    onClick={() => onCancelUpdateDownload?.()}
+                    className="min-h-[28px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-950/60 border border-slate-500/80 hover:border-rose-500/40 text-xs font-medium text-slate-200 hover:text-rose-200 transition"
+                  >
+                    Cancel Download
+                  </button>
                   <a
                     href={
                       updateState.releaseUrl ||
@@ -1665,7 +1753,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 No SmartScreen / No UAC
               </span>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 min-w-0">
               <code
                 data-testid="ps-install-command"
                 className="flex-1 min-w-0 truncate px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 font-mono text-xs text-indigo-200 select-all"
@@ -1675,10 +1763,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 data-testid="copy-ps-install-btn"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(psInstallCmd);
-                  setCopiedPsInstall(true);
-                  window.setTimeout(() => setCopiedPsInstall(false), 2000);
+                onClick={async () => {
+                  const ok = await handleCopyTextWithFallback(psInstallCmd);
+                  if (ok) {
+                    setCopiedPsInstall(true);
+                    window.setTimeout(() => setCopiedPsInstall(false), 2000);
+                  } else {
+                    setStatusFeedback(
+                      'Unable to copy PowerShell command to clipboard'
+                    );
+                  }
                 }}
                 className="min-w-[28px] min-h-[28px] px-2.5 py-1 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-500/40 text-xs font-medium text-indigo-200 hover:text-white shrink-0 transition"
               >
@@ -1759,12 +1853,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           <label className="flex items-center justify-between gap-3 pt-2 border-t border-slate-800/80 cursor-pointer">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex items-center gap-2 min-w-0 flex-1">
               <WifiOff
                 className="w-3.5 h-3.5 text-amber-400 shrink-0"
                 aria-hidden="true"
               />
-              <div>
+              <div className="min-w-0">
                 <div className="text-[13px] font-medium text-slate-200">
                   Strict Offline / Air-Gapped Mode
                 </div>
@@ -1789,12 +1883,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {/* Opt-in Local Clipboard History & Pinned Snippets */}
           <div className="pt-2 border-t border-slate-800/80 space-y-2.5">
             <label className="flex items-center justify-between gap-3 cursor-pointer">
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
                 <Clipboard
                   className="w-3.5 h-3.5 text-cyan-400 shrink-0"
                   aria-hidden="true"
                 />
-                <div>
+                <div className="min-w-0">
                   <div className="text-[13px] font-medium text-slate-200">
                     Local Clipboard History &amp; Pinned Snippets ({`${getPrimaryModLabel()}+K`})
                   </div>
@@ -1864,14 +1958,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <option value="0">Never</option>
                     </select>
                   </label>
+
+                  <label className="flex items-center gap-1.5 text-xs text-slate-300">
+                    <span>Max items:</span>
+                    <select
+                      aria-label="Clipboard History Max Items"
+                      data-testid="clipboard-max-items-select"
+                      value={String(clipboardSettings.maxItems || 50)}
+                      onChange={(e) =>
+                        onChangeClipboardSettings?.({
+                          ...clipboardSettings,
+                          maxItems: Number(e.target.value),
+                        })
+                      }
+                      className="bg-slate-900 border border-slate-500/80 rounded-lg px-2 py-1 text-xs text-white"
+                    >
+                      <option value="20">20</option>
+                      <option value="50">50</option>
+                      <option value="100">100</option>
+                      <option value="200">200</option>
+                    </select>
+                  </label>
                 </div>
 
                 {onClearUnpinnedClipboardHistory && (
                   <button
                     type="button"
                     data-testid="clipboard-clear-unpinned-btn"
+                    disabled={unpinnedClipboardCount === 0}
                     onClick={onClearUnpinnedClipboardHistory}
-                    className="min-h-[28px] px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-rose-950/60 border border-slate-500/80 hover:border-rose-500/40 text-xs text-slate-300 hover:text-rose-200 inline-flex items-center gap-1 transition"
+                    className="min-h-[28px] px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-rose-950/60 disabled:opacity-45 disabled:cursor-not-allowed border border-slate-500/80 hover:border-rose-500/40 text-xs text-slate-300 hover:text-rose-200 inline-flex items-center gap-1 transition"
                   >
                     <Trash2 className="w-3 h-3" aria-hidden="true" />
                     <span>Clear Unpinned</span>
@@ -1944,9 +2060,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               data-testid="health-status-feedback"
               role="status"
               aria-live="polite"
-              className="px-3 py-1.5 rounded-xl bg-indigo-950/40 border border-indigo-500/30 text-xs text-indigo-200"
+              className="px-3 py-1.5 rounded-xl bg-indigo-950/40 border border-indigo-500/30 text-xs text-indigo-200 flex items-center justify-between gap-2"
             >
-              {statusFeedback}
+              <span className="min-w-0 break-words">{statusFeedback}</span>
+              <button
+                type="button"
+                data-testid="dismiss-health-feedback-btn"
+                aria-label="Dismiss status message"
+                onClick={() => setStatusFeedback(null)}
+                className="w-6 h-6 min-w-[24px] min-h-[24px] rounded-lg flex items-center justify-center text-indigo-300 hover:text-white hover:bg-indigo-500/20 shrink-0 transition"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
             </div>
           )}
 
@@ -2031,6 +2156,100 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     {diagnostics.storeHealthy ? 'Healthy (Atomic)' : 'Write Error'}
                   </span>
                 </div>
+
+                <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-slate-400 text-xs">Local STT</div>
+                    <div className="font-mono font-semibold text-white">
+                      {diagnostics.sttReady ? 'Ready' : 'Not Installed'}
+                    </div>
+                  </div>
+                  <span
+                    data-testid="diag-stt-status"
+                    className={`px-2 py-0.5 rounded text-xs font-semibold border ${
+                      diagnostics.sttReady
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                        : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                    }`}
+                  >
+                    {diagnostics.sttReady ? 'Available' : 'Setup Needed'}
+                  </span>
+                </div>
+
+                <div className="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-slate-400 text-xs">Network Policy</div>
+                    <div className="font-mono font-semibold text-white">
+                      {diagnostics.strictOffline ? 'Strict Offline' : 'Standard'}
+                    </div>
+                  </div>
+                  <span
+                    data-testid="diag-offline-status"
+                    className={`px-2 py-0.5 rounded text-xs font-semibold border ${
+                      diagnostics.strictOffline
+                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                        : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+                    }`}
+                  >
+                    {diagnostics.strictOffline ? 'Air-Gapped' : 'Updates Allowed'}
+                  </span>
+                </div>
+
+                <div className="col-span-full p-2.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-slate-400 text-xs">Store Path</span>
+                    <button
+                      type="button"
+                      data-testid="copy-diagnostics-btn"
+                      onClick={async () => {
+                        const ok = await handleCopyTextWithFallback(
+                          JSON.stringify(diagnostics, null, 2)
+                        );
+                        if (ok) {
+                          setCopiedDiagnostics(true);
+                          window.setTimeout(
+                            () => setCopiedDiagnostics(false),
+                            2000
+                          );
+                        } else {
+                          setStatusFeedback(
+                            'Unable to copy diagnostics JSON to clipboard'
+                          );
+                        }
+                      }}
+                      className="min-h-[28px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-xs font-medium text-indigo-200 hover:text-white inline-flex items-center gap-1 transition"
+                    >
+                      <Copy className="w-3 h-3" aria-hidden="true" />
+                      <span>
+                        {copiedDiagnostics
+                          ? 'Copied!'
+                          : 'Copy Diagnostics JSON'}
+                      </span>
+                    </button>
+                  </div>
+                  <div
+                    data-testid="diag-store-path"
+                    className="font-mono text-xs text-slate-200 break-all"
+                  >
+                    {diagnostics.storePath}
+                  </div>
+                  {diagnostics.latestBackupFile && (
+                    <div
+                      data-testid="diag-latest-backup"
+                      className="text-xs text-slate-300 font-mono break-all"
+                    >
+                      Latest Backup: {diagnostics.latestBackupFile}
+                    </div>
+                  )}
+                  {diagnostics.recoveredFromBackup && (
+                    <div
+                      data-testid="diag-recovered-backup"
+                      className="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-xs text-amber-200 font-mono break-all"
+                    >
+                      Recovered from backup: {diagnostics.recoveredFromBackup}
+                    </div>
+                  )}
+                </div>
               </div>
             </>
           )}
@@ -2041,10 +2260,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="pt-2 border-t border-slate-800/80 space-y-1.5"
             >
               <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Recent Auto-Snapshots ({snapshots.length} of 7 retained)
+                Recent Auto-Snapshots ({snapshots.length} retained)
               </div>
-              <div className="space-y-1 max-h-32 overflow-y-auto pr-1">
-                {snapshots.slice(0, 5).map((snap) => (
+              <div className="space-y-1 max-h-40 overflow-y-auto pr-1">
+                {snapshots.map((snap) => (
                   <div
                     key={snap.fileName}
                     className="px-2.5 py-1.5 rounded-xl bg-slate-900/80 border border-slate-800/90 flex items-center justify-between gap-2 text-xs"
@@ -2161,9 +2380,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           data-testid="electron-web-promo-card"
           className="p-4 rounded-2xl bg-gradient-to-br from-indigo-950/70 to-slate-900 border border-indigo-500/30 space-y-2.5"
         >
-          <div className="flex items-center gap-2 text-indigo-300 font-semibold text-sm">
+          <div className="flex items-center gap-2 text-indigo-300 font-semibold text-sm min-w-0">
             <Cpu className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Want to run this natively in Windows / macOS System Tray?</span>
+            <span className="min-w-0">Want to run this natively in Windows / macOS System Tray?</span>
           </div>
           <p className="text-xs text-slate-300 leading-relaxed">
             Web browsers sandbox direct <code className="font-mono">.exe</code>{' '}
@@ -2175,7 +2394,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={onOpenElectronModal}
-            className="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white transition flex items-center justify-center gap-1.5"
+            className="w-full py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-medium text-white transition flex items-center justify-center gap-1.5"
           >
             <Code className="w-4 h-4" aria-hidden="true" />
             <span>View Electron System Tray &amp; App Launcher Script</span>
@@ -2202,9 +2421,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             />
           </div>
           <div className="space-y-1">
-            <h3 className="text-sm font-bold text-white">
+            <h2 className="text-sm font-bold text-white">
               Reset Entire Workspace to Factory Defaults?
-            </h3>
+            </h2>
             <p className="text-xs text-slate-300 leading-relaxed">
               This will replace all custom drawers, app launchers, saved
               flowcharts, notes, hotkeys, and monitor routing preferences with
@@ -2274,9 +2493,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 />
               </div>
               <div className="space-y-1.5 min-w-0">
-                <h3 className="text-sm font-bold text-white">
+                <h2 className="text-sm font-bold text-white">
                   Restore Workspace Snapshot?
-                </h3>
+                </h2>
                 <p className="text-xs text-slate-300 leading-relaxed">
                   Restoring{' '}
                   <span className="font-mono font-semibold text-indigo-300 break-all">

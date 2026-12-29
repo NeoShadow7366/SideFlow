@@ -156,6 +156,7 @@ const sideflowAPI: SideFlowElectronAPI = {
   setAutoLaunch: (enabled: boolean) => ipcRenderer.invoke('set-auto-launch', enabled),
   getUpdateStatus: () => ipcRenderer.invoke('get-update-status'),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),
+  cancelUpdateDownload: () => ipcRenderer.invoke('cancel-update-download'),
   installUpdateNow: () => ipcRenderer.invoke('install-update-now'),
   onUpdateStatus: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, state: Parameters<typeof callback>[0]) =>
@@ -186,6 +187,14 @@ const sideflowAPI: SideFlowElectronAPI = {
     ) => callback(payload);
     ipcRenderer.on('clipboard-text-captured', listener);
     return () => ipcRenderer.removeListener('clipboard-text-captured', listener);
+  },
+  onClipboardImageCaptured: (callback) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: Parameters<typeof callback>[0]
+    ) => callback(payload);
+    ipcRenderer.on('clipboard-image-captured', listener);
+    return () => ipcRenderer.removeListener('clipboard-image-captured', listener);
   },
   setAppHotkeys: (bindings) => ipcRenderer.invoke('set-app-hotkeys', bindings),
   onAppHotkeyTriggered: (callback) => {

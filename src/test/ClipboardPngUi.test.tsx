@@ -140,7 +140,7 @@ describe('Flowchart Copy PNG UI & SVG sanitization', () => {
       expect(onNotify).toHaveBeenCalledWith(
         'Binary Image Clipboard Unavailable',
         'zap',
-        'Use Download SVG to save diagram file',
+        expect.stringMatching(/Use Download (?:PNG or Download )?SVG to save diagram file/),
         { variant: 'warning' }
       );
     });

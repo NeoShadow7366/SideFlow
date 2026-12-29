@@ -23,9 +23,13 @@ import {
   DEFAULT_CLIPBOARD_HISTORY_SETTINGS,
   clearUnpinnedClipboardEntries,
   isLikelySensitiveClipboardText,
+  normalizeClipboardHistoryEntries,
   pruneExpiredClipboardEntries,
   upsertClipboardEntry,
+  upsertClipboardImageEntry,
 } from '../utils/clipboardHistory';
+import { CommandPalette } from '../components/CommandPalette';
+import { defaultFlowData, defaultShortcut } from '../utils/defaults';
 import { AppDrawer, ClipboardHistoryEntry } from '../types/sideflow';
 
 class MockFSWatcher extends EventEmitter {
@@ -389,6 +393,184 @@ describe('Wave 4A: IPC Contract, Live fs.watch Folder Drawers & Opt-In Clipboard
           screen.getByLabelText(/Note Title/i)
         ).toHaveValue('kubectl logs deploy/sideflow -f');
       });
+    });
+
+    it('normalizes and captures PNG clipboard images via onClipboardImageCaptured, renders thumbnails + sideflow-icon:// native icons in Ctrl+K, supports Delete key & inline row actions, and shows clipboard-specific empty state', async () => {
+      const pngDataUrl =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+      let imgList = upsertClipboardImageEntry(
+        [],
+        { dataUrl: pngDataUrl, width: 320, height: 240 },
+        { ...DEFAULT_CLIPBOARD_HISTORY_SETTINGS, enabled: true, maxItems: 5 },
+        1000
+      );
+      expect(imgList).toHaveLength(1);
+      expect(imgList[0]).toMatchObject({
+        type: 'image',
+        text: '[PNG Image 320x240]',
+        imageDataUrl: pngDataUrl,
+        imageWidth: 320,
+        imageHeight: 240,
+      });
+
+      const normalized = normalizeClipboardHistoryEntries([
+        ...imgList,
+        {
+          id: 'bad-img',
+          type: 'image',
+          text: 'bad',
+          imageDataUrl: 'javascript:alert(1)',
+          capturedAt: 2000,
+        },
+      ]);
+      expect(normalized).toHaveLength(1);
+
+      let imageCapturedCb:
+        | ((p: {
+            dataUrl: string;
+            width: number;
+            height: number;
+            capturedAt: number;
+          }) => void)
+        | null = null;
+      const writeClipboardImageMock = vi.fn().mockResolvedValue(true);
+
+      const iconSha1 = '0123456789abcdef0123456789abcdef01234567';
+      const customDrawers: AppDrawer[] = [
+        {
+          id: 'd-icons',
+          title: 'Native Apps',
+          collapsed: false,
+          apps: [
+            {
+              id: 'a-native',
+              name: 'Cached Icon App',
+              cmd: 'C:\\Apps\\Tool.exe',
+              icon: 'cpu',
+              color: 'indigo',
+              customIconUrl: `sideflow-icon://cache/${iconSha1}.png`,
+            },
+          ],
+        },
+      ];
+      window.localStorage.setItem(
+        'sideflow_drawers',
+        JSON.stringify(customDrawers)
+      );
+      window.localStorage.setItem(
+        'sideflow_clipboard_settings',
+        JSON.stringify({
+          enabled: true,
+          paused: false,
+          maxItems: 50,
+          retentionHours: 24,
+        })
+      );
+
+      window.sideflow = {
+        isElectron: true,
+        writeClipboardImage: writeClipboardImageMock,
+        onClipboardImageCaptured: (
+          cb: (p: {
+            dataUrl: string;
+            width: number;
+            height: number;
+            capturedAt: number;
+          }) => void
+        ) => {
+          imageCapturedCb = cb;
+          return () => {
+            imageCapturedCb = null;
+          };
+        },
+      } as unknown as typeof window.sideflow;
+
+      render(<App />);
+
+      act(() => {
+        imageCapturedCb?.({
+          dataUrl: pngDataUrl,
+          width: 640,
+          height: 480,
+          capturedAt: Date.now(),
+        });
+      });
+
+      fireEvent.click(screen.getByTestId('open-command-palette-btn'));
+      await screen.findByTestId('command-palette-modal');
+
+      // sideflow-icon:// native icon renders inside Ctrl+K option
+      const nativeOpt = screen.getByTestId('cmd-option-app-d-icons-a-native');
+      const nativeImg = nativeOpt.querySelector('img');
+      expect(nativeImg).not.toBeNull();
+      expect(nativeImg!.getAttribute('src')).toBe(
+        `sideflow-icon://cache/${iconSha1}.png`
+      );
+
+      // Clipboard tab shows PNG thumbnail & dimensions
+      fireEvent.click(screen.getByTestId('cmd-filter-clipboard'));
+      expect(screen.getByText('[PNG Image 640x480]')).toBeInTheDocument();
+      const thumbImg = document.querySelector(
+        '[data-testid^="cmd-clipboard-img-"]'
+      ) as HTMLImageElement | null;
+      expect(thumbImg).not.toBeNull();
+      expect(thumbImg!.getAttribute('src')).toBe(pngDataUrl);
+
+      // Press Enter to copy PNG image via writeClipboardImage
+      fireEvent.keyDown(screen.getByTestId('command-palette-input'), {
+        key: 'Enter',
+      });
+      await waitFor(() => {
+        expect(writeClipboardImageMock).toHaveBeenCalledWith(pngDataUrl);
+      });
+
+      // Re-open Ctrl+K -> Delete key removes active clipboard item and shows clipboard-specific empty state
+      fireEvent.click(screen.getByTestId('open-command-palette-btn'));
+      fireEvent.click(await screen.findByTestId('cmd-filter-clipboard'));
+      fireEvent.keyDown(screen.getByTestId('command-palette-input'), {
+        key: 'Delete',
+      });
+      await waitFor(() => {
+        expect(screen.getByTestId('command-palette-empty')).toHaveTextContent(
+          /Clipboard history is empty/i
+        );
+      });
+
+      // Standalone CommandPalette strictOfflineMode disables update check action
+      const onCheckForUpdates = vi.fn();
+      render(
+        <CommandPalette
+          isOpen={true}
+          onClose={vi.fn()}
+          drawers={customDrawers}
+          notes={[]}
+          activeNoteId=""
+          flowData={defaultFlowData}
+          activeTab="drawers"
+          isPinned={true}
+          panelEdge="right"
+          isDockLocked={false}
+          shortcutLabel={defaultShortcut.label}
+          strictOfflineMode={true}
+          onLaunchApp={vi.fn()}
+          onSelectDiagram={vi.fn()}
+          onCreateDiagram={vi.fn()}
+          onAutoLayoutFlow={vi.fn()}
+          onSelectNote={vi.fn()}
+          onCreateNote={vi.fn()}
+          onSelectTab={vi.fn()}
+          onTogglePin={vi.fn()}
+          onChangePanelEdge={vi.fn()}
+          onToggleDockLock={vi.fn()}
+          onExportBackup={vi.fn()}
+          onCheckForUpdates={onCheckForUpdates}
+          onClosePanel={vi.fn()}
+        />
+      );
+      const updateOpt = screen.getByTestId('cmd-option-action-check-updates');
+      expect(updateOpt).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.click(updateOpt);
+      expect(onCheckForUpdates).not.toHaveBeenCalled();
     });
   });
 });

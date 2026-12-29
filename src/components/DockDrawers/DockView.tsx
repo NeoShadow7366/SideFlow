@@ -29,9 +29,11 @@ import {
   DockIconSize,
   DrawerSortMode,
   NotifyFn,
+  ShortcutConfig,
   SystemMetrics,
 } from '../../types/sideflow';
-import { useLocalStorage } from '../../hooks/useLocalStorage';
+import { readSharedStorage, useLocalStorage } from '../../hooks/useLocalStorage';
+import { defaultShortcut } from '../../utils/defaults';
 import {
   DYNAMIC_ICON_CATALOG,
   DYNAMIC_ICON_KEYS,
@@ -49,7 +51,9 @@ import {
   formatQuickHotkeyBadge,
   generateShortcutIconDataUrl,
   inferAppMetaFromFilename,
+  isAllowedAppUriScheme,
   isAppProcessRunning,
+  isSafeAppIconUrl,
   isUncFolderPath,
   resolveDroppedFilePath,
   resolveShortcutMetadata,
@@ -58,6 +62,19 @@ import {
 } from '../../utils/fileMeta';
 
 export const MAX_CUSTOM_ICON_BYTES = 512 * 1024; // 512 KB
+
+const ACCENT_SWATCH_OPTIONS: readonly {
+  value: AccentColor;
+  label: string;
+  dotClass: string;
+}[] = [
+  { value: 'indigo', label: 'Indigo', dotClass: 'bg-indigo-500' },
+  { value: 'cyan', label: 'Cyan', dotClass: 'bg-cyan-500' },
+  { value: 'emerald', label: 'Emerald', dotClass: 'bg-emerald-500' },
+  { value: 'amber', label: 'Amber', dotClass: 'bg-amber-500' },
+  { value: 'rose', label: 'Rose', dotClass: 'bg-rose-500' },
+  { value: 'purple', label: 'Purple', dotClass: 'bg-purple-500' },
+];
 
 interface AppFormErrors {
   name?: string;
@@ -105,15 +122,31 @@ function validateAppCommandInput(rawCmd: string): string | undefined {
     /^[A-Za-z]:[\\/].+/.test(trimmed) ||
     /^\/[^/].*/.test(trimmed) ||
     /^(?:\.{1,2}[\\/]|[^\\/:*?"<>|]+[\\/]).+/.test(trimmed) ||
-    /^[^\\/:*?"<>|]+\.[A-Za-z0-9-]{1,12}$/.test(trimmed) ||
+    /^[^\\/:*?"<>|]+\.[A-Za-z0-9-]{1,12}$/.test(trimmed)
+  ) {
+    return undefined;
+  }
+  if (
     /^[A-Za-z][A-Za-z0-9+.-]+:\/\/\S*$/.test(trimmed) ||
     /^mailto:\S+$/i.test(trimmed) ||
     /^ms-[A-Za-z0-9-]+:(?:\/\/\S*|\S*)$/i.test(trimmed) ||
     /^[A-Za-z][A-Za-z0-9+.-]+:\S+$/.test(trimmed)
   ) {
+    if (!isAllowedAppUriScheme(trimmed)) {
+      return 'Unsupported URI scheme. Enter an executable path (C:\\...\\app.exe), URL (https://...), or allowed URI scheme (vscode://, figma://, slack://, etc.)';
+    }
     return undefined;
   }
   return 'Enter an executable path (C:\\...\\app.exe), URL (https://...), or URI scheme (vscode://)';
+}
+
+function validateCustomIconUrlInput(rawUrl: string): string | undefined {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  if (!isSafeAppIconUrl(trimmed)) {
+    return 'Enter a valid http(s)://, data:image/*, blob:, or cached icon URL';
+  }
+  return undefined;
 }
 
 function normalizeHotkeyCombo(raw: string): string | null {
@@ -156,6 +189,30 @@ function normalizeHotkeyCombo(raw: string): string | null {
     : mainKey;
 }
 
+function shortcutConfigToNormalizedCombo(
+  cfg?: ShortcutConfig | null
+): string | null {
+  if (!cfg) return null;
+  if (cfg.label) {
+    const fromLabel = normalizeHotkeyCombo(cfg.label);
+    if (fromLabel) return fromLabel;
+  }
+  const mods: string[] = [];
+  if (cfg.ctrl) mods.push('ctrl');
+  if (cfg.alt) mods.push('alt');
+  if (cfg.shift) mods.push('shift');
+  let keyPart = (cfg.key || '').trim().toLowerCase();
+  if (keyPart === ' ' || keyPart === 'spacebar' || cfg.code === 'Space') {
+    keyPart = 'space';
+  } else if (cfg.code && /^(?:Digit|Numpad)([0-9])$/.test(cfg.code)) {
+    keyPart = cfg.code.replace(/^(?:Digit|Numpad)/, '');
+  } else if (cfg.code && /^Key([A-Z])$/i.test(cfg.code)) {
+    keyPart = cfg.code.slice(3).toLowerCase();
+  }
+  if (!keyPart) return null;
+  return mods.length > 0 ? `${mods.join('+')}+${keyPart}` : keyPart;
+}
+
 function validateAppHotkeyInput(
   rawHotkey: string,
   drawers: AppDrawer[],
@@ -169,6 +226,27 @@ function validateAppHotkeyInput(
   }
   if (normalized === 'ctrl+k' || normalized === 'meta+k') {
     return 'Ctrl+K is reserved for the Command Palette';
+  }
+  if (
+    normalized === 'ctrl+1' ||
+    normalized === 'ctrl+2' ||
+    normalized === 'ctrl+3' ||
+    normalized === 'ctrl+4'
+  ) {
+    return 'Ctrl+1..4 is reserved for switching tabs';
+  }
+  if (normalized === 'alt+u') {
+    return 'Alt+U is reserved for Toast Undo';
+  }
+  const panelShortcut = readSharedStorage<ShortcutConfig>(
+    'sideflow_shortcut',
+    defaultShortcut
+  );
+  const panelCombo = shortcutConfigToNormalizedCombo(panelShortcut);
+  if (panelCombo && normalized === panelCombo) {
+    return `Hotkey conflicts with global SideFlow toggle (${
+      panelShortcut.label || trimmed
+    })`;
   }
   for (const d of drawers) {
     for (const app of d.apps) {
@@ -373,13 +451,14 @@ export const DockView: React.FC<DockViewProps> = ({
   const favoriteApps: { app: AppItem; drawerId: string }[] = [];
   drawers.forEach((d) => {
     d.apps.forEach((a) => {
-      if (a.favorite) {
+      if (a.favorite && matchesAppFilter(a)) {
         favoriteApps.push({ app: a, drawerId: d.id });
       }
     });
   });
 
   // Calculate visible drawers and total matching apps
+  const isFiltering = Boolean(filterText || onlyRunningFilter);
   const visibleDrawers = drawers.filter(
     (d) => activeFilter === 'all' || activeFilter === d.id
   );
@@ -391,8 +470,10 @@ export const DockView: React.FC<DockViewProps> = ({
   // Build ordered visible apps and Alt+1..Alt+9 quick-launch hotkey map
   const orderedVisibleApps: AppItem[] = [];
   visibleDrawers.forEach((d) => {
-    if (d.collapsed) return;
     const matched = d.apps.filter(matchesAppFilter);
+    const effectiveCollapsed =
+      d.collapsed && !(isFiltering && matched.length > 0);
+    if (effectiveCollapsed) return;
     const sorted = sortDrawerApps(matched, d.sortBy);
     orderedVisibleApps.push(...sorted);
   });
@@ -543,20 +624,21 @@ export const DockView: React.FC<DockViewProps> = ({
 
   const handleSyncFolder = async (
     drawerId: string,
-    options?: { silent?: boolean }
+    options?: { silent?: boolean; overrideFolderPath?: string }
   ) => {
     const isSilent = Boolean(options?.silent);
     const target = drawersRef.current.find((d) => d.id === drawerId);
-    if (!target || !target.folderPath) return;
+    const targetFolderPath = options?.overrideFolderPath ?? target?.folderPath;
+    if (!target || !targetFolderPath) return;
     const previousApps = target.apps.map((a) => ({ ...a }));
     let folderApps: AppItem[];
     try {
-      folderApps = await buildFolderDrawerApps(target.folderPath);
+      folderApps = await buildFolderDrawerApps(targetFolderPath);
     } catch (err) {
       const errMsg =
         err instanceof Error && err.message
           ? err.message
-          : `Unable to read folder: ${target.folderPath}`;
+          : `Unable to read folder: ${targetFolderPath}`;
       setFolderErrors((prev) => ({ ...prev, [drawerId]: errMsg }));
       onNotify('Folder Sync Failed', 'zap', errMsg, { variant: 'error' });
       return;
@@ -627,7 +709,7 @@ export const DockView: React.FC<DockViewProps> = ({
       onNotify(
         `Synced Folder "${target.title}"`,
         'folder-open',
-        `${mergedApps.length} items from ${target.folderPath}`,
+        `${mergedApps.length} items from ${targetFolderPath}`,
         prunedCount > 0
           ? {
               durationMs: 6000,
@@ -643,6 +725,39 @@ export const DockView: React.FC<DockViewProps> = ({
           : undefined
       );
     }
+  };
+
+  const handleRelinkFolder = async (drawerId: string) => {
+    if (!window.sideflow?.openDirectoryDialog) {
+      onNotify(
+        'Folder Re-Link Unavailable',
+        'info',
+        'Use the SideFlow Desktop App to select a new local directory.',
+        { variant: 'info' }
+      );
+      return;
+    }
+    const releaseBlurGuard = acquireModalOpenGuard();
+    let pickedDir: string | null | undefined;
+    try {
+      pickedDir = await window.sideflow.openDirectoryDialog();
+    } finally {
+      releaseBlurGuard();
+    }
+    if (!pickedDir || !pickedDir.trim()) return;
+    const trimmedDir = pickedDir.trim();
+    if (isUncFolderPath(trimmedDir)) {
+      const msg = 'UNC network paths (\\\\server\\...) are blocked for security';
+      setFolderErrors((prev) => ({ ...prev, [drawerId]: msg }));
+      onNotify('Folder Re-Link Blocked', 'zap', msg, { variant: 'error' });
+      return;
+    }
+    onChangeDrawers((prev) =>
+      prev.map((d) =>
+        d.id === drawerId ? { ...d, folderPath: trimmedDir } : d
+      )
+    );
+    await handleSyncFolder(drawerId, { overrideFolderPath: trimmedDir });
   };
 
   const handleSyncFolderRef = useRef(handleSyncFolder);
@@ -860,14 +975,21 @@ export const DockView: React.FC<DockViewProps> = ({
       targetDrawer.sortBy && targetDrawer.sortBy !== 'manual'
         ? sortDrawerApps(targetDrawer.apps, targetDrawer.sortBy)
         : [...targetDrawer.apps];
-    const currentIdx = baseApps.findIndex((a) => a.id === appId);
-    if (currentIdx === -1) return;
-    const nextIdx = direction === 'left' ? currentIdx - 1 : currentIdx + 1;
-    if (nextIdx < 0 || nextIdx >= baseApps.length) return;
+    const visibleApps = baseApps.filter(matchesAppFilter);
+    const visibleIdx = visibleApps.findIndex((a) => a.id === appId);
+    if (visibleIdx === -1) return;
+    const nextVisibleIdx = direction === 'left' ? visibleIdx - 1 : visibleIdx + 1;
+    if (nextVisibleIdx < 0 || nextVisibleIdx >= visibleApps.length) return;
+
+    const neighborId = visibleApps[nextVisibleIdx].id;
+    const sourceBaseIdx = baseApps.findIndex((a) => a.id === appId);
+    const targetBaseIdx = baseApps.findIndex((a) => a.id === neighborId);
+    if (sourceBaseIdx === -1 || targetBaseIdx === -1) return;
 
     const nextApps = [...baseApps];
-    const [movedApp] = nextApps.splice(currentIdx, 1);
-    nextApps.splice(nextIdx, 0, movedApp);
+    const movedApp = nextApps[sourceBaseIdx];
+    nextApps[sourceBaseIdx] = nextApps[targetBaseIdx];
+    nextApps[targetBaseIdx] = movedApp;
 
     onChangeDrawers((prev) =>
       prev.map((d) =>
@@ -875,7 +997,7 @@ export const DockView: React.FC<DockViewProps> = ({
       )
     );
     setLiveAnnouncement(
-      `Moved ${movedApp.name} to position ${nextIdx + 1} of ${nextApps.length}`
+      `Moved ${movedApp.name} to position ${nextVisibleIdx + 1} of ${visibleApps.length}`
     );
   };
 
@@ -914,11 +1036,16 @@ export const DockView: React.FC<DockViewProps> = ({
       if (e.ctrlKey) pressedParts.push('ctrl');
       if (e.altKey) pressedParts.push('alt');
       if (e.shiftKey) pressedParts.push('shift');
+      if (e.metaKey) pressedParts.push('meta');
       const isFunctionKey = /^f([1-9]|1[0-2])$/i.test(e.key);
       if (pressedParts.length === 0 && !isFunctionKey) return;
 
       const digitMatch = e.code.match(/^(?:Digit|Numpad)([1-9])$/);
-      const rawKey = digitMatch ? digitMatch[1] : e.key.toLowerCase();
+      const rawKey = digitMatch
+        ? digitMatch[1]
+        : e.key === ' ' || e.code === 'Space'
+        ? 'space'
+        : e.key.toLowerCase();
       if (['control', 'alt', 'shift', 'meta'].includes(rawKey)) return;
       const combo =
         pressedParts.length > 0 ? [...pressedParts, rawKey].join('+') : rawKey;
@@ -926,9 +1053,7 @@ export const DockView: React.FC<DockViewProps> = ({
       // 1. Check custom per-app hotkeys across all drawers first
       for (const d of drawers) {
         const customMatch = d.apps.find(
-          (a) =>
-            a.hotkey &&
-            a.hotkey.replace(/\s+/g, '').toLowerCase() === combo
+          (a) => a.hotkey && normalizeHotkeyCombo(a.hotkey) === combo
         );
         if (customMatch) {
           e.preventDefault();
@@ -1366,17 +1491,22 @@ export const DockView: React.FC<DockViewProps> = ({
       drawers,
       editingAppInfo?.appId
     );
-    if (nameErr || cmdErr || hotkeyErr) {
+    const customIconErr = validateCustomIconUrlInput(appCustomIconUrl);
+    if (nameErr || cmdErr || hotkeyErr || customIconErr) {
       setAppFormErrors((prev) => ({
         ...prev,
         name: nameErr,
         cmd: cmdErr,
         hotkey: hotkeyErr,
+        customIcon: customIconErr ?? prev.customIcon,
       }));
       if (nameErr) {
         document.getElementById('new-app-name')?.focus();
       } else if (cmdErr) {
         document.getElementById('new-app-cmd')?.focus();
+      } else if (customIconErr) {
+        setIsCustomIconOpen(true);
+        document.getElementById('new-app-custom-icon')?.focus();
       } else if (hotkeyErr) {
         document.getElementById('new-app-hotkey')?.focus();
       }
@@ -1478,6 +1608,7 @@ export const DockView: React.FC<DockViewProps> = ({
   };
 
   const handleBrowseNewDrawerFolder = async () => {
+    setNewDrawerError(null);
     if (window.sideflow?.openDirectoryDialog) {
       const pickedDir = await window.sideflow.openDirectoryDialog();
       if (pickedDir) {
@@ -1623,7 +1754,7 @@ export const DockView: React.FC<DockViewProps> = ({
               onClick={() => setSearchQuery('')}
               aria-label="Clear search query"
               title="Clear search (Esc)"
-              className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[24px] min-h-[24px] flex items-center justify-center text-slate-400 hover:text-white rounded-full hover:bg-slate-800 transition"
+              className="absolute right-2 top-1/2 -translate-y-1/2 min-w-[24px] min-h-[24px] sf-coarse-target flex items-center justify-center text-slate-400 hover:text-white rounded-full hover:bg-slate-800 transition"
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -2005,23 +2136,36 @@ export const DockView: React.FC<DockViewProps> = ({
             <span>Favorites</span>
           </span>
           <div className="flex items-center gap-1.5">
-            {favoriteApps.map(({ app }) => (
-              <button
-                key={`fav-chip-${app.id}`}
-                type="button"
-                data-testid={`favorite-chip-${app.id}`}
-                onClick={() => handleLaunchApp(app)}
-                title={`Quick Launch ${app.name} (${app.cmd})`}
-                className="px-2.5 py-1 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-500/80 hover:border-amber-400/50 text-xs text-slate-100 flex items-center gap-1.5 transition shrink-0"
-              >
-                <DynamicIcon
-                  name={app.icon || 'app-window'}
-                  className="w-3.5 h-3.5 text-amber-300"
-                  aria-hidden="true"
-                />
-                <span>{app.name}</span>
-              </button>
-            ))}
+            {favoriteApps.map(({ app }) => {
+              const safeFavIcon = isSafeAppIconUrl(app.customIconUrl)
+                ? app.customIconUrl
+                : undefined;
+              return (
+                <button
+                  key={`fav-chip-${app.id}`}
+                  type="button"
+                  data-testid={`favorite-chip-${app.id}`}
+                  onClick={() => handleLaunchApp(app)}
+                  title={`Quick Launch ${app.name} (${app.cmd})`}
+                  className="min-h-[28px] sf-coarse-target px-2.5 py-1 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-slate-500/80 hover:border-amber-400/50 text-xs text-slate-100 flex items-center gap-1.5 transition shrink-0"
+                >
+                  {safeFavIcon ? (
+                    <img
+                      src={safeFavIcon}
+                      alt=""
+                      className="w-3.5 h-3.5 object-contain shrink-0"
+                    />
+                  ) : (
+                    <DynamicIcon
+                      name={app.icon || 'app-window'}
+                      className="w-3.5 h-3.5 text-amber-300"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span>{app.name}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -2070,7 +2214,7 @@ export const DockView: React.FC<DockViewProps> = ({
                 setSearchQuery('');
                 setOnlyRunningFilter(false);
               }}
-              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 shrink-0"
+              className="min-h-[28px] sf-coarse-target px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 shrink-0"
             >
               {onlyRunningFilter ? 'Clear Filters' : 'Clear Search'}
             </button>
@@ -2081,12 +2225,18 @@ export const DockView: React.FC<DockViewProps> = ({
           const matchedApps = drawer.apps.filter(matchesAppFilter);
           const sortedApps = sortDrawerApps(matchedApps, drawer.sortBy);
           const drawerIndex = drawers.findIndex((d) => d.id === drawer.id);
+          const effectiveCollapsed =
+            drawer.collapsed && !(isFiltering && matchedApps.length > 0);
           return (
             <DrawerCard
               key={drawer.id}
               drawer={drawer}
               filteredApps={sortedApps}
-              isFiltering={Boolean(filterText || onlyRunningFilter)}
+              isFiltering={isFiltering}
+              effectiveCollapsed={effectiveCollapsed}
+              otherDrawers={drawers
+                .filter((d) => d.id !== drawer.id)
+                .map((d) => ({ id: d.id, title: d.title }))}
               canDeleteDrawer={drawers.length > 1}
               isLocked={isLocked}
               dockEffect={dockEffect}
@@ -2099,6 +2249,7 @@ export const DockView: React.FC<DockViewProps> = ({
               onRenameDrawer={handleRenameDrawer}
               onChangeSort={handleChangeSort}
               onSyncFolder={handleSyncFolder}
+              onRelinkFolder={handleRelinkFolder}
               folderError={folderErrors[drawer.id]}
               onClearFolderError={(id) =>
                 setFolderErrors((prev) => {
@@ -2204,7 +2355,7 @@ export const DockView: React.FC<DockViewProps> = ({
               setAppHotkeyHint(null);
               setIsAppModalOpen(false);
             }}
-            className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            className="w-7 h-7 sf-coarse-target rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -2221,7 +2372,7 @@ export const DockView: React.FC<DockViewProps> = ({
                 colorMap[appColor] || colorMap.indigo
               } flex items-center justify-center shrink-0 overflow-hidden shadow-inner`}
             >
-              {appCustomIconUrl ? (
+              {isSafeAppIconUrl(appCustomIconUrl) ? (
                 <img
                   src={appCustomIconUrl}
                   alt="Preview icon"
@@ -2272,7 +2423,13 @@ export const DockView: React.FC<DockViewProps> = ({
                 appFormErrors.name ? 'new-app-name-error' : undefined
               }
               value={appName}
-              onChange={(e) => setAppName(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setAppName(val);
+                if (appFormErrors.name && !validateAppNameInput(val)) {
+                  setAppFormErrors((prev) => ({ ...prev, name: undefined }));
+                }
+              }}
               onBlur={() =>
                 setAppFormErrors((prev) => ({
                   ...prev,
@@ -2345,7 +2502,13 @@ export const DockView: React.FC<DockViewProps> = ({
                   appFormErrors.cmd ? 'new-app-cmd-error' : undefined
                 }
                 value={appCmd}
-                onChange={(e) => setAppCmd(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setAppCmd(val);
+                  if (appFormErrors.cmd && !validateAppCommandInput(val)) {
+                    setAppFormErrors((prev) => ({ ...prev, cmd: undefined }));
+                  }
+                }}
                 onBlur={() =>
                   setAppFormErrors((prev) => ({
                     ...prev,
@@ -2395,7 +2558,27 @@ export const DockView: React.FC<DockViewProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div>
+            <label
+              htmlFor="new-app-args"
+              className="text-xs text-slate-300 block mb-1"
+            >
+              Arguments (CLI Flags)
+            </label>
+            <input
+              id="new-app-args"
+              type="text"
+              value={appArgs}
+              onChange={(e) => setAppArgs(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSaveAppModal();
+              }}
+              placeholder="e.g., --profile-directory=Default --new-window"
+              className="w-full min-w-0 bg-slate-950 border border-slate-500/80 rounded-xl px-3 py-2 text-xs font-mono text-slate-200"
+            />
+          </div>
+
+          <div className="space-y-3">
             <div className="min-w-0">
               <label
                 htmlFor="new-app-icon"
@@ -2431,6 +2614,39 @@ export const DockView: React.FC<DockViewProps> = ({
                   ))}
                 </select>
               </div>
+              <div
+                role="radiogroup"
+                aria-label="Icon Style Swatches"
+                data-testid="app-icon-swatch-grid"
+                className="mt-2 grid grid-cols-6 gap-1.5"
+              >
+                {DYNAMIC_ICON_CATALOG.map((entry) => {
+                  const selected = appIcon === entry.key;
+                  return (
+                    <button
+                      key={entry.key}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      aria-label={entry.label}
+                      title={entry.label}
+                      data-testid={`icon-swatch-${entry.key}`}
+                      onClick={() => setAppIcon(entry.key)}
+                      className={`min-h-[32px] sf-coarse-target rounded-lg border flex items-center justify-center transition ${
+                        selected
+                          ? 'bg-indigo-600/30 border-indigo-400 text-white ring-1 ring-indigo-400'
+                          : 'bg-slate-950/80 border-slate-700/80 text-slate-300 hover:border-slate-500 hover:text-white'
+                      }`}
+                    >
+                      <DynamicIcon
+                        name={entry.key}
+                        className="w-4 h-4"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
             </div>
             <div className="min-w-0">
               <label
@@ -2445,13 +2661,44 @@ export const DockView: React.FC<DockViewProps> = ({
                 onChange={(e) => setAppColor(e.target.value as AccentColor)}
                 className="w-full bg-slate-950 border border-slate-500/80 rounded-xl px-3 py-2 text-xs text-white"
               >
-                <option value="indigo">Indigo</option>
-                <option value="cyan">Cyan</option>
-                <option value="emerald">Emerald</option>
-                <option value="amber">Amber</option>
-                <option value="rose">Rose</option>
-                <option value="purple">Purple</option>
+                {ACCENT_SWATCH_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
+              <div
+                role="radiogroup"
+                aria-label="Tile Accent Swatches"
+                data-testid="app-color-swatch-grid"
+                className="mt-2 grid grid-cols-6 gap-1.5"
+              >
+                {ACCENT_SWATCH_OPTIONS.map((opt) => {
+                  const selected = appColor === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      aria-label={opt.label}
+                      title={opt.label}
+                      data-testid={`color-swatch-${opt.value}`}
+                      onClick={() => setAppColor(opt.value)}
+                      className={`min-h-[32px] sf-coarse-target rounded-lg border flex items-center justify-center transition ${
+                        selected
+                          ? 'bg-slate-800 border-white ring-1 ring-indigo-400'
+                          : 'bg-slate-950/80 border-slate-700/80 hover:border-slate-500'
+                      }`}
+                    >
+                      <span
+                        className={`w-4 h-4 rounded-full ${opt.dotClass} border border-white/30`}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
@@ -2487,16 +2734,32 @@ export const DockView: React.FC<DockViewProps> = ({
                 <input
                   id="new-app-custom-icon"
                   type="text"
+                  aria-invalid={appFormErrors.customIcon ? 'true' : undefined}
+                  aria-describedby={
+                    appFormErrors.customIcon
+                      ? 'new-app-custom-icon-error'
+                      : undefined
+                  }
                   value={appCustomIconUrl}
                   onChange={(e) => {
-                    setAppCustomIconUrl(e.target.value);
-                    if (appFormErrors.customIcon) {
+                    const val = e.target.value;
+                    setAppCustomIconUrl(val);
+                    if (
+                      appFormErrors.customIcon &&
+                      !validateCustomIconUrlInput(val)
+                    ) {
                       setAppFormErrors((prev) => ({
                         ...prev,
                         customIcon: undefined,
                       }));
                     }
                   }}
+                  onBlur={() =>
+                    setAppFormErrors((prev) => ({
+                      ...prev,
+                      customIcon: validateCustomIconUrlInput(appCustomIconUrl),
+                    }))
+                  }
                   placeholder="https://.../icon.png or data:image/..."
                   className="flex-1 min-w-[140px] bg-slate-950 border border-slate-500/80 rounded-xl px-3 py-1.5 text-xs font-mono text-slate-300"
                 />
@@ -2536,7 +2799,7 @@ export const DockView: React.FC<DockViewProps> = ({
                       }));
                     }}
                     aria-label="Clear custom icon"
-                    className="px-2 py-1.5 rounded-xl bg-slate-800 hover:bg-rose-950/60 text-xs text-slate-300 hover:text-rose-300"
+                    className="min-h-[28px] sf-coarse-target px-2 py-1.5 rounded-xl bg-slate-800 hover:bg-rose-950/60 text-xs text-slate-300 hover:text-rose-300"
                   >
                     Clear
                   </button>
@@ -2583,7 +2846,16 @@ export const DockView: React.FC<DockViewProps> = ({
                   appFormErrors.hotkey ? 'new-app-hotkey-error' : undefined
                 }
                 value={appHotkey}
-                onChange={(e) => setAppHotkey(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setAppHotkey(val);
+                  if (
+                    appFormErrors.hotkey &&
+                    !validateAppHotkeyInput(val, drawers, editingAppInfo?.appId)
+                  ) {
+                    setAppFormErrors((prev) => ({ ...prev, hotkey: undefined }));
+                  }
+                }}
                 onBlur={() =>
                   setAppFormErrors((prev) => ({
                     ...prev,
@@ -2607,9 +2879,15 @@ export const DockView: React.FC<DockViewProps> = ({
                     return;
                   }
                   const isFunctionKey = /^F([1-9]|1[0-2])$/i.test(e.key);
-                  if (!e.ctrlKey && !e.altKey && !e.shiftKey && !isFunctionKey) {
+                  if (
+                    !e.ctrlKey &&
+                    !e.altKey &&
+                    !e.shiftKey &&
+                    !e.metaKey &&
+                    !isFunctionKey
+                  ) {
                     setAppHotkeyHint(
-                      'Hold Ctrl, Alt, or Shift + key (or Esc to cancel)'
+                      'Hold Ctrl, Alt, Shift, or Meta + key (or Esc to cancel)'
                     );
                     return;
                   }
@@ -2617,9 +2895,12 @@ export const DockView: React.FC<DockViewProps> = ({
                   if (e.ctrlKey) mods.push('Ctrl');
                   if (e.altKey) mods.push('Alt');
                   if (e.shiftKey) mods.push('Shift');
+                  if (e.metaKey) mods.push('Meta');
                   const digitMatch = e.code.match(/^(?:Digit|Numpad)([0-9])$/);
                   const keyPart = digitMatch
                     ? digitMatch[1]
+                    : e.key === ' ' || e.code === 'Space'
+                    ? 'Space'
                     : isFunctionKey
                     ? e.key.toUpperCase()
                     : e.key.toUpperCase();
@@ -2754,7 +3035,7 @@ export const DockView: React.FC<DockViewProps> = ({
               setNewDrawerError(null);
               setIsDrawerModalOpen(false);
             }}
-            className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition"
+            className="w-7 h-7 sf-coarse-target rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -2915,7 +3196,7 @@ export const DockView: React.FC<DockViewProps> = ({
                     type="button"
                     aria-label="Close confirmation modal"
                     onClick={() => setPendingDeleteDrawerId(null)}
-                    className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition"
+                    className="w-7 h-7 sf-coarse-target rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition"
                   >
                     <X className="w-4 h-4" aria-hidden="true" />
                   </button>

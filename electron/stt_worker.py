@@ -267,6 +267,62 @@ def warmup_model(
     return label
 
 
+def build_initial_prompt(prompt_context: str = "", vocabulary=None) -> str:
+    ctx = (prompt_context or "").strip()
+
+    raw_terms = []
+    if isinstance(vocabulary, list):
+        raw_terms = vocabulary
+    elif isinstance(vocabulary, str):
+        raw_terms = vocabulary.split(",") if "," in vocabulary else [vocabulary]
+
+    seen = set()
+    vocab_terms = []
+    for item in raw_terms:
+        if not isinstance(item, str):
+            continue
+        term = item.strip()[:64]
+        if not term:
+            continue
+        key = term.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        vocab_terms.append(term)
+        if len(vocab_terms) >= 64:
+            break
+
+    vocab_segment = ""
+    if vocab_terms:
+        prefix = "Vocabulary: "
+        selected = []
+        current_len = len(prefix)
+        for term in vocab_terms:
+            added_len = len(term) + (2 if selected else 0)
+            if current_len + added_len <= 140:
+                selected.append(term)
+                current_len += added_len
+            elif not selected:
+                selected.append(term[: 140 - len(prefix)])
+                break
+            else:
+                break
+        if selected:
+            vocab_segment = prefix + ", ".join(selected)
+
+    if vocab_segment:
+        tail_ctx = ctx[-120:].lstrip() if ctx else ""
+        if tail_ctx:
+            return f"{vocab_segment}. {tail_ctx}"
+        return vocab_segment
+
+    return (
+        ctx[-160:]
+        if ctx
+        else "Clear, accurately punctuated technical and professional notes."
+    )
+
+
 def handle_request(req: dict) -> dict:
     cmd = req.get("cmd")
     req_id = req.get("id")
@@ -329,6 +385,7 @@ def handle_request(req: dict) -> dict:
         raw_model_size = req.get("modelSize", "distil-small.en" if cuda_available else "base.en")
         prefer_engine = req.get("preferEngine", "auto")
         prompt_context = (req.get("promptContext") or "").strip()
+        vocabulary = req.get("vocabulary")
         force_cpu = prefer_engine == "native-cpu"
         require_cuda = prefer_engine == "native-cuda"
         use_cuda = cuda_available and not force_cpu
@@ -369,11 +426,7 @@ def handle_request(req: dict) -> dict:
         )
         warmed_models.add(cache_key)
 
-        initial_prompt = (
-            prompt_context[-160:]
-            if prompt_context
-            else "Clear, accurately punctuated technical and professional notes."
-        )
+        initial_prompt = build_initial_prompt(prompt_context, vocabulary)
 
         use_greedy = low_latency or is_partial
         beam_size = 1 if use_greedy else (3 if use_cuda else 2)

@@ -16,6 +16,7 @@ import {
 } from '@testing-library/react';
 import App from '../App';
 import { isSafeCustomIconUrl } from '../components/CommandPalette';
+import { isSafeAppIconUrl } from '../utils/fileMeta';
 import { FlowCanvas } from '../components/Flowchart/FlowCanvas';
 import { FlowchartState } from '../types/sideflow';
 
@@ -249,7 +250,8 @@ describe('SideFlow Phase 5 UX Suite — Global Command Palette & Flowchart Minim
       ).toBe('note-2');
     });
 
-    it('validates customIconUrl schemes to block javascript:, file:, and UNC paths', () => {
+    it('validates customIconUrl schemes via shared isSafeAppIconUrl to block javascript:, file:, and UNC paths', () => {
+      expect(isSafeCustomIconUrl).toBe(isSafeAppIconUrl);
       expect(isSafeCustomIconUrl('javascript:alert(1)')).toBe(false);
       expect(isSafeCustomIconUrl('file:////evil.example.com/share/a.png')).toBe(
         false
@@ -257,6 +259,12 @@ describe('SideFlow Phase 5 UX Suite — Global Command Palette & Flowchart Minim
       expect(isSafeCustomIconUrl('\\\\evil.example.com\\share\\a.png')).toBe(
         false
       );
+      expect(
+        isSafeCustomIconUrl(`sideflow-icon://cache/${'b'.repeat(40)}.png`)
+      ).toBe(true);
+      expect(
+        isSafeCustomIconUrl(`sideflow-icon://cache/../${'b'.repeat(40)}.png`)
+      ).toBe(false);
       expect(
         isSafeCustomIconUrl(
           'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%3E%3C/svg%3E'
@@ -619,7 +627,8 @@ describe('SideFlow Phase 5 UX Suite — Global Command Palette & Flowchart Minim
       fireEvent.click(screen.getByTestId('subgraph-collapse-sg_auth'));
       expect(screen.getByTestId('flow-node-n1')).toBeInTheDocument();
 
-      // 6. Custom Subgraph Accent Color Swatches (v1.9.0)
+      // 6. Custom Subgraph Accent Color Swatches (v1.9.0) inside Style/Move popover
+      fireEvent.click(screen.getByTestId('subgraph-style-btn-sg_auth'));
       fireEvent.click(screen.getByTestId('subgraph-color-sg_auth-emerald'));
       expect(currentFlow.subgraphs?.[0]?.color).toBe('emerald');
       expect(screen.getByTestId('flow-subgraph-sg_auth')).toHaveAttribute(

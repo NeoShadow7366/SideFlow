@@ -644,12 +644,34 @@ export function resolveEffectiveModelSize(options: {
   return modelSize;
 }
 
+function sanitizeVocabularyList(vocabulary?: string[]): string[] | undefined {
+  if (!Array.isArray(vocabulary) || vocabulary.length === 0) return undefined;
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const raw of vocabulary) {
+    if (typeof raw !== 'string') continue;
+    const trimmed = raw.trim().slice(0, 64);
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(trimmed);
+    if (cleaned.length >= 64) break;
+  }
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
 export function transcribeViaWebGpuWorker(
   audio16k: Float32Array,
   modelSize: WhisperModelId = 'moonshine-tiny',
   lang = 'en-US',
   timeoutMs = 35000,
-  options?: { lowLatency?: boolean; isPartial?: boolean }
+  options?: {
+    lowLatency?: boolean;
+    isPartial?: boolean;
+    promptContext?: string;
+    vocabulary?: string[];
+  }
 ): Promise<LocalTranscriptionResult> {
   return new Promise((resolve) => {
     const strictOffline = isStrictOfflineModeEnabled();
@@ -677,6 +699,7 @@ export function transcribeViaWebGpuWorker(
       resolve(res);
     });
 
+    const safeVocabulary = sanitizeVocabularyList(options?.vocabulary);
     const copy = new Float32Array(audio16k);
     worker.postMessage(
       {
@@ -687,6 +710,8 @@ export function transcribeViaWebGpuWorker(
         lang,
         lowLatency: options?.lowLatency ?? true,
         isPartial: Boolean(options?.isPartial),
+        promptContext: options?.promptContext,
+        vocabulary: safeVocabulary,
         strictOffline,
       },
       [copy.buffer]
@@ -969,6 +994,7 @@ export async function transcribeAudioChunkHybrid(options: {
   engineMode: SttEngineMode;
   modelSize: WhisperModelId;
   promptContext?: string;
+  vocabulary?: string[];
   instantMode?: boolean;
   isPartial?: boolean;
 }): Promise<LocalTranscriptionResult> {
@@ -978,9 +1004,11 @@ export async function transcribeAudioChunkHybrid(options: {
     engineMode,
     modelSize,
     promptContext,
+    vocabulary,
     instantMode = true,
     isPartial = false,
   } = options;
+  const safeVocabulary = sanitizeVocabularyList(vocabulary);
   if (!audio16k || audio16k.length < 800) {
     return { success: true, text: '', durationMs: 0 };
   }
@@ -1022,6 +1050,7 @@ export async function transcribeAudioChunkHybrid(options: {
         modelSize,
         preferEngine: 'os-speech',
         promptContext,
+        vocabulary: safeVocabulary,
         lowLatency,
         isPartial,
         preTrimmed: true,
@@ -1062,7 +1091,7 @@ export async function transcribeAudioChunkHybrid(options: {
       workerModel,
       lang,
       isPartial ? 6000 : 35000,
-      { lowLatency, isPartial }
+      { lowLatency, isPartial, promptContext, vocabulary: safeVocabulary }
     );
   }
 
@@ -1103,6 +1132,7 @@ export async function transcribeAudioChunkHybrid(options: {
         modelSize: nativeModel,
         preferEngine: engineMode,
         promptContext,
+        vocabulary: safeVocabulary,
         lowLatency,
         isPartial,
         preTrimmed: true,
@@ -1152,7 +1182,7 @@ export async function transcribeAudioChunkHybrid(options: {
     workerModel,
     lang,
     isPartial ? 6000 : 35000,
-    { lowLatency, isPartial }
+    { lowLatency, isPartial, promptContext, vocabulary: safeVocabulary }
   );
   if (workerResult.success || workerResult.cancelled) {
     return workerResult;
@@ -1173,6 +1203,7 @@ export async function transcribeAudioChunkHybrid(options: {
         modelSize,
         preferEngine: 'os-speech',
         promptContext,
+        vocabulary: safeVocabulary,
         lowLatency,
         preTrimmed: true,
         preNormalized: true,

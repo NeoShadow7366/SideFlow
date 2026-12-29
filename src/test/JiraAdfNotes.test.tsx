@@ -1279,5 +1279,331 @@ describe('Jira ADF v1 Engine, DOM Serializer & NotesView WYSIWYG Integration Sui
         expect.stringContaining('Canonical Atlassian Document')
       );
     });
+
+    it('implements roving tabindex on jira-adf-toolbar, validates LinkEditorPopover & mediaSingle URLs, exposes data-adf-text-color & .sf-hover-reveal, and groups Slash/+Insert menus by category', () => {
+      render(
+        <NotesHarness
+          initialNotes={[
+            {
+              id: 'note-r2-11-adf',
+              title: 'Toolbar & Validation Note',
+              body: '',
+              format: 'adf',
+              adfDoc: {
+                version: 1,
+                type: 'doc',
+                content: [
+                  {
+                    type: 'paragraph',
+                    content: [
+                      {
+                        type: 'text',
+                        text: 'Amber colored text',
+                        marks: [{ type: 'textColor', attrs: { color: '#FFAB00' } }],
+                      },
+                    ],
+                  },
+                  {
+                    type: 'table',
+                    attrs: { isNumberColumnEnabled: false, layout: 'default' },
+                    content: [
+                      {
+                        type: 'tableRow',
+                        content: [
+                          {
+                            type: 'tableCell',
+                            content: [
+                              {
+                                type: 'paragraph',
+                                content: [{ type: 'text', text: 'Cell 1' }],
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ]}
+        />
+      );
+
+      // 1. Active ADF badge uses bg-slate-950/90 text-white; #notes-tabs-container uses basis-full without sm:basis-auto
+      const tabsContainer = document.getElementById('notes-tabs-container')!;
+      expect(tabsContainer.className).toContain('basis-full');
+      expect(tabsContainer.className).not.toContain('sm:basis-auto');
+      const adfChip = within(tabsContainer).getByText('ADF');
+      expect(adfChip.className).toContain('sf-adf-active-badge');
+      expect(adfChip.className).toContain('bg-slate-950/90');
+      expect(adfChip.className).toContain('text-white');
+
+      // 1b. Scrollable surface is keyboard-focusable region; textboxes omit aria-expanded (WAI-ARIA 1.2)
+      const surface = screen.getByTestId('jira-adf-editor-surface');
+      expect(surface).toHaveAttribute('role', 'region');
+      expect(surface).toHaveAttribute('aria-label', 'Jira ADF Document Surface');
+      expect(surface.tabIndex).toBe(0);
+      const textboxes = within(surface).getAllByRole('textbox');
+      expect(textboxes.length).toBeGreaterThan(0);
+      for (const tb of textboxes) {
+        expect(tb).not.toHaveAttribute('aria-expanded');
+        expect(tb).toHaveAttribute('data-slash-menu-open');
+      }
+
+      // 2. data-adf-text-color on colored text spans & .sf-hover-reveal on table cell tint button
+      const coloredSpan = document.querySelector(
+        '[data-adf-text-color="#FFAB00"]'
+      );
+      expect(coloredSpan).not.toBeNull();
+
+      const cellTintBtn = screen.getByRole('button', {
+        name: /Cycle cell R1C1 tint/i,
+      });
+      expect(cellTintBtn.className).toContain('sf-hover-reveal');
+      expect(cellTintBtn.className).toContain('sf-coarse-target');
+
+      // 3. Roving tabindex on jira-adf-toolbar (single tabIndex=0 entry, ArrowRight/ArrowLeft/Home/End)
+      const toolbar = screen.getByTestId('jira-adf-toolbar');
+      const toolbarControls = Array.from(
+        toolbar.querySelectorAll<HTMLElement>(
+          'select:not([disabled]), button:not([disabled])'
+        )
+      );
+      const tabZeroControls = toolbarControls.filter((c) => c.tabIndex === 0);
+      expect(tabZeroControls).toHaveLength(1);
+      expect(tabZeroControls[0]).toBe(toolbarControls[0]);
+
+      toolbarControls[0].focus();
+      fireEvent.keyDown(toolbar, { key: 'ArrowRight' });
+      expect(document.activeElement).toBe(toolbarControls[1]);
+      expect(toolbarControls[1].tabIndex).toBe(0);
+      expect(toolbarControls[0].tabIndex).toBe(-1);
+
+      fireEvent.keyDown(toolbar, { key: 'End' });
+      expect(document.activeElement).toBe(
+        toolbarControls[toolbarControls.length - 1]
+      );
+      fireEvent.keyDown(toolbar, { key: 'Home' });
+      expect(document.activeElement).toBe(toolbarControls[0]);
+
+      // 4. LinkEditorPopover preserves input & shows role="alert" + aria-invalid on unsafe URL
+      const linkBtn = screen.getByRole('button', { name: 'Insert Jira Link' });
+      fireEvent.click(linkBtn);
+      const linkPopover = screen.getByTestId('jira-link-popover');
+      const linkUrlInput = within(linkPopover).getByLabelText(
+        'Link URL'
+      ) as HTMLInputElement;
+      fireEvent.change(linkUrlInput, {
+        target: { value: 'javascript:alert(1)' },
+      });
+      fireEvent.submit(linkPopover);
+      expect(screen.getByTestId('jira-link-popover')).toBeInTheDocument();
+      expect(linkUrlInput.value).toBe('javascript:alert(1)');
+      expect(linkUrlInput).toHaveAttribute('aria-invalid', 'true');
+      expect(
+        within(linkPopover).getByTestId('jira-link-url-error')
+      ).toHaveAttribute('role', 'alert');
+
+      fireEvent.click(
+        within(linkPopover).getByRole('button', { name: 'Close link popover' })
+      );
+
+      // 5. Category headers in jira-insert-dropdown & JiraSlashMenu + mediaSingle URL error
+      fireEvent.click(screen.getByTestId('jira-insert-menu-btn'));
+      const insertDropdown = screen.getByTestId('jira-insert-dropdown');
+      expect(
+        within(insertDropdown).getByTestId('insert-category-Formatting')
+      ).toBeInTheDocument();
+      expect(
+        within(insertDropdown).getByTestId('insert-category-Panels & Layout')
+      ).toBeInTheDocument();
+      expect(
+        within(insertDropdown).getByTestId('insert-category-Inline & Media')
+      ).toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('jira-insert-item-image'));
+      const mediaBlock = screen.getByTestId('adf-media-single');
+      const mediaInput = within(mediaBlock).getByLabelText('Media Image URL');
+      fireEvent.change(mediaInput, {
+        target: { value: 'javascript:evil()' },
+      });
+      expect(mediaInput).toHaveAttribute('aria-invalid', 'true');
+      expect(
+        within(mediaBlock).getByTestId('adf-media-url-error')
+      ).toHaveAttribute('role', 'alert');
+
+      // Slash menu category headers
+      const primaryEditable = screen.getByTestId('jira-adf-primary-block');
+      fireEvent.focus(primaryEditable);
+      primaryEditable.textContent = '/';
+      setInlineSelectionOffsets(primaryEditable, 1, 1);
+      fireEvent.input(primaryEditable);
+      const slashMenu = screen.getByTestId('jira-slash-menu');
+      expect(
+        within(slashMenu).getByTestId('slash-category-Formatting')
+      ).toBeInTheDocument();
+      expect(
+        within(slashMenu).getByTestId('slash-category-Lists')
+      ).toBeInTheDocument();
+    });
+
+    it('renders GFM tables, <details> expand blocks, callouts, ==highlight==, [STATUS], [DATE], <u>/<sub>/<sup> in Markdown Preview, warns on rich ADF table/highlight loss, and imports .md/.adf.json files', async () => {
+      const notifyMock = vi.fn();
+      const richMd = [
+        '> [!WARNING]',
+        '> Deploy freeze starts Friday.',
+        '',
+        '| Service | Owner |',
+        '| --- | --- |',
+        '| SideFlow | ==Core== [STATUS: READY | green] [DATE: 2026-12-01] |',
+        '',
+        '<details>',
+        '<summary>Verification Steps</summary>',
+        '',
+        'Check <u>underline</u> H<sub>2</sub>O x<sup>2</sup>',
+        '</details>',
+      ].join('\n');
+
+      render(
+        <NotesHarness
+          onNotify={notifyMock}
+          initialNotes={[
+            {
+              id: 'note-preview-parity',
+              title: 'Preview Parity',
+              body: richMd,
+              format: 'markdown',
+            },
+            {
+              id: 'note-adf-loss-check',
+              title: 'Numbered Table ADF',
+              body: '',
+              format: 'adf',
+              adfDoc: {
+                version: 1,
+                type: 'doc',
+                content: [
+                  {
+                    type: 'table',
+                    attrs: { isNumberColumnEnabled: true, layout: 'default' },
+                    content: [
+                      {
+                        type: 'tableRow',
+                        content: [
+                          {
+                            type: 'tableCell',
+                            content: [
+                              {
+                                type: 'paragraph',
+                                content: [
+                                  {
+                                    type: 'text',
+                                    text: 'Blue highlight',
+                                    marks: [
+                                      {
+                                        type: 'backgroundColor',
+                                        attrs: { color: '#0747A6' },
+                                      },
+                                    ],
+                                  },
+                                ],
+                              },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ]}
+        />
+      );
+
+      // Switch to Preview on Markdown note
+      fireEvent.click(screen.getByRole('button', { name: /^Preview$/i }));
+      const preview = screen.getByTestId('note-markdown-preview');
+      expect(
+        within(preview).getByTestId('md-preview-callout-warning')
+      ).toHaveTextContent('Deploy freeze starts Friday.');
+      expect(
+        within(preview).getByTestId('md-preview-table')
+      ).toHaveTextContent('SideFlow');
+      expect(
+        within(preview).getByTestId('md-preview-highlight')
+      ).toHaveTextContent('Core');
+      expect(
+        within(preview).getByTestId('md-preview-status')
+      ).toHaveTextContent('READY');
+      expect(
+        within(preview).getByTestId('md-preview-date')
+      ).toHaveTextContent('2026-12-01');
+      const expandEl = within(preview).getByTestId('md-preview-expand');
+      expect(expandEl).toHaveTextContent('Verification Steps');
+      expect(expandEl.querySelector('u')).toHaveTextContent('underline');
+      expect(expandEl.querySelector('sub')).toHaveTextContent('2');
+      expect(expandEl.querySelector('sup')).toHaveTextContent('2');
+
+      // Switch to ADF note with isNumberColumnEnabled + non-amber backgroundColor and convert to MD -> warns
+      fireEvent.click(
+        within(document.getElementById('notes-tabs-container')!).getByRole(
+          'button',
+          { name: /Numbered Table ADF/i }
+        )
+      );
+      notifyMock.mockClear();
+      fireEvent.click(screen.getByTestId('format-mode-markdown'));
+      expect(notifyMock).toHaveBeenCalledWith(
+        'Switched to Markdown (Rich ADF Styling Flattened)',
+        'zap',
+        expect.any(String),
+        expect.objectContaining({ variant: 'warning' })
+      );
+
+      // Switch back to Edit mode and import .md and .adf.json files
+      fireEvent.click(screen.getByRole('button', { name: /^Edit$/i }));
+      expect(screen.getByTestId('import-note-file-btn')).toBeInTheDocument();
+      const fileInput = screen.getByTestId(
+        'import-note-file-input'
+      ) as HTMLInputElement;
+
+      const mdFile = {
+        name: 'imported-runbook.md',
+        size: 32,
+        text: async () => '# Imported Runbook\n\nBody text.',
+      } as unknown as File;
+      fireEvent.change(fileInput, { target: { files: [mdFile] } });
+      await waitFor(() => {
+        expect(screen.getByLabelText('Note Title')).toHaveValue(
+          'Imported Runbook'
+        );
+      });
+      expect(screen.getByLabelText('Note Body')).toHaveValue('Body text.');
+
+      const adfFile = {
+        name: 'jira-spec.adf.json',
+        size: 120,
+        text: async () =>
+          JSON.stringify({
+            version: 1,
+            type: 'doc',
+            content: [
+              {
+                type: 'paragraph',
+                content: [{ type: 'text', text: 'Imported ADF paragraph' }],
+              },
+            ],
+          }),
+      } as unknown as File;
+      fireEvent.change(fileInput, { target: { files: [adfFile] } });
+      await waitFor(() => {
+        expect(screen.getByLabelText('Note Title')).toHaveValue('jira-spec');
+      });
+      expect(screen.getByTestId('jira-adf-editor')).toHaveTextContent(
+        'Imported ADF paragraph'
+      );
+    });
   });
 });

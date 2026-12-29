@@ -2,7 +2,7 @@
   "name": "sideflow-desktop",
   "version": "1.11.0",
   "author": "NeoShadow7366",
-  "description": "SideFlow — Background Slide-Out Desktop Utility Panel (ObjectDock App Drawers, Flowchart Scratchpad with Lucidchart Mermaid Bridge, Voice-Dictated Notes)",
+  "description": "SideFlow — Background Slide-Out Desktop Utility Panel (Windows 10/11 primary; experimental macOS/Linux) — ObjectDock App Drawers, Flowchart Scratchpad with Lucidchart Mermaid Bridge, Voice-Dictated Notes",
   "main": "dist-electron/main.js",
   "repository": {
     "type": "git",
@@ -26,6 +26,7 @@
     "release:local": "node scripts/release.mjs auto --local",
     "release:dry": "node scripts/release.mjs auto --dry-run",
     "test": "vitest run",
+    "test:browser": "npm run build && vitest run src/test/e2e/browser-ui-axe.e2e.test.ts",
     "test:e2e": "vitest run src/test/e2e",
     "test:watch": "vitest"
   },
@@ -37,6 +38,7 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.1.0",
     "@testing-library/user-event": "^14.5.2",
@@ -50,6 +52,7 @@
     "electron": "^33.2.1",
     "electron-builder": "^25.1.8",
     "jsdom": "^25.0.1",
+    "playwright": "^1.66.1",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.2",

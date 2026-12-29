@@ -355,4 +355,55 @@ describe('Python stt_worker.py Subprocess E2E', () => {
       killProcessTree(worker.proc);
     }
   });
+
+  it('preserves custom dictionary vocabulary ahead of prompt_context tail in build_initial_prompt', () => {
+    const python = resolveWorkingPython();
+    const pyScript = [
+      'import json, sys',
+      `sys.path.insert(0, ${JSON.stringify(path.join(REPO_ROOT, 'electron'))})`,
+      'import stt_worker',
+      'long_ctx = ("x" * 240) + " Recent meeting discussion about sprint retrospective."',
+      'p1 = stt_worker.build_initial_prompt(long_ctx, ["SideFlow", "Kubernetes", "Anthropic"])',
+      'many_vocab = [f"CustomWord{i:02d}" for i in range(40)]',
+      'p2 = stt_worker.build_initial_prompt(long_ctx, many_vocab)',
+      'p3 = stt_worker.build_initial_prompt(long_ctx, None)',
+      'p4 = stt_worker.build_initial_prompt("", [])',
+      'print(json.dumps({"p1": p1, "p2": p2, "p3": p3, "p4": p4}))',
+    ].join('\n');
+
+    const res = spawnSync(
+      python.command,
+      [...python.prefixArgs, '-c', pyScript],
+      {
+        cwd: REPO_ROOT,
+        shell: false,
+        windowsHide: true,
+        encoding: 'utf-8',
+        timeout: 10_000,
+      }
+    );
+    expect(res.status, res.stderr).toBe(0);
+    const out = JSON.parse((res.stdout || '').trim()) as {
+      p1: string;
+      p2: string;
+      p3: string;
+      p4: string;
+    };
+
+    // Vocabulary is preserved verbatim before the 120-char promptContext tail
+    expect(out.p1).toContain('Vocabulary: SideFlow, Kubernetes, Anthropic');
+    expect(out.p1).toContain('Recent meeting discussion about sprint retrospective.');
+    expect(out.p1.indexOf('Vocabulary:')).toBe(0);
+
+    // Long vocabulary lists stay bounded (~140 chars) without pushing out prompt_context[-120:]
+    expect(out.p2.startsWith('Vocabulary: CustomWord00')).toBe(true);
+    const vocabPart = out.p2.split('. ')[0];
+    expect(vocabPart.length).toBeLessThanOrEqual(140);
+    expect(out.p2).toContain('Recent meeting discussion about sprint retrospective.');
+
+    // Fallback behavior without vocabulary
+    expect(out.p3.length).toBeLessThanOrEqual(160);
+    expect(out.p3).toContain('Recent meeting discussion about sprint retrospective.');
+    expect(out.p4).toBe('Clear, accurately punctuated technical and professional notes.');
+  });
 });

@@ -66,6 +66,7 @@ export interface AdfInlineEditorHtmlOptions {
   spellCheckEnabled?: boolean;
   customDictionary?: Iterable<string>;
   ignoredWords?: Iterable<string>;
+  lang?: string;
 }
 
 function escapeAndHighlightTextNode(
@@ -102,7 +103,8 @@ function escapeAndHighlightTextNode(
       !isWordSpelledCorrectly(
         word,
         options.customDictionary,
-        options.ignoredWords
+        options.ignoredWords,
+        options.lang
       )
     ) {
       out += escapeHtml(rawText.slice(lastIdx, start));

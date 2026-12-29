@@ -111,19 +111,37 @@ export const Header: React.FC<HeaderProps> = ({
   return (
     <header
       className={`panel-cq-header bg-slate-950/50 border-b border-slate-800/80 min-w-0 ${
-        effectiveEdge === 'left' ? (isElectron ? 'pr-6' : 'pr-3') : ''
+        effectiveEdge === 'left'
+          ? isElectron
+            ? 'pr-6'
+            : 'pr-3'
+          : isElectron
+          ? 'pl-6'
+          : ''
       }`}
       style={
         effectiveEdge === 'left'
           ? { paddingRight: isElectron ? '1.5rem' : '0.75rem' }
+          : isElectron
+          ? { paddingLeft: '1.5rem' }
           : undefined
       }
     >
       <div
         className={`cq-header-inner px-2 sm:px-3.5 py-2.5 flex items-center justify-between gap-1 sm:gap-2 min-w-0 w-full ${
-          effectiveEdge === 'left' ? 'pr-0 sm:pr-0' : ''
+          effectiveEdge === 'left'
+            ? 'pr-0 sm:pr-0'
+            : isElectron
+            ? 'pl-0 sm:pl-0'
+            : ''
         }`}
-        style={effectiveEdge === 'left' ? { paddingRight: 0 } : undefined}
+        style={
+          effectiveEdge === 'left'
+            ? { paddingRight: 0 }
+            : isElectron
+            ? { paddingLeft: 0 }
+            : undefined
+        }
       >
       <div className="cq-brand-row flex items-center gap-1 sm:gap-2 min-w-0 flex-1">
         <div className="cq-brand-logo w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-br from-indigo-600 via-blue-500 to-cyan-400 border border-cyan-300/30 flex items-center justify-center text-white shadow-md shadow-indigo-500/25 shrink-0">
@@ -176,57 +194,59 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       {/* Navigation Tabs */}
-      <nav
-        role="tablist"
-        aria-label="SideFlow Sections"
-        className="cq-header-nav flex items-center bg-slate-950/85 p-0.5 sm:p-1 rounded-xl border border-slate-800 shrink-0"
-      >
-        {navTabs.map((tab, idx) => {
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              id={`tab-btn-${tab.id}`}
-              type="button"
-              role="tab"
-              tabIndex={isActive ? 0 : -1}
-              aria-selected={isActive}
-              aria-controls={`tabpanel-${tab.id}`}
-              aria-label={
-                tab.id === 'settings'
-                  ? 'Config — Shortcut & Tray Settings'
-                  : tab.id === 'notes' && isDictating
-                  ? `${tab.label} (Voice Dictation Active)`
-                  : tab.label
-              }
-              title={tab.title}
-              onPointerEnter={() => onPrefetchTab?.(tab.id)}
-              onFocus={() => onPrefetchTab?.(tab.id)}
-              onClick={() => onSelectTab(tab.id)}
-              onKeyDown={(e) => handleTabKeyDown(e, idx)}
-              className={`tab-btn min-h-[28px] px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1 ${
-                isActive
-                  ? 'bg-indigo-600 text-white shadow'
-                  : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              {tab.icon}
-              <span className={isActive ? '' : 'cq-inactive-tab-label'}>
-                {tab.label}
-              </span>
-              {tab.id === 'notes' && isDictating && (
-                <span
-                  data-testid="header-dictating-indicator"
-                  title="Voice Dictation Active in Background"
-                  className="relative flex h-2 w-2 ml-0.5"
-                >
-                  <span className="animate-ping motion-reduce:animate-none absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500" />
+      <nav aria-label="Primary" className="shrink-0">
+        <div
+          role="tablist"
+          aria-label="SideFlow Sections"
+          className="cq-header-nav flex items-center bg-slate-950/85 p-0.5 sm:p-1 rounded-xl border border-slate-800 shrink-0"
+        >
+          {navTabs.map((tab, idx) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                id={`tab-btn-${tab.id}`}
+                type="button"
+                role="tab"
+                tabIndex={isActive ? 0 : -1}
+                aria-selected={isActive}
+                aria-controls={`tabpanel-${tab.id}`}
+                aria-label={
+                  tab.id === 'settings'
+                    ? 'Config — Shortcut & Tray Settings'
+                    : tab.id === 'notes' && isDictating
+                    ? `${tab.label} (Voice Dictation Active)`
+                    : tab.label
+                }
+                title={tab.title}
+                onPointerEnter={() => onPrefetchTab?.(tab.id)}
+                onFocus={() => onPrefetchTab?.(tab.id)}
+                onClick={() => onSelectTab(tab.id)}
+                onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                className={`tab-btn min-h-[28px] px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1 ${
+                  isActive
+                    ? 'bg-indigo-600 text-white shadow'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {tab.icon}
+                <span className={isActive ? '' : 'cq-inactive-tab-label'}>
+                  {tab.label}
                 </span>
-              )}
-            </button>
-          );
-        })}
+                {tab.id === 'notes' && isDictating && (
+                  <span
+                    data-testid="header-dictating-indicator"
+                    title="Voice Dictation Active in Background"
+                    className="relative flex h-2 w-2 ml-0.5"
+                  >
+                    <span className="animate-ping motion-reduce:animate-none absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500" />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </nav>
 
       {/* Command Palette Trigger, Setup Help & Collapse Control (Direction-Aware Left vs Right Bezel) */}

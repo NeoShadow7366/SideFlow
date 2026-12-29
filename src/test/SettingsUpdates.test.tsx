@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi } from 'vitest';
 import { SettingsView } from '../components/Settings/SettingsView';
 import { OnboardingModal } from '../components/OnboardingModal';
@@ -104,7 +104,7 @@ describe('SettingsView Work Laptop Startup & Auto-Update Controls', () => {
     expect(banner).toHaveTextContent(/GitHub Releases API returned HTTP 403\./i);
   });
 
-  it('renders the warning-free 1-line PowerShell install command and copies it to clipboard', () => {
+  it('renders the warning-free 1-line PowerShell install command and copies it to clipboard', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, {
       clipboard: { writeText },
@@ -122,7 +122,9 @@ describe('SettingsView Work Laptop Startup & Auto-Update Controls', () => {
     expect(writeText).toHaveBeenCalledWith(
       'irm https://raw.githubusercontent.com/NeoShadow7366/SideFlow/master/install.ps1 | iex'
     );
-    expect(copyBtn).toHaveTextContent('Copied!');
+    await waitFor(() => {
+      expect(copyBtn).toHaveTextContent('Copied!');
+    });
   });
 
   it('launches and steps through the 60-Second Onboarding Wizard (Hotkey -> Screen Edge & Monitors -> Ready)', () => {
@@ -407,5 +409,178 @@ describe('SettingsView Work Laptop Startup & Auto-Update Controls', () => {
         JSON.stringify({ sideflow_pinned: false })
       );
     });
+  });
+
+  it('commits panel width draft on blur/Enter without premature keystroke clamping, exposes cancel download, clipboard maxItems, all snapshots, diagnostics fields & copy, and OnboardingModal Skip Setup', async () => {
+    const onChangePanelWidthPercent = vi.fn();
+    const onCancelUpdateDownload = vi.fn();
+    const onChangeClipboardSettings = vi.fn();
+    const onCloseOnboarding = vi.fn();
+    const onCompleteOnboarding = vi.fn();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, {
+      clipboard: { writeText },
+    });
+
+    const sixSnapshots = Array.from({ length: 6 }, (_, i) => ({
+      fileName: `sideflow-backup-2026-12-0${i + 1}.json`,
+      filePath: `C:\\backups\\sideflow-backup-2026-12-0${i + 1}.json`,
+      createdAt: 1735400000000 + i * 1000,
+      sizeBytes: 4096,
+    }));
+
+    window.sideflow = {
+      isElectron: true,
+      listStoreBackups: vi.fn().mockResolvedValue({
+        backups: sixSnapshots,
+        storePath: 'C:\\SideFlow\\sideflow-config.json',
+        backupsDir: 'C:\\backups',
+      }),
+      runWorkspaceDiagnostics: vi.fn().mockResolvedValue({
+        shortcutRegistered: true,
+        currentAccelerator: 'Alt+Space',
+        storeHealthy: true,
+        storeSizeBytes: 4096,
+        storePath: 'C:\\SideFlow\\sideflow-config.json',
+        backupCount: 6,
+        latestBackupFile: 'sideflow-backup-2026-12-06.json',
+        recoveredFromBackup: 'sideflow-backup-2026-12-05.json',
+        strictOffline: false,
+        sttReady: true,
+      }),
+    } as unknown as typeof window.sideflow;
+
+    render(
+      <>
+        <SettingsView
+          {...baseProps}
+          panelWidthPercent={35}
+          onChangePanelWidthPercent={onChangePanelWidthPercent}
+          updateState={{
+            status: 'downloading',
+            currentVersion: '1.11.0',
+            latestVersion: '1.12.0',
+            downloadPercent: 40,
+          }}
+          onCancelUpdateDownload={onCancelUpdateDownload}
+          clipboardSettings={{
+            enabled: true,
+            paused: false,
+            maxItems: 50,
+            retentionHours: 24,
+          }}
+          clipboardEntryCount={2}
+          clipboardUnpinnedCount={0}
+          onChangeClipboardSettings={onChangeClipboardSettings}
+          onClearUnpinnedClipboardHistory={vi.fn()}
+          onResetAllData={vi.fn()}
+        />
+        <OnboardingModal
+          isOpen={true}
+          onClose={onCloseOnboarding}
+          onComplete={onCompleteOnboarding}
+          shortcut={defaultShortcut}
+          isRecordingHotkey={false}
+          onStartRecordingHotkey={vi.fn()}
+          onSelectShortcutPreset={vi.fn()}
+          isPinned={true}
+          onTogglePin={vi.fn()}
+          openAtLogin={true}
+          onToggleOpenAtLogin={vi.fn()}
+          panelEdge="right"
+          onChangePanelEdge={vi.fn()}
+          panelWidthPercent={35}
+          onChangePanelWidthPercent={vi.fn()}
+          monitorSettings={defaultMonitorSettings}
+          onChangeMonitorSettings={vi.fn()}
+        />
+      </>
+    );
+
+    // 1. scrollPaddingTop on #tab-settings & sf-pill-switch-track
+    const tabSettings = document.getElementById('tab-settings')!;
+    expect(tabSettings.style.scrollPaddingTop).toBe('6rem');
+
+    // 2. Draft width editing does not clamp prematurely on typing '4', commits/clamps on Enter & blur
+    const widthInput = screen.getByTestId(
+      'setting-panel-width-number'
+    ) as HTMLInputElement;
+    expect(screen.getByTestId('panel-width-range-hint')).toHaveTextContent(
+      '15–90%'
+    );
+    fireEvent.change(widthInput, { target: { value: '4' } });
+    expect(widthInput.value).toBe('4');
+    expect(onChangePanelWidthPercent).not.toHaveBeenCalled();
+
+    fireEvent.change(widthInput, { target: { value: '45' } });
+    fireEvent.keyDown(widthInput, { key: 'Enter' });
+    expect(onChangePanelWidthPercent).toHaveBeenCalledWith(45);
+
+    fireEvent.change(widthInput, { target: { value: '99' } });
+    fireEvent.blur(widthInput);
+    expect(onChangePanelWidthPercent).toHaveBeenCalledWith(90);
+
+    // 3. Cancel Download button during downloading
+    const cancelDownloadBtn = screen.getByTestId('cancel-update-download-btn');
+    fireEvent.click(cancelDownloadBtn);
+    expect(onCancelUpdateDownload).toHaveBeenCalledTimes(1);
+
+    // 4. Clipboard maxItems & disabled Clear Unpinned when unpinnedCount === 0
+    const maxItemsSelect = screen.getByTestId(
+      'clipboard-max-items-select'
+    ) as HTMLSelectElement;
+    fireEvent.change(maxItemsSelect, { target: { value: '100' } });
+    expect(onChangeClipboardSettings).toHaveBeenCalledWith(
+      expect.objectContaining({ maxItems: 100 })
+    );
+    expect(screen.getByTestId('clipboard-clear-unpinned-btn')).toBeDisabled();
+
+    // 5. All 6 snapshots rendered (no .slice(0, 5))
+    await waitFor(() => {
+      expect(
+        screen.getByTestId('restore-snapshot-btn-sideflow-backup-2026-12-06.json')
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('rolling-snapshots-list')).toHaveTextContent(
+      '6 retained'
+    );
+
+    // 6. Diagnostics surfaces sttReady, strictOffline, storePath, latestBackupFile, recoveredFromBackup & Copy Diagnostics
+    fireEvent.click(screen.getByTestId('run-health-check-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('diag-stt-status')).toHaveTextContent(
+        'Available'
+      );
+    });
+    expect(screen.getByTestId('diag-store-path')).toHaveTextContent(
+      'C:\\SideFlow\\sideflow-config.json'
+    );
+    expect(screen.getByTestId('diag-latest-backup')).toHaveTextContent(
+      'sideflow-backup-2026-12-06.json'
+    );
+    expect(screen.getByTestId('diag-recovered-backup')).toHaveTextContent(
+      'sideflow-backup-2026-12-05.json'
+    );
+    fireEvent.click(screen.getByTestId('copy-diagnostics-btn'));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalled();
+    });
+
+    // 7. Reset Defaults modal uses <h2>
+    fireEvent.click(screen.getByTestId('reset-defaults-trigger-btn'));
+    const resetModal = screen.getByTestId('confirm-reset-defaults-modal');
+    expect(resetModal.querySelector('h2')).toHaveTextContent(
+      /Reset Entire Workspace/i
+    );
+    fireEvent.click(within(resetModal).getByRole('button', { name: 'Cancel' }));
+
+    // 8. OnboardingModal switches & Skip Setup invokes onClose (not onComplete)
+    expect(screen.getByTestId('onboarding-autohide-toggle')).toHaveAttribute(
+      'role',
+      'switch'
+    );
+    fireEvent.click(screen.getByTestId('onboarding-skip-btn'));
+    expect(onCloseOnboarding).toHaveBeenCalledTimes(1);
+    expect(onCompleteOnboarding).not.toHaveBeenCalled();
   });
 });

@@ -17,6 +17,8 @@ import {
   getContrastRatio,
 } from '../../utils/themeTokens';
 import { AppUpdateState } from '../../types/sideflow';
+import { normalizeWorkspaceBackupPayloadWithStats } from '../../utils/workspaceBackup';
+import { ElectronModal } from '../../components/ElectronModal';
 
 const WORKSPACE_ROOT = path.resolve(__dirname, '../../..');
 
@@ -451,5 +453,105 @@ describe('E2E Workflow 5: Settings, Multi-Monitor, Theme Presets, Backup, Snapsh
     expect(screen.getByTestId('active-monitor-mode-badge')).toHaveTextContent(
       'Primary Only'
     );
+  });
+
+  it('preserves clipboardSettings & clipboardHistory in workspace backup normalization, pauses update checks in Strict Offline Mode, uses h2 in ElectronModal, and hydrates restored snapshots without redundant storeSet IPC writes', async () => {
+    const storeSet = vi.fn();
+    const restoreStoreBackup = vi.fn().mockResolvedValue({
+      success: true,
+      store: {
+        sideflow_pinned: false,
+        sideflow_theme_preset: 'light',
+      },
+    });
+    const listStoreBackups = vi.fn().mockResolvedValue({
+      backups: [
+        {
+          fileName: 'sideflow-backup-2026-12-28.json',
+          filePath: 'C:\\SideFlow\\backups\\sideflow-backup-2026-12-28.json',
+          createdAt: 1735400000000,
+          sizeBytes: 4096,
+        },
+      ],
+      storePath: 'C:\\SideFlow\\sideflow-config.json',
+      backupsDir: 'C:\\SideFlow\\backups',
+    });
+    const createStoreBackupNow = vi.fn().mockResolvedValue({
+      success: true,
+      backups: [],
+    });
+
+    const { normalized } = normalizeWorkspaceBackupPayloadWithStats({
+      version: '1.11.0',
+      clipboardSettings: {
+        enabled: true,
+        paused: false,
+        maxItems: 100,
+        retentionHours: 168,
+      },
+      clipboardHistory: [
+        {
+          id: 'clip-bak-1',
+          type: 'text',
+          text: 'echo backup',
+          capturedAt: 1700000000000,
+          pinned: true,
+        },
+      ],
+    });
+    expect(normalized.clipboardSettings?.maxItems).toBe(100);
+    expect(normalized.clipboardHistory).toHaveLength(1);
+
+    // ElectronModal title uses <h2>
+    const { unmount: unmountModal } = render(
+      <ElectronModal isOpen={true} onClose={vi.fn()} onNotify={vi.fn()} />
+    );
+    expect(
+      screen.getByRole('heading', {
+        level: 2,
+        name: /Run SideFlow as a Native OS Background Tray App/i,
+      })
+    ).toBeInTheDocument();
+    unmountModal();
+
+    window.sideflow = {
+      isElectron: true,
+      storeSet,
+      listStoreBackups,
+      createStoreBackupNow,
+      restoreStoreBackup,
+      getInitialStoreSnapshot: () => ({
+        sideflow_pinned: true,
+        sideflow_theme_preset: 'dark',
+      }),
+    } as unknown as NonNullable<Window['sideflow']>;
+
+    render(<App />);
+    fireEvent.click(
+      screen.getByRole('tab', { name: /Shortcut & Tray Settings/i })
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByTestId(
+          'restore-snapshot-btn-sideflow-backup-2026-12-28.json'
+        )
+      ).toBeInTheDocument();
+    });
+
+    storeSet.mockClear();
+    fireEvent.click(
+      screen.getByTestId('restore-snapshot-btn-sideflow-backup-2026-12-28.json')
+    );
+    fireEvent.click(screen.getByTestId('confirm-restore-snapshot-btn'));
+
+    await waitFor(() => {
+      expect(restoreStoreBackup).toHaveBeenCalledWith(
+        'sideflow-backup-2026-12-28.json'
+      );
+      expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    });
+    // Decoupled hydration does NOT fire ~20 redundant storeSet IPC writes
+    expect(storeSet).not.toHaveBeenCalled();
   });
 });

@@ -219,23 +219,20 @@ describe('SideFlow Application Integration Suite', () => {
       render(<App />);
       fireEvent.click(screen.getByRole('tab', { name: /Flow/i }));
 
-      // Clear canvas first
+      // Clear canvas first (confirm alertdialog)
       fireEvent.click(screen.getByRole('button', { name: /Clear Canvas/i }));
+      fireEvent.click(screen.getByTestId('confirm-clear-canvas-btn'));
 
-      // Add Database, Subroutine, I/O, Circle, Hexagon, and Flag nodes
-      const shapesGroup = screen.getByRole('group', {
-        name: /Additional Mermaid Shapes/i,
-      });
-      fireEvent.click(within(shapesGroup).getByRole('button', { name: /DB/i }));
-      fireEvent.click(within(shapesGroup).getByRole('button', { name: /^Sub$/i }));
-      fireEvent.click(within(shapesGroup).getByRole('button', { name: /I\/O/i }));
-      fireEvent.click(
-        within(shapesGroup).getByRole('button', { name: /Circle/i })
-      );
-      fireEvent.click(within(shapesGroup).getByRole('button', { name: /Hex/i }));
-      fireEvent.click(
-        within(shapesGroup).getByRole('button', { name: /Flag/i })
-      );
+      // Add Database, Subroutine, I/O, Circle, Hexagon, and Flag nodes via Shapes (14) Quick Shape Palette
+      fireEvent.click(screen.getByTestId('toggle-shape-palette-btn'));
+      const shapePalette = screen.getByTestId('quick-shape-palette-popover');
+      fireEvent.click(within(shapePalette).getByTestId('palette-shape-database'));
+      fireEvent.click(within(shapePalette).getByTestId('palette-shape-subroutine'));
+      fireEvent.click(within(shapePalette).getByTestId('palette-shape-io'));
+      fireEvent.click(within(shapePalette).getByTestId('palette-shape-circle'));
+      fireEvent.click(within(shapePalette).getByTestId('palette-shape-hexagon'));
+      fireEvent.click(within(shapePalette).getByTestId('palette-shape-asymmetric'));
+      fireEvent.click(screen.getByTestId('close-shape-palette-btn'));
 
       expect(screen.getByText('Database')).toBeInTheDocument();
       expect(screen.getByText('Subroutine')).toBeInTheDocument();
@@ -518,10 +515,21 @@ describe('SideFlow Application Integration Suite', () => {
       });
       expect(screen.getByText('4 words • 27 chars')).toBeInTheDocument();
 
-      // Trigger simulated voice dictation (no SpeechRecognition in jsdom)
+      // Missing SpeechRecognition shows stt-error-banner (role="alert") without corrupting note prose
       fireEvent.click(
         screen.getByRole('button', { name: /Start voice dictation/i })
       );
+      const sttBanner = screen.getByTestId('stt-error-banner');
+      expect(sttBanner).toHaveAttribute('role', 'alert');
+      expect(bodyInput.value).toBe('Ship SideFlow desktop build');
+
+      // Explicit demo trigger inside STT config drawer inserts sample transcript
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: /Configure Local STT Engine & Microphone/i,
+        })
+      );
+      fireEvent.click(screen.getByTestId('voice-demo-transcript-btn'));
       expect(bodyInput.value).toContain('[Voice Dictation Sample]:');
 
       // Insert a formatted timestamp
@@ -1001,8 +1009,9 @@ describe('SideFlow Application Integration Suite', () => {
         screen.getByRole('button', { name: /Auto-Align Nodes/i })
       );
 
-      // Clear canvas and verify empty recovery state
+      // Clear canvas and verify empty recovery state (confirm alertdialog)
       fireEvent.click(screen.getByRole('button', { name: /Clear Canvas/i }));
+      fireEvent.click(screen.getByTestId('confirm-clear-canvas-btn'));
 
       expect(
         screen.getByText(/Flowchart Canvas is Empty/i)
@@ -1035,7 +1044,7 @@ describe('SideFlow Application Integration Suite', () => {
       );
     });
 
-    it('supports clearing note body and falls back to simulated voice dictation when SpeechRecognition errors', () => {
+    it('supports clearing note body and surfaces stt-error-banner without corrupting notes when SpeechRecognition errors', () => {
       // Mock SpeechRecognition that immediately emits a 'network' error before any speech is recognized
       class MockFailingSpeechRecognition {
         lang = 'en-US';
@@ -1071,11 +1080,14 @@ describe('SideFlow Application Integration Suite', () => {
       const editor = screen.getByLabelText(/Note Body/i) as HTMLTextAreaElement;
       expect(editor.value).toBe('');
 
-      // Click Dictate — MockFailingSpeechRecognition triggers onerror('network'), which falls back to simulated phrase
+      // Click Dictate — MockFailingSpeechRecognition triggers onerror('network'), surfacing inline stt-error-banner without corrupting note prose
       fireEvent.click(
         screen.getByRole('button', { name: /Start voice dictation/i })
       );
-      expect(editor.value).toContain('[Voice Dictation Sample]:');
+      const errBanner = screen.getByTestId('stt-error-banner');
+      expect(errBanner).toHaveAttribute('role', 'alert');
+      expect(errBanner).toHaveTextContent(/network/i);
+      expect(editor.value).toBe('');
 
       delete (window as unknown as { SpeechRecognition?: unknown })
         .SpeechRecognition;
@@ -1084,6 +1096,14 @@ describe('SideFlow Application Integration Suite', () => {
     it('supports cursor-aware dictation/timestamp insertion, Undo/Redo stack, Markdown formatting, interactive task checklists, note search, pinning, tags, and Local STT engine config', () => {
       render(<App />);
       fireEvent.click(screen.getByRole('tab', { name: /Notes/i }));
+
+      // Open Local STT Engine & Microphone Configuration Drawer (also exposes explicit sample transcript button)
+      fireEvent.click(
+        screen.getByRole('button', {
+          name: /Configure Local STT Engine & Microphone/i,
+        })
+      );
+      expect(screen.getByTestId('stt-config-drawer')).toBeInTheDocument();
 
       // Create a new blank note
       fireEvent.click(screen.getByRole('button', { name: /New Note/i }));
@@ -1095,10 +1115,8 @@ describe('SideFlow Application Integration Suite', () => {
       editor.setSelectionRange(5, 5);
       fireEvent.select(editor);
 
-      // Trigger voice dictation fallback — should insert right at cursor (between "Hello" and "World")
-      fireEvent.click(
-        screen.getByRole('button', { name: /Start voice dictation/i })
-      );
+      // Trigger explicit sample transcript insertion — should insert right at cursor (between "Hello" and "World")
+      fireEvent.click(screen.getByTestId('voice-demo-transcript-btn'));
       expect(editor.value).toMatch(/^Hello[\s\S]*\[Voice Dictation Sample\]:[\s\S]*World$/);
 
       // 2. Test Undo & Redo history stack
@@ -1160,12 +1178,7 @@ describe('SideFlow Application Integration Suite', () => {
         )
       ).toHaveLength(1);
 
-      // 5. Open Local STT Engine & Microphone Configuration Drawer
-      fireEvent.click(
-        screen.getByRole('button', {
-          name: /Configure Local STT Engine & Microphone/i,
-        })
-      );
+      // 5. Configure Local STT Engine & Microphone in already-open drawer
       expect(screen.getByTestId('stt-config-drawer')).toBeInTheDocument();
       const engineSelect = screen.getByLabelText(
         /Local STT Engine Mode/i
@@ -1749,12 +1762,14 @@ describe('SideFlow Application Integration Suite', () => {
       );
       expect(setPanelWidthPercentMock).toHaveBeenLastCalledWith(48);
 
-      // 2. Update via numeric input -> 62% (and test clamping above 90%)
+      // 2. Update via numeric input (commits on blur/Enter) -> 62% (and test clamping above 90%)
       fireEvent.change(numberInput, { target: { value: '62' } });
+      fireEvent.blur(numberInput);
       expect(badge).toHaveTextContent('62%');
       expect(sidePanel.style.width).toBe('62%');
 
       fireEvent.change(numberInput, { target: { value: '99' } });
+      fireEvent.keyDown(numberInput, { key: 'Enter' });
       expect(badge).toHaveTextContent('90%');
       expect(sidePanel.style.width).toBe('90%');
 

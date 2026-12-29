@@ -349,16 +349,40 @@ export function computeDagLayout(flowData: FlowchartState): FlowNode[] {
   // Fallback to directional grid if no edges exist
   if (edges.length === 0) {
     const total = nodes.length;
-    return nodes.map((n, index) => {
-      const orderedIdx = dir === 'BT' || dir === 'RL' ? total - 1 - index : index;
-      if (dir === 'LR' || dir === 'RL') {
+    const isHoriz = dir === 'LR' || dir === 'RL';
+    if (isHoriz) {
+      const rowHeights = [52, 52];
+      nodes.forEach((n, index) => {
+        const orderedIdx = dir === 'RL' ? total - 1 - index : index;
+        const row = orderedIdx % 2;
+        rowHeights[row] = Math.max(rowHeights[row], getNodeDimensions(n).height);
+      });
+      const rowY = [45, 45 + rowHeights[0] + 56];
+      return nodes.map((n, index) => {
+        const orderedIdx = dir === 'RL' ? total - 1 - index : index;
         const col = Math.floor(orderedIdx / 2);
         const row = orderedIdx % 2;
-        return { ...n, x: 35 + col * 185, y: 45 + row * 120 };
-      }
+        return { ...n, x: 35 + col * 185, y: rowY[row] };
+      });
+    }
+    const rowCount = Math.ceil(total / 2);
+    const rowHeights = new Array<number>(rowCount).fill(52);
+    nodes.forEach((n, index) => {
+      const orderedIdx = dir === 'BT' ? total - 1 - index : index;
+      const row = Math.floor(orderedIdx / 2);
+      rowHeights[row] = Math.max(rowHeights[row], getNodeDimensions(n).height);
+    });
+    const rowY: number[] = [];
+    let curY = 35;
+    for (let r = 0; r < rowCount; r++) {
+      rowY.push(curY);
+      curY += rowHeights[r] + 52;
+    }
+    return nodes.map((n, index) => {
+      const orderedIdx = dir === 'BT' ? total - 1 - index : index;
       const col = orderedIdx % 2;
       const row = Math.floor(orderedIdx / 2);
-      return { ...n, x: 45 + col * 210, y: 35 + row * 105 };
+      return { ...n, x: 45 + col * 210, y: rowY[row] };
     });
   }
 
@@ -426,13 +450,37 @@ export function computeDagLayout(flowData: FlowchartState): FlowNode[] {
     layers.get(r)!.push(n);
   });
 
-  // Barycenter heuristic ordering within each rank to reduce edge crossings
+  // Map node -> primary subgraph cluster (preserving subgraph boundaries when present)
+  const nodeToCluster = new Map<string, string>();
+  const clusterOrder = new Map<string, number>();
+  (flowData.subgraphs || []).forEach((sg, idx) => {
+    clusterOrder.set(sg.id, idx);
+    sg.nodeIds.forEach((id) => {
+      if (!nodeToCluster.has(id)) {
+        nodeToCluster.set(id, sg.id);
+      }
+    });
+  });
+
+  // Barycenter heuristic ordering within each rank (grouped by subgraph cluster first)
   const orderIndex = new Map<string, number>();
+  layers.get(0)?.sort((a, b) => {
+    const ca = nodeToCluster.get(a.id);
+    const cb = nodeToCluster.get(b.id);
+    const oa = ca !== undefined ? (clusterOrder.get(ca) ?? 9999) : 9999;
+    const ob = cb !== undefined ? (clusterOrder.get(cb) ?? 9999) : 9999;
+    return oa - ob;
+  });
   layers.get(0)?.forEach((n, idx) => orderIndex.set(n.id, idx));
 
   for (let r = 1; r <= maxRank; r++) {
     const layerNodes = layers.get(r)!;
     layerNodes.sort((a, b) => {
+      const ca = nodeToCluster.get(a.id);
+      const cb = nodeToCluster.get(b.id);
+      const oa = ca !== undefined ? (clusterOrder.get(ca) ?? 9999) : 9999;
+      const ob = cb !== undefined ? (clusterOrder.get(cb) ?? 9999) : 9999;
+      if (oa !== ob) return oa - ob;
       const aParents = parents.get(a.id) || [];
       const bParents = parents.get(b.id) || [];
       const aBary =
@@ -450,36 +498,224 @@ export function computeDagLayout(flowData: FlowchartState): FlowNode[] {
     layerNodes.forEach((n, idx) => orderIndex.set(n.id, idx));
   }
 
-  const maxSiblings = Math.max(
-    1,
-    ...Array.from(layers.values()).map((l) => l.length)
-  );
   const positionedById = new Map<string, { x: number; y: number }>();
+  const isHoriz = dir === 'LR' || dir === 'RL';
+  const hasSubgraphs =
+    Boolean(flowData.subgraphs && flowData.subgraphs.length > 0);
 
-  for (let r = 0; r <= maxRank; r++) {
-    const layerNodes = layers.get(r)!;
-    const effectiveRank = dir === 'BT' || dir === 'RL' ? maxRank - r : r;
-    const count = layerNodes.length;
-
-    layerNodes.forEach((node, siblingIdx) => {
-      if (dir === 'LR' || dir === 'RL') {
-        const totalSpanY = Math.max(1, maxSiblings - 1) * 105;
-        const layerSpanY = Math.max(0, count - 1) * 105;
-        const startY = 45 + Math.max(0, (totalSpanY - layerSpanY) / 2);
-        positionedById.set(node.id, {
-          x: Math.round(35 + effectiveRank * 185),
-          y: Math.round(startY + siblingIdx * 105),
-        });
+  // Assign non-overlapping cross-axis bands for subgraph clusters whose rank spans overlap
+  const clusterBand = new Map<string, number>();
+  if (hasSubgraphs) {
+    const clusterRanges = new Map<string, { minR: number; maxR: number }>();
+    nodes.forEach((n) => {
+      const cid = nodeToCluster.get(n.id) ?? '__ungrouped__';
+      const r = rankMap.get(n.id) || 0;
+      const prev = clusterRanges.get(cid);
+      if (!prev) {
+        clusterRanges.set(cid, { minR: r, maxR: r });
       } else {
-        const totalSpanX = Math.max(1, maxSiblings - 1) * 195;
-        const layerSpanX = Math.max(0, count - 1) * 195;
-        const startX = 45 + Math.max(0, (totalSpanX - layerSpanX) / 2);
-        positionedById.set(node.id, {
-          x: Math.round(startX + siblingIdx * 195),
-          y: Math.round(35 + effectiveRank * 105),
-        });
+        prev.minR = Math.min(prev.minR, r);
+        prev.maxR = Math.max(prev.maxR, r);
       }
     });
+
+    const orderedClusters = Array.from(clusterRanges.entries()).sort((a, b) => {
+      const oa =
+        a[0] === '__ungrouped__' ? 9999 : (clusterOrder.get(a[0]) ?? 9998);
+      const ob =
+        b[0] === '__ungrouped__' ? 9999 : (clusterOrder.get(b[0]) ?? 9998);
+      return oa - ob;
+    });
+
+    const bandIntervals: Array<Array<{ minR: number; maxR: number }>> = [];
+    for (const [cid, range] of orderedClusters) {
+      let assigned = -1;
+      for (let b = 0; b < bandIntervals.length; b++) {
+        const collides = bandIntervals[b].some(
+          (iv) => !(range.maxR < iv.minR || range.minR > iv.maxR)
+        );
+        if (!collides) {
+          assigned = b;
+          break;
+        }
+      }
+      if (assigned === -1) {
+        assigned = bandIntervals.length;
+        bandIntervals.push([]);
+      }
+      bandIntervals[assigned].push(range);
+      clusterBand.set(cid, assigned);
+    }
+  }
+
+  // Compute rank start coordinates respecting tall UML/ER node heights & subgraph boundary padding
+  const rankCoord = new Map<number, number>();
+  if (isHoriz) {
+    let curX = 35;
+    for (let i = 0; i <= maxRank; i++) {
+      const r = dir === 'RL' ? maxRank - i : i;
+      const layerNodes = layers.get(r)!;
+      const maxW = Math.max(
+        144,
+        ...layerNodes.map((n) => getNodeDimensions(n).width)
+      );
+      const prevLayer = i > 0 ? layers.get(dir === 'RL' ? maxRank - (i - 1) : i - 1)! : [];
+      const prevClusters = new Set(prevLayer.map((n) => nodeToCluster.get(n.id) ?? '__ungrouped__'));
+      const currClusters = new Set(layerNodes.map((n) => nodeToCluster.get(n.id) ?? '__ungrouped__'));
+      const crossesSubgraphBoundary =
+        hasSubgraphs &&
+        i > 0 &&
+        Array.from(currClusters).some((c) => !prevClusters.has(c));
+      if (i > 0 && crossesSubgraphBoundary) {
+        curX += 24;
+      }
+      rankCoord.set(r, curX);
+      curX += maxW + 44;
+    }
+  } else {
+    let curY = 35;
+    for (let i = 0; i <= maxRank; i++) {
+      const r = dir === 'BT' ? maxRank - i : i;
+      const layerNodes = layers.get(r)!;
+      const maxH = Math.max(
+        52,
+        ...layerNodes.map((n) => getNodeDimensions(n).height)
+      );
+      const prevLayer = i > 0 ? layers.get(dir === 'BT' ? maxRank - (i - 1) : i - 1)! : [];
+      const prevClusters = new Set(prevLayer.map((n) => nodeToCluster.get(n.id) ?? '__ungrouped__'));
+      const currClusters = new Set(layerNodes.map((n) => nodeToCluster.get(n.id) ?? '__ungrouped__'));
+      const crossesSubgraphBoundary =
+        hasSubgraphs &&
+        i > 0 &&
+        Array.from(currClusters).some((c) => !prevClusters.has(c));
+      if (i > 0 && crossesSubgraphBoundary) {
+        curY += 28;
+      }
+      rankCoord.set(r, curY);
+      curY += maxH + 52;
+    }
+  }
+
+  if (hasSubgraphs) {
+    // Compute band cross-axis offsets so separate subgraph bands never overlap
+    const bandCount = Math.max(1, ...Array.from(clusterBand.values())) + 1;
+    const bandCrossExtent = new Array<number>(bandCount).fill(isHoriz ? 52 : 144);
+    for (let r = 0; r <= maxRank; r++) {
+      const layerNodes = layers.get(r)!;
+      const perBandNodes = new Map<number, FlowNode[]>();
+      layerNodes.forEach((n) => {
+        const b = clusterBand.get(nodeToCluster.get(n.id) ?? '__ungrouped__') ?? 0;
+        const arr = perBandNodes.get(b) || [];
+        arr.push(n);
+        perBandNodes.set(b, arr);
+      });
+      perBandNodes.forEach((bNodes, b) => {
+        if (isHoriz) {
+          const totalH =
+            bNodes.reduce((s, n) => s + getNodeDimensions(n).height, 0) +
+            Math.max(0, bNodes.length - 1) * 44;
+          bandCrossExtent[b] = Math.max(bandCrossExtent[b], totalH);
+        } else {
+          const totalW =
+            bNodes.reduce((s, n) => s + getNodeDimensions(n).width, 0) +
+            Math.max(0, bNodes.length - 1) * 48;
+          bandCrossExtent[b] = Math.max(bandCrossExtent[b], totalW);
+        }
+      });
+    }
+
+    const bandStart = new Array<number>(bandCount).fill(isHoriz ? 45 : 45);
+    for (let b = 1; b < bandCount; b++) {
+      bandStart[b] =
+        bandStart[b - 1] + bandCrossExtent[b - 1] + (isHoriz ? 72 : 64);
+    }
+
+    for (let r = 0; r <= maxRank; r++) {
+      const layerNodes = layers.get(r)!;
+      const perBandNodes = new Map<number, FlowNode[]>();
+      layerNodes.forEach((n) => {
+        const b = clusterBand.get(nodeToCluster.get(n.id) ?? '__ungrouped__') ?? 0;
+        const arr = perBandNodes.get(b) || [];
+        arr.push(n);
+        perBandNodes.set(b, arr);
+      });
+
+      perBandNodes.forEach((bNodes, b) => {
+        if (isHoriz) {
+          const groupH =
+            bNodes.reduce((s, n) => s + getNodeDimensions(n).height, 0) +
+            Math.max(0, bNodes.length - 1) * 44;
+          let curY =
+            bandStart[b] + Math.max(0, (bandCrossExtent[b] - groupH) / 2);
+          bNodes.forEach((node) => {
+            positionedById.set(node.id, {
+              x: Math.round(rankCoord.get(r) ?? 35),
+              y: Math.round(curY),
+            });
+            curY += getNodeDimensions(node).height + 44;
+          });
+        } else {
+          const groupW =
+            bNodes.reduce((s, n) => s + getNodeDimensions(n).width, 0) +
+            Math.max(0, bNodes.length - 1) * 48;
+          let curX =
+            bandStart[b] + Math.max(0, (bandCrossExtent[b] - groupW) / 2);
+          bNodes.forEach((node) => {
+            positionedById.set(node.id, {
+              x: Math.round(curX),
+              y: Math.round(rankCoord.get(r) ?? 35),
+            });
+            curX += getNodeDimensions(node).width + 48;
+          });
+        }
+      });
+    }
+  } else {
+    const maxSpanCross = Math.max(
+      1,
+      ...Array.from(layers.values()).map((layerNodes) => {
+        if (layerNodes.length === 0) return 0;
+        if (isHoriz) {
+          return (
+            layerNodes.reduce((s, n) => s + getNodeDimensions(n).height, 0) +
+            Math.max(0, layerNodes.length - 1) * 48
+          );
+        }
+        return (
+          layerNodes.reduce((s, n) => s + getNodeDimensions(n).width, 0) +
+          Math.max(0, layerNodes.length - 1) * 51
+        );
+      })
+    );
+
+    for (let r = 0; r <= maxRank; r++) {
+      const layerNodes = layers.get(r)!;
+      if (isHoriz) {
+        const layerSpanY =
+          layerNodes.reduce((s, n) => s + getNodeDimensions(n).height, 0) +
+          Math.max(0, layerNodes.length - 1) * 48;
+        let curY = 45 + Math.max(0, (maxSpanCross - layerSpanY) / 2);
+        layerNodes.forEach((node) => {
+          positionedById.set(node.id, {
+            x: Math.round(rankCoord.get(r) ?? 35),
+            y: Math.round(curY),
+          });
+          curY += getNodeDimensions(node).height + 48;
+        });
+      } else {
+        const layerSpanX =
+          layerNodes.reduce((s, n) => s + getNodeDimensions(n).width, 0) +
+          Math.max(0, layerNodes.length - 1) * 51;
+        let curX = 45 + Math.max(0, (maxSpanCross - layerSpanX) / 2);
+        layerNodes.forEach((node) => {
+          positionedById.set(node.id, {
+            x: Math.round(curX),
+            y: Math.round(rankCoord.get(r) ?? 35),
+          });
+          curX += getNodeDimensions(node).width + 51;
+        });
+      }
+    }
   }
 
   return nodes.map((n) => {
@@ -803,6 +1039,8 @@ function formatStateDiagramNodeLine(n: FlowNode, indent = '    '): string {
   let out = `${indent}state "${cleanText}" as ${n.id}\n`;
   if (n.type === 'decision') {
     out += `${indent}state ${n.id} <<choice>>\n`;
+  } else if (n.stereotype === 'fork' || n.stereotype === 'join') {
+    out += `${indent}state ${n.id} <<${n.stereotype}>>\n`;
   }
   return out;
 }
@@ -901,7 +1139,13 @@ function serializeSideflowLayoutComment(flowData: FlowchartState): string {
 
   const edgeMeta: Record<string, { w?: [number, number]; c?: FlowEdgeCurve }> =
     {};
-  flowData.edges.forEach((e, idx) => {
+  const edgePairCounts = new Map<string, number>();
+  flowData.edges.forEach((e) => {
+    const pairKey = `${e.from}->${e.to}`;
+    const occIdx = edgePairCounts.get(pairKey) ?? 0;
+    edgePairCounts.set(pairKey, occIdx + 1);
+    const stableEdgeKey = `${pairKey}#${occIdx}`;
+
     const entry: { w?: [number, number]; c?: FlowEdgeCurve } = {};
     if (
       e.waypoint &&
@@ -914,7 +1158,7 @@ function serializeSideflowLayoutComment(flowData: FlowchartState): string {
       entry.c = e.curve;
     }
     if (entry.w || entry.c) {
-      edgeMeta[String(idx)] = entry;
+      edgeMeta[stableEdgeKey] = entry;
     }
   });
   if (Object.keys(edgeMeta).length > 0) {
@@ -1048,12 +1292,19 @@ function applySideflowLayoutMetadata(
     };
   });
 
+  const edgePairCounts = new Map<string, number>();
   const edges = state.edges.map((edge, idx) => {
-    const edgeKey = String(idx);
+    const pairKey = `${edge.from}->${edge.to}`;
+    const occIdx = edgePairCounts.get(pairKey) ?? 0;
+    edgePairCounts.set(pairKey, occIdx + 1);
+    const stableKey = `${pairKey}#${occIdx}`;
+    const legacyKey = String(idx);
     const em =
-      meta.e && Object.prototype.hasOwnProperty.call(meta.e, edgeKey)
-        ? meta.e[edgeKey]
-        : undefined;
+      meta.e && Object.prototype.hasOwnProperty.call(meta.e, stableKey)
+        ? meta.e[stableKey]
+        : meta.e && Object.prototype.hasOwnProperty.call(meta.e, legacyKey)
+          ? meta.e[legacyKey]
+          : undefined;
     if (!em || typeof em !== 'object') return edge;
     const nextEdge: FlowEdge = { ...edge };
     if (
@@ -1190,6 +1441,9 @@ export function generateMermaidCode(flowData: FlowchartState): string {
 
   if (diagramType === 'erDiagram') {
     let mermaid = 'erDiagram\n';
+    if (flowData.direction && flowData.direction !== 'TD') {
+      mermaid += `    direction ${flowData.direction}\n`;
+    }
     flowData.nodes.forEach((n) => {
       const cleanText = n.text.replace(/"/g, "'");
       const headerToken =
@@ -1753,7 +2007,8 @@ function parseStateDiagramCode(
   const ensureStateNode = (
     id: string,
     type?: FlowNodeType,
-    text?: string
+    text?: string,
+    stereotype?: string
   ): string => {
     const cleanId = id.trim();
     registerInActiveSubgraphs(cleanId);
@@ -1763,12 +2018,14 @@ function parseStateDiagramCode(
         existing.text = text;
       }
       if (type) existing.type = type;
+      if (stereotype) existing.stereotype = stereotype;
       return cleanId;
     }
     const prevNode = existingById.get(cleanId);
     const index = nodesMap.size;
     const col = index % 2;
     const row = Math.floor(index / 2);
+    const resolvedStereo = stereotype || prevNode?.stereotype;
     nodesMap.set(cleanId, {
       id: cleanId,
       type: type || prevNode?.type || 'process',
@@ -1776,6 +2033,7 @@ function parseStateDiagramCode(
       x: prevNode ? prevNode.x : 45 + col * 210,
       y: prevNode ? prevNode.y : 35 + row * 105,
       ...(prevNode?.color ? { color: prevNode.color } : {}),
+      ...(resolvedStereo ? { stereotype: resolvedStereo } : {}),
     });
     return cleanId;
   };
@@ -1829,9 +2087,17 @@ function parseStateDiagramCode(
     );
     if (choiceMatch) {
       const [, optLabel, stateId, stereo] = choiceMatch;
+      const lowerStereo = stereo.toLowerCase();
       const nodeType: FlowNodeType =
-        stereo.toLowerCase() === 'choice' ? 'decision' : 'hexagon';
-      ensureStateNode(stateId, nodeType, optLabel);
+        lowerStereo === 'choice' ? 'decision' : 'hexagon';
+      ensureStateNode(
+        stateId,
+        nodeType,
+        optLabel,
+        lowerStereo === 'fork' || lowerStereo === 'join'
+          ? lowerStereo
+          : undefined
+      );
       continue;
     }
 
@@ -2212,7 +2478,7 @@ function parseClassDiagramCode(
       /^([A-Za-z0-9_-]+?)(?:\s+"([^"]+)")?\s*(<\|--|--\|>|\*--|--\*|o--|--o|<\|\.\.|\.\.\|>|<\.\.|\.\.>|-->|<--|--|\.\.)(?:\s+"([^"]+)")?\s*([A-Za-z0-9_-]+)(?:\s*:\s*(.+))?$/
     );
     if (relMatch) {
-      const [, fromId, , op, , toId, rawLabel] = relMatch;
+      const [, fromId, fromMult, op, toMult, toId, rawLabel] = relMatch;
       ensureClassNode(fromId);
       ensureClassNode(toId);
       const style: FlowEdgeStyle = op.includes('..') ? 'dotted' : 'solid';
@@ -2225,10 +2491,15 @@ function parseClassDiagramCode(
         arrow = 'bidirectional';
       }
 
+      const fullCardinality =
+        fromMult || toMult
+          ? `${fromMult ? `"${fromMult}" ` : ''}${op}${toMult ? ` "${toMult}"` : ''}`
+          : op;
+
       edges.push({
         from: fromId,
         to: toId,
-        cardinality: op,
+        cardinality: fullCardinality,
         ...(rawLabel && rawLabel.trim() ? { label: rawLabel.trim() } : {}),
         ...(style !== 'solid' ? { style } : {}),
         ...(arrow !== 'arrow' ? { arrow } : {}),
@@ -2879,24 +3150,33 @@ export function generateStandaloneSVG(flowData: FlowchartState): string {
         const x1 = fromNode.x + 72;
         const x2 = toNode.x + 72;
         const y = 115 + idx * 46;
-        pathData = `M ${x1} ${y} L ${x2} ${y}`;
-        midX = Math.round((x1 + x2) / 2);
-        midY = y;
+        if (edge.from === edge.to) {
+          const loopW = 36;
+          const loopH = 22;
+          pathData = `M ${x1} ${y - 6} L ${x1 + loopW} ${y - 6} L ${x1 + loopW} ${y + loopH - 6} L ${x1} ${y + loopH - 6}`;
+          midX = x1 + loopW + 14;
+          midY = y + Math.round(loopH / 2) - 6;
+        } else {
+          pathData = `M ${x1} ${y} L ${x2} ${y}`;
+          midX = Math.round((x1 + x2) / 2);
+          midY = y;
+        }
       } else {
         const fromDim = getNodeDimensions(fromNode);
         const toDim = getNodeDimensions(toNode);
+        const activeCurve = edge.curve || flowData.edgeCurve || 'bezier';
         const geom = computeEdgeGeometry(
           fromNode,
           toNode,
           fromDim.width,
           fromDim.height,
           flowData.direction,
-          edge.curve || flowData.edgeCurve || 'bezier',
+          activeCurve,
           toDim.width,
           toDim.height,
           parallelOffsets[idx] || 0,
           edge.waypoint,
-          visibleNodes
+          activeCurve === 'orthogonal' ? visibleNodes : undefined
         );
         pathData = geom.pathData;
         midX = geom.midX;

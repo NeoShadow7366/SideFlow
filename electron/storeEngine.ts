@@ -40,13 +40,17 @@ function sleepSyncBusy(ms: number): void {
 
 export async function renameWithWindowsBackoff(
   tmpPath: string,
-  targetPath: string
-): Promise<void> {
+  targetPath: string,
+  shouldAbort?: () => boolean
+): Promise<boolean> {
   let lastErr: unknown;
   for (let attempt = 0; attempt <= ASYNC_RENAME_DELAYS_MS.length; attempt += 1) {
+    if (shouldAbort?.()) {
+      return false;
+    }
     try {
       await fs.promises.rename(tmpPath, targetPath);
-      return;
+      return true;
     } catch (err) {
       lastErr = err;
       const code = (err as NodeJS.ErrnoException | undefined)?.code || '';
@@ -54,6 +58,9 @@ export async function renameWithWindowsBackoff(
         break;
       }
       await sleepMs(ASYNC_RENAME_DELAYS_MS[attempt]);
+      if (shouldAbort?.()) {
+        return false;
+      }
     }
   }
   throw lastErr;
@@ -121,6 +128,7 @@ export class StoreEngine {
   private cachedStore: Record<string, unknown> | null = null;
   private writeSeq = 0;
   private flushedSeq = 0;
+  private syncGeneration = 0;
   private tempCounter = 0;
   private writeTimer: NodeJS.Timeout | null = null;
   private writeChain: Promise<void> = Promise.resolve();
@@ -289,7 +297,40 @@ export class StoreEngine {
         const raw = fs.readFileSync(this.storePath, 'utf-8');
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          this.cachedStore = parsed as Record<string, unknown>;
+          const obj = parsed as Record<string, unknown>;
+          if (Object.keys(obj).length === 0) {
+            const backups = this.listBackupsSync();
+            for (const backup of backups) {
+              try {
+                const rawBackup = fs.readFileSync(backup.filePath, 'utf-8');
+                const parsedBackup = JSON.parse(rawBackup);
+                if (
+                  parsedBackup &&
+                  typeof parsedBackup === 'object' &&
+                  !Array.isArray(parsedBackup) &&
+                  hasMeaningfulWorkspaceData(parsedBackup as Record<string, unknown>)
+                ) {
+                  this.cachedStore = parsedBackup as Record<string, unknown>;
+                  this.lastRecoveredFromBackup = backup.fileName;
+                  const parentDir = path.dirname(this.storePath);
+                  if (!fs.existsSync(parentDir)) {
+                    fs.mkdirSync(parentDir, { recursive: true });
+                  }
+                  const tmpPath = this.nextTempPath(this.storePath, 'recover');
+                  fs.writeFileSync(
+                    tmpPath,
+                    JSON.stringify(this.cachedStore, null, 2),
+                    'utf-8'
+                  );
+                  renameSyncWithWindowsBackoff(tmpPath, this.storePath);
+                  return this.cachedStore;
+                }
+              } catch {
+                // try next older backup
+              }
+            }
+          }
+          this.cachedStore = obj;
           return this.cachedStore;
         }
       }
@@ -337,6 +378,7 @@ export class StoreEngine {
       return this.writeChain;
     }
     const targetSeq = this.writeSeq;
+    const startGen = this.syncGeneration;
     let snapshotObj: Record<string, unknown>;
     let serialized: string;
     try {
@@ -350,27 +392,46 @@ export class StoreEngine {
     const shouldWriteBackup =
       Date.now() - this.lastBackupWrittenAt > this.backupIntervalMs;
 
+    const isSuperseded = () =>
+      targetSeq <= this.flushedSeq || startGen !== this.syncGeneration;
+
     this.writeChain = this.writeChain
       .then(async () => {
-        if (targetSeq <= this.flushedSeq) return;
+        if (isSuperseded()) return;
         const parentDir = path.dirname(this.storePath);
         if (!fs.existsSync(parentDir)) {
           await fs.promises.mkdir(parentDir, { recursive: true });
         }
         const tmpPath = this.nextTempPath(this.storePath, `async-${targetSeq}`);
-        try {
-          await fs.promises.writeFile(tmpPath, serialized, 'utf-8');
-          await renameWithWindowsBackoff(tmpPath, this.storePath);
-          this.flushedSeq = Math.max(this.flushedSeq, targetSeq);
-          if (shouldWriteBackup) {
-            this.writeBackupSnapshotSync(snapshotObj, 'daily');
-          }
-        } catch (err) {
+        const cleanupTmp = async () => {
           try {
             if (fs.existsSync(tmpPath)) await fs.promises.unlink(tmpPath);
           } catch {
             // ignore cleanup failure
           }
+        };
+        try {
+          if (isSuperseded()) return;
+          await fs.promises.writeFile(tmpPath, serialized, 'utf-8');
+          if (isSuperseded()) {
+            await cleanupTmp();
+            return;
+          }
+          const renamed = await renameWithWindowsBackoff(
+            tmpPath,
+            this.storePath,
+            isSuperseded
+          );
+          if (!renamed || isSuperseded()) {
+            await cleanupTmp();
+            return;
+          }
+          this.flushedSeq = Math.max(this.flushedSeq, targetSeq);
+          if (shouldWriteBackup) {
+            this.writeBackupSnapshotSync(snapshotObj, 'daily');
+          }
+        } catch (err) {
+          await cleanupTmp();
           throw err;
         }
       })
@@ -382,6 +443,7 @@ export class StoreEngine {
   }
 
   public flushSync(): void {
+    this.syncGeneration += 1;
     if (this.writeTimer) {
       clearTimeout(this.writeTimer);
       this.writeTimer = null;
@@ -428,6 +490,11 @@ export class StoreEngine {
   }
 
   public replaceAllSync(nextStore: Record<string, unknown>): Record<string, unknown> {
+    this.syncGeneration += 1;
+    if (this.writeTimer) {
+      clearTimeout(this.writeTimer);
+      this.writeTimer = null;
+    }
     const sanitized: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(nextStore)) {
       if (!FORBIDDEN_STORE_KEYS.has(k) && v !== undefined && v !== null) {
@@ -437,6 +504,8 @@ export class StoreEngine {
     this.cachedStore = sanitized;
     this.writeSeq += 1;
     this.flushSync();
+    // Ensure any subsequent async writes serialize cleanly after the synchronous replacement
+    this.writeChain = this.writeChain.catch(() => {});
     return this.cachedStore;
   }
 
@@ -451,6 +520,11 @@ export class StoreEngine {
       !/^sideflow-backup-[\w.-]+\.json$/i.test(fileName)
     ) {
       return { success: false, error: 'Invalid backup snapshot filename' };
+    }
+    this.syncGeneration += 1;
+    if (this.writeTimer) {
+      clearTimeout(this.writeTimer);
+      this.writeTimer = null;
     }
     try {
       const targetPath = path.join(this.backupsDir, fileName);

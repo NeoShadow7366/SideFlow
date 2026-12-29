@@ -31,6 +31,7 @@ import {
   FileCode2,
   AlertCircle,
   SpellCheck,
+  Upload,
 } from 'lucide-react';
 import {
   AccentColor,
@@ -42,6 +43,7 @@ import {
   NoteFormatMode,
   NoteItem,
   NotifyFn,
+  SttSettings,
   TranscriptCommitMeta,
 } from '../../types/sideflow';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
@@ -53,8 +55,10 @@ import {
   countAdfTasks,
   createEmptyAdfDoc,
   isSafeAdfUrl,
+  JIRA_STATUS_COLORS,
   markdownToAdf,
   parseAdfJsonString,
+  sanitizeHexColor,
   validateAndNormalizeAdfDoc,
 } from '../../utils/adf';
 import {
@@ -128,7 +132,10 @@ function hasRichAdfOnlyInlineMarks(nodes?: AdfInlineNode[]): boolean {
       n.type === 'text' &&
       Boolean(
         n.marks?.some(
-          (m) => m.type === 'textColor' || m.type === 'backgroundColor'
+          (m) =>
+            m.type === 'textColor' ||
+            (m.type === 'backgroundColor' &&
+              m.attrs.color.toUpperCase() !== '#974F0C')
         )
       )
   );
@@ -170,15 +177,161 @@ function hasRichAdfOnlyFeaturesInBlocks(blocks: AdfBlockNode[]): boolean {
     ) {
       if (hasRichAdfOnlyFeaturesInBlocks(b.content)) return true;
     } else if (b.type === 'table') {
+      if (b.attrs?.isNumberColumnEnabled) return true;
       for (const row of b.content) {
         for (const cell of row.content) {
           if (cell.attrs?.background) return true;
+          if (
+            cell.content.length > 1 ||
+            cell.content.some(
+              (cb) => cb.type !== 'paragraph' && cb.type !== 'heading'
+            )
+          ) {
+            return true;
+          }
           if (hasRichAdfOnlyFeaturesInBlocks(cell.content)) return true;
         }
       }
     }
   }
   return false;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function estimateOffsetFromBackdropPoint(
+  backdrop: HTMLElement | null,
+  clientX: number,
+  clientY: number,
+  editorEl?: HTMLTextAreaElement | null
+): number | null {
+  if (
+    !backdrop ||
+    typeof document === 'undefined' ||
+    (!clientX && !clientY)
+  ) {
+    return null;
+  }
+  const prevEditorPointerEvents = editorEl ? editorEl.style.pointerEvents : '';
+  const prevBackdropPointerEvents = backdrop.style.pointerEvents;
+  try {
+    if (editorEl) {
+      editorEl.style.pointerEvents = 'none';
+    }
+    backdrop.style.pointerEvents = 'auto';
+
+    let rangeNode: Node | null = null;
+    let rangeOffset = 0;
+    const docAny = document as unknown as {
+      caretPositionFromPoint?: (
+        x: number,
+        y: number
+      ) => { offsetNode: Node; offset: number } | null;
+      caretRangeFromPoint?: (x: number, y: number) => Range | null;
+    };
+    if (typeof docAny.caretPositionFromPoint === 'function') {
+      const pos = docAny.caretPositionFromPoint(clientX, clientY);
+      if (pos) {
+        rangeNode = pos.offsetNode;
+        rangeOffset = pos.offset;
+      }
+    } else if (typeof docAny.caretRangeFromPoint === 'function') {
+      const r = docAny.caretRangeFromPoint(clientX, clientY);
+      if (r) {
+        rangeNode = r.startContainer;
+        rangeOffset = r.startOffset;
+      }
+    }
+    if (
+      editorEl &&
+      rangeNode === editorEl &&
+      typeof rangeOffset === 'number' &&
+      rangeOffset >= 0
+    ) {
+      return rangeOffset;
+    }
+    if (!rangeNode || !backdrop.contains(rangeNode)) return null;
+    const walker = document.createTreeWalker(backdrop, NodeFilter.SHOW_TEXT);
+    let acc = 0;
+    let current = walker.nextNode();
+    if (rangeNode.nodeType === 1) {
+      const targetChild = rangeNode.childNodes[rangeOffset] || null;
+      while (current) {
+        if (
+          targetChild &&
+          (current === targetChild || targetChild.contains(current))
+        ) {
+          return acc;
+        }
+        acc += (current.textContent || '').length;
+        current = walker.nextNode();
+      }
+      return acc;
+    }
+    while (current) {
+      if (current === rangeNode) {
+        return acc + rangeOffset;
+      }
+      acc += (current.textContent || '').length;
+      current = walker.nextNode();
+    }
+  } catch {
+    // ignore browser caret hit-test errors
+  } finally {
+    if (editorEl) {
+      editorEl.style.pointerEvents = prevEditorPointerEvents;
+    }
+    backdrop.style.pointerEvents = prevBackdropPointerEvents;
+  }
+  return null;
+}
+
+function resolveWordOccurrenceNearestOffset(
+  text: string,
+  targetWord: string,
+  approxOffset: number,
+  misspellings: MisspellingMatch[]
+): { start: number; end: number } | null {
+  if (!text || !targetWord) return null;
+  const lowerTarget = targetWord.replace(/’/g, "'").toLowerCase();
+
+  const matchingIssues = misspellings.filter(
+    (m) => m.normalizedWord === lowerTarget
+  );
+  if (matchingIssues.length > 0) {
+    let best = matchingIssues[0];
+    let bestDist = Math.abs((best.start + best.end) / 2 - approxOffset);
+    for (let i = 1; i < matchingIssues.length; i++) {
+      const cand = matchingIssues[i];
+      const dist = Math.abs((cand.start + cand.end) / 2 - approxOffset);
+      if (dist < bestDist) {
+        best = cand;
+        bestDist = dist;
+      }
+    }
+    return { start: best.start, end: best.end };
+  }
+
+  const re = new RegExp(`\\b${escapeRegExp(targetWord)}\\b`, 'gi');
+  const candidates: Array<{ start: number; end: number; exact: boolean }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    candidates.push({
+      start: m.index,
+      end: m.index + m[0].length,
+      exact: m[0] === targetWord,
+    });
+  }
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => {
+    const da = Math.abs((a.start + a.end) / 2 - approxOffset);
+    const db = Math.abs((b.start + b.end) / 2 - approxOffset);
+    if (da !== db) return da - db;
+    return Number(b.exact) - Number(a.exact);
+  });
+  return { start: candidates[0].start, end: candidates[0].end };
 }
 
 function hasRichAdfOnlyFeatures(doc: AdfDocNode): boolean {
@@ -344,6 +497,24 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const jiraEditorRef = useRef<JiraAdfEditorHandle | null>(null);
   const tagBtnRef = useRef<HTMLButtonElement | null>(null);
   const tagEscCancelledRef = useRef<boolean>(false);
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastBodyRightClickRef = useRef<{
+    clientX: number;
+    clientY: number;
+    caretOffset: number | null;
+    pointerOffset: number | null;
+  } | null>(null);
+
+  // Sync active dictation/spellcheck language with VoiceBar (`sideflow_stt_settings`) & Electron Hunspell
+  const [sttSettings] = useLocalStorage<Partial<SttSettings>>(
+    'sideflow_stt_settings',
+    { lang: 'en-US' }
+  );
+  const activeSpellCheckLang = sttSettings?.lang || 'en-US';
+
+  useEffect(() => {
+    window.sideflow?.setSpellCheckerLanguages?.([activeSpellCheckLang]);
+  }, [activeSpellCheckLang]);
 
   // Spellcheck & Custom Dictionary State (Chrome / Word style)
   const [spellCheckEnabled, setSpellCheckEnabled] = useLocalStorage<boolean>(
@@ -359,6 +530,8 @@ export const NotesView: React.FC<NotesViewProps> = ({
   const proofingBtnRef = useRef<HTMLButtonElement | null>(null);
   const [contextMenuTarget, setContextMenuTarget] =
     useState<SpellcheckContextTarget | null>(null);
+  const latestMarkdownBodyRef = useRef<string>('');
+  const latestMisspellingsRef = useRef<MisspellingMatch[]>([]);
 
   useEffect(() => {
     if (!isProofingOpen) return;
@@ -383,7 +556,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       if (nativeSuggestions.length === 0 && !params.misspelledWord) return;
       setContextMenuTarget((prev) => {
         if (!prev) return prev;
-        const word = prev.word || params.misspelledWord || undefined;
+        const word = params.misspelledWord || prev.word || undefined;
         if (!word) return prev;
         const merged: string[] = [];
         for (const s of [...prev.suggestions, ...nativeSuggestions]) {
@@ -395,9 +568,48 @@ export const NotesView: React.FC<NotesViewProps> = ({
           }
           if (merged.length >= 6) break;
         }
+        let nextWordStart = prev.wordStart ?? 0;
+        let nextWordEnd = prev.wordEnd ?? nextWordStart;
+        if (prev.source === 'markdown' && params.misspelledWord) {
+          const body = latestMarkdownBodyRef.current;
+          const currentSlice = body.slice(nextWordStart, nextWordEnd);
+          const hasPointerCoords = Boolean(params.x || params.y);
+          const pointerOffset =
+            lastBodyRightClickRef.current?.pointerOffset ??
+            estimateOffsetFromBackdropPoint(
+              markdownBackdropRef.current,
+              params.x,
+              params.y,
+              editorRef.current
+            );
+          if (
+            pointerOffset !== null ||
+            hasPointerCoords ||
+            !prev.word ||
+            currentSlice.toLowerCase() !== params.misspelledWord.toLowerCase()
+          ) {
+            const approxOffset =
+              pointerOffset ??
+              (typeof prev.wordStart === 'number'
+                ? prev.wordStart
+                : lastBodyRightClickRef.current?.caretOffset ?? 0);
+            const resolved = resolveWordOccurrenceNearestOffset(
+              body,
+              params.misspelledWord,
+              approxOffset,
+              latestMisspellingsRef.current
+            );
+            if (resolved) {
+              nextWordStart = resolved.start;
+              nextWordEnd = resolved.end;
+            }
+          }
+        }
         return {
           ...prev,
           word,
+          wordStart: nextWordStart,
+          wordEnd: nextWordEnd,
           isMisspelled: true,
           suggestions: merged,
         };
@@ -1599,6 +1811,85 @@ export const NotesView: React.FC<NotesViewProps> = ({
     );
   };
 
+  const handleImportNoteFile = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      onNotify(
+        'File Too Large',
+        'zap',
+        'Select a .md or .adf.json file under 2 MB',
+        { variant: 'warning' }
+      );
+      return;
+    }
+    try {
+      const rawText = await file.text();
+      const baseTitle =
+        file.name
+          .replace(/\.adf\.json$/i, '')
+          .replace(/\.(md|markdown|txt|json)$/i, '')
+          .trim() || `Imported Note ${notes.length + 1}`;
+      const isJsonFile = /\.(adf\.json|json)$/i.test(file.name);
+
+      if (isJsonFile) {
+        const parsed = parseAdfJsonString(rawText);
+        if (!parsed.valid) {
+          onNotify('Invalid Jira ADF JSON', 'zap', parsed.error, {
+            variant: 'error',
+          });
+          return;
+        }
+        const newNote: NoteItem = {
+          id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title: baseTitle,
+          body: adfToMarkdown(parsed.doc),
+          format: 'adf',
+          adfDoc: parsed.doc,
+          updatedAt: Date.now(),
+          color: 'indigo',
+          pinned: false,
+          tags: [],
+        };
+        latestNotesRef.current = [...latestNotesRef.current, newNote];
+        onChangeNotes((prev) => [...prev, newNote]);
+        setActiveNoteId(newNote.id);
+        onNotify('Imported Jira ADF Note', 'check', `Loaded "${baseTitle}"`);
+        return;
+      }
+
+      const normalizedText = rawText.replace(/\r\n/g, '\n');
+      const headingMatch = normalizedText.match(/^#\s+([^\n]+)\n+(.*)$/s);
+      const derivedTitle = headingMatch ? headingMatch[1].trim() : baseTitle;
+      const derivedBody = headingMatch ? headingMatch[2] : normalizedText;
+
+      const newNote: NoteItem = {
+        id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        title: derivedTitle || baseTitle,
+        body: derivedBody,
+        format: 'markdown',
+        updatedAt: Date.now(),
+        color: 'indigo',
+        pinned: false,
+        tags: [],
+      };
+      latestNotesRef.current = [...latestNotesRef.current, newNote];
+      onChangeNotes((prev) => [...prev, newNote]);
+      setActiveNoteId(newNote.id);
+      onNotify('Imported Markdown Note', 'check', `Loaded "${newNote.title}"`);
+    } catch (err) {
+      onNotify(
+        'Failed to Import Note',
+        'zap',
+        err instanceof Error ? err.message : 'Unable to read file',
+        { variant: 'error' }
+      );
+    }
+  };
+
   const handleExportNote = () => {
     const slug =
       (currentNote.title || 'sideflow-note')
@@ -1734,6 +2025,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         customDictionary: customDictSet,
         ignoredWords: ignoredWordsSet,
         includeSuggestions: isProofingOpen,
+        lang: activeSpellCheckLang,
       });
     }
     return findMisspellingsInText(currentNote.body || '', {
@@ -1741,6 +2033,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       customDictionary: customDictSet,
       ignoredWords: ignoredWordsSet,
       includeSuggestions: isProofingOpen,
+      lang: activeSpellCheckLang,
     });
   }, [
     spellCheckEnabled,
@@ -1750,7 +2043,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
     customDictSet,
     ignoredWordsSet,
     isProofingOpen,
+    activeSpellCheckLang,
   ]);
+  latestMarkdownBodyRef.current = currentNote.body || '';
+  latestMisspellingsRef.current = activeMisspellings;
 
   const countOccurrencesOfWord = useCallback(
     (word: string, source: 'markdown' | 'adf' | 'title'): number => {
@@ -1761,6 +2057,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           isMarkdown: false,
           customDictionary: customDictSet,
           ignoredWords: ignoredWordsSet,
+          lang: activeSpellCheckLang,
         });
         return Math.max(
           1,
@@ -1772,7 +2069,13 @@ export const NotesView: React.FC<NotesViewProps> = ({
         activeMisspellings.filter((m) => m.word.toLowerCase() === lower).length
       );
     },
-    [currentNote.title, customDictSet, ignoredWordsSet, activeMisspellings]
+    [
+      currentNote.title,
+      customDictSet,
+      ignoredWordsSet,
+      activeMisspellings,
+      activeSpellCheckLang,
+    ]
   );
 
   const handleAddWordToDictionary = useCallback(
@@ -1840,7 +2143,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
           end
         )}`;
         handleUpdateCurrentNote({ title: nextTitle }, false);
+        const nextCursor = start + replacement.length;
         setContextMenuTarget(null);
+        requestAnimationFrame(() => {
+          if (titleInputRef.current) {
+            titleInputRef.current.focus();
+            titleInputRef.current.setSelectionRange(nextCursor, nextCursor);
+          }
+        });
         return;
       }
 
@@ -1936,6 +2246,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           getSpellingSuggestions(issue.word, {
             customDictionary: customDictSet,
             maxSuggestions: 1,
+            lang: activeSpellCheckLang,
           })[0];
         if (!topSuggestion) continue;
         seenWords.add(lower);
@@ -1957,6 +2268,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
           getSpellingSuggestions(issue.word, {
             customDictionary: customDictSet,
             maxSuggestions: 1,
+            lang: activeSpellCheckLang,
           })[0];
         if (!topSuggestion) continue;
         seenWords.add(lower);
@@ -1980,6 +2292,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
     currentAdfDoc,
     currentNote.body,
     customDictSet,
+    activeSpellCheckLang,
     onNotify,
   ]);
 
@@ -2006,6 +2319,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               isMarkdown: false,
               customDictionary: customDictSet,
               ignoredWords: ignoredWordsSet,
+              lang: activeSpellCheckLang,
             })[0] || null
           : null);
       if (candidate) {
@@ -2016,12 +2330,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
           !isWordSpelledCorrectly(
             candidate.word,
             customDictSet,
-            ignoredWordsSet
+            ignoredWordsSet,
+            activeSpellCheckLang
           )
         ) {
           isMisspelled = true;
           suggestions = getSpellingSuggestions(candidate.word, {
             customDictionary: customDictSet,
+            lang: activeSpellCheckLang,
           });
         }
       }
@@ -2054,15 +2370,28 @@ export const NotesView: React.FC<NotesViewProps> = ({
     const hasSelection = selEnd > selStart;
     const selectedText = hasSelection ? body.slice(selStart, selEnd) : '';
 
+    const pointerOffset =
+      estimateOffsetFromBackdropPoint(
+        markdownBackdropRef.current,
+        e.clientX,
+        e.clientY,
+        el
+      ) ?? lastBodyRightClickRef.current?.pointerOffset;
+    const probeOffset =
+      typeof pointerOffset === 'number' ? pointerOffset : selStart;
+    if (lastBodyRightClickRef.current) {
+      lastBodyRightClickRef.current.pointerOffset = pointerOffset ?? null;
+    }
+
     let word: string | undefined;
     let isMisspelled = false;
     let suggestions: string[] = [];
-    let wordStart = selStart;
-    let wordEnd = selEnd;
+    let wordStart = probeOffset;
+    let wordEnd = probeOffset;
 
     if (spellCheckEnabled && body.trim()) {
       const caretMatch = activeMisspellings.find(
-        (m) => selStart >= m.start && selStart <= m.end
+        (m) => probeOffset >= m.start && probeOffset <= m.end
       );
       if (caretMatch) {
         word = caretMatch.word;
@@ -2072,23 +2401,26 @@ export const NotesView: React.FC<NotesViewProps> = ({
             ? caretMatch.suggestions
             : getSpellingSuggestions(caretMatch.word, {
                 customDictionary: customDictSet,
+                lang: activeSpellCheckLang,
               });
         wordStart = caretMatch.start;
         wordEnd = caretMatch.end;
       } else {
-        const wordAtCaret = getWordAtCharacterOffset(body, selStart);
+        const wordAtCaret = getWordAtCharacterOffset(body, probeOffset);
         if (
           wordAtCaret &&
           !isWordSpelledCorrectly(
             wordAtCaret.word,
             customDictSet,
-            ignoredWordsSet
+            ignoredWordsSet,
+            activeSpellCheckLang
           )
         ) {
           word = wordAtCaret.word;
           isMisspelled = true;
           suggestions = getSpellingSuggestions(wordAtCaret.word, {
             customDictionary: customDictSet,
+            lang: activeSpellCheckLang,
           });
           wordStart = wordAtCaret.start;
           wordEnd = wordAtCaret.end;
@@ -2106,6 +2438,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               ? firstIssue.suggestions
               : getSpellingSuggestions(firstIssue.word, {
                   customDictionary: customDictSet,
+                  lang: activeSpellCheckLang,
                 });
           wordStart = firstIssue.start;
           wordEnd = firstIssue.end;
@@ -2147,11 +2480,17 @@ export const NotesView: React.FC<NotesViewProps> = ({
       if (spellCheckEnabled) {
         if (
           word &&
-          !isWordSpelledCorrectly(word, customDictSet, ignoredWordsSet)
+          !isWordSpelledCorrectly(
+            word,
+            customDictSet,
+            ignoredWordsSet,
+            activeSpellCheckLang
+          )
         ) {
           isMisspelled = true;
           suggestions = getSpellingSuggestions(word, {
             customDictionary: customDictSet,
+            lang: activeSpellCheckLang,
           });
         } else if (
           !word &&
@@ -2173,6 +2512,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 ? firstForTarget.suggestions
                 : getSpellingSuggestions(firstForTarget.word, {
                     customDictionary: customDictSet,
+                    lang: activeSpellCheckLang,
                   });
           }
         }
@@ -2200,6 +2540,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
       ignoredWordsSet,
       activeMisspellings,
       countOccurrencesOfWord,
+      activeSpellCheckLang,
     ]
   );
 
@@ -2397,7 +2738,14 @@ export const NotesView: React.FC<NotesViewProps> = ({
       const word = match[0];
       const wStart = match.index;
       const wEnd = wStart + word.length;
-      if (!isWordSpelledCorrectly(word, customDictSet, ignoredWordsSet)) {
+      if (
+        !isWordSpelledCorrectly(
+          word,
+          customDictSet,
+          ignoredWordsSet,
+          activeSpellCheckLang
+        )
+      ) {
         if (wStart > lastIdx) {
           pieces.push(plainSegment.slice(lastIdx, wStart));
         }
@@ -2414,6 +2762,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               );
               const suggestions = getSpellingSuggestions(word, {
                 customDictionary: customDictSet,
+                lang: activeSpellCheckLang,
               });
               setContextMenuTarget({
                 x: e.clientX || 160,
@@ -2446,6 +2795,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
   /**
    * Renders inline Markdown tokens (**bold**, *italic*, `code`, ~~strikethrough~~,
+   * ==highlight==, <u>, <sub>, <sup>, <span style="color:#...">, [STATUS:], [DATE:],
    * [links](url), and [HH:MM] timestamp badges) into styled React elements.
    */
   const renderInlineMarkdown = (
@@ -2454,7 +2804,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
   ): React.ReactNode => {
     if (!text) return null;
     const tokenRegex =
-      /(`[^`]+`|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\*[^*\n]+\*|_[^_\n]+_|\[[^\]]+\]\([^)]+\)|\[\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?\])/g;
+      /(`[^`]+`|\[STATUS:\s*[^\]|]+?(?:\s*\|\s*(?:neutral|purple|blue|red|yellow|green))?\s*\]|\[DATE:\s*[^\]]+?\s*\]|<u>[\s\S]+?<\/u>|<sub>[\s\S]+?<\/sub>|<sup>[\s\S]+?<\/sup>|<span\s+style="color:\s*#[0-9a-fA-F]{3,6}"\s*>[\s\S]+?<\/span>|==[^=\n]+==|\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\*[^*\n]+\*|_[^_\n]+_|\[[^\]]+\]\([^)]+\)|\[\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?\])/g;
     const parts = text.split(tokenRegex);
 
     return parts.map((part, i) => {
@@ -2469,6 +2819,97 @@ export const NotesView: React.FC<NotesViewProps> = ({
           >
             {part.slice(1, -1)}
           </code>
+        );
+      }
+
+      const statusMatch = part.match(
+        /^\[STATUS:\s*([^\]|]+?)(?:\s*\|\s*(neutral|purple|blue|red|yellow|green))?\s*\]$/
+      );
+      if (statusMatch) {
+        const statusText = statusMatch[1].trim();
+        const statusColor = (statusMatch[2] || 'blue') as keyof typeof JIRA_STATUS_COLORS | string;
+        const palette =
+          JIRA_STATUS_COLORS.find((c) => c.id === statusColor) ||
+          JIRA_STATUS_COLORS[1];
+        return (
+          <span
+            key={key}
+            data-testid="md-preview-status"
+            className={`inline-flex items-center px-1.5 py-0.5 mx-0.5 rounded border text-[11px] font-bold uppercase tracking-wider leading-none ${palette.pillClass}`}
+          >
+            {statusText}
+          </span>
+        );
+      }
+
+      const dateMatch = part.match(/^\[DATE:\s*([^\]]+?)\s*\]$/);
+      if (dateMatch) {
+        return (
+          <span
+            key={key}
+            data-testid="md-preview-date"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-slate-800/95 text-sky-200 border border-slate-700 text-[11px] font-medium leading-none"
+          >
+            <span aria-hidden="true">📅</span>
+            <span>{dateMatch[1].trim()}</span>
+          </span>
+        );
+      }
+
+      const uMatch = part.match(/^<u>([\s\S]+?)<\/u>$/);
+      if (uMatch) {
+        return (
+          <u key={key} className="underline decoration-indigo-300/80 underline-offset-2">
+            {renderInlineMarkdown(uMatch[1], `${key}-u`)}
+          </u>
+        );
+      }
+
+      const subMatch = part.match(/^<sub>([\s\S]+?)<\/sub>$/);
+      if (subMatch) {
+        return (
+          <sub key={key} className="text-[0.75em]">
+            {renderSpellcheckedTextFragment(subMatch[1], `${key}-sub`)}
+          </sub>
+        );
+      }
+
+      const supMatch = part.match(/^<sup>([\s\S]+?)<\/sup>$/);
+      if (supMatch) {
+        return (
+          <sup key={key} className="text-[0.75em]">
+            {renderSpellcheckedTextFragment(supMatch[1], `${key}-sup`)}
+          </sup>
+        );
+      }
+
+      const colorSpanMatch = part.match(
+        /^<span\s+style="color:\s*(#[0-9a-fA-F]{3,6})"\s*>([\s\S]+?)<\/span>$/
+      );
+      if (colorSpanMatch) {
+        const safeColor = sanitizeHexColor(colorSpanMatch[1]);
+        if (safeColor) {
+          return (
+            <span
+              key={key}
+              data-adf-text-color={safeColor}
+              style={{ color: safeColor }}
+            >
+              {renderInlineMarkdown(colorSpanMatch[2], `${key}-tc`)}
+            </span>
+          );
+        }
+      }
+
+      if (part.startsWith('==') && part.endsWith('==') && part.length > 4) {
+        return (
+          <mark
+            key={key}
+            data-testid="md-preview-highlight"
+            className="px-1 rounded bg-amber-500/30 text-amber-100"
+          >
+            {renderInlineMarkdown(part.slice(2, -2), `${key}-hl`)}
+          </mark>
         );
       }
 
@@ -2507,6 +2948,20 @@ export const NotesView: React.FC<NotesViewProps> = ({
       const linkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
       if (linkMatch) {
         const rawHref = linkMatch[2].trim();
+        if (rawHref === 'card' && isSafeAdfUrl(linkMatch[1].trim())) {
+          const cardUrl = linkMatch[1].trim();
+          return (
+            <a
+              key={key}
+              href={cardUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-900 text-sky-300 border border-sky-500/40 text-[11px] font-medium hover:bg-slate-800"
+            >
+              {cardUrl}
+            </a>
+          );
+        }
         if (!isSafeAdfUrl(rawHref)) {
           return <React.Fragment key={key}>{part}</React.Fragment>;
         }
@@ -2543,20 +2998,45 @@ export const NotesView: React.FC<NotesViewProps> = ({
     });
   };
 
-  const renderMarkdownPreview = () => {
-    const lines = currentNote.body.split('\n');
-    if (!currentNote.body.trim()) {
-      return (
-        <p className="text-xs text-slate-400 italic">
-          Nothing to preview yet. Switch to Edit or dictate with the microphone
-          above.
-        </p>
+  const parseMdTableRow = (rowLine: string): string[] => {
+    const maskedStatuses: string[] = [];
+    const maskedLine = rowLine.replace(
+      /\[STATUS:[^\]]*\]/g,
+      (m) => {
+        const idx = maskedStatuses.length;
+        maskedStatuses.push(m);
+        return `__SF_STATUS_${idx}__`;
+      }
+    );
+    return maskedLine
+      .trim()
+      .replace(/^\|/, '')
+      .replace(/(?<!\\)\|$/, '')
+      .split(/(?<!\\)\|/)
+      .map((c) =>
+        c
+          .trim()
+          .replace(/\\\|/g, '|')
+          .replace(/__SF_STATUS_(\d+)__/g, (_, i) => maskedStatuses[Number(i)] || '')
       );
-    }
+  };
 
+  const isMdTableSeparator = (rowLine: string): boolean => {
+    const trimmed = rowLine.trim();
+    if (!trimmed.includes('|') && !trimmed.includes('-')) return false;
+    const cells = parseMdTableRow(trimmed);
+    return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+  };
+
+  const renderMarkdownLines = (
+    lines: string[],
+    keyPrefix: string,
+    allowChecklistToggle = true
+  ): React.ReactNode[] => {
     const elements: React.ReactNode[] = [];
     for (let idx = 0; idx < lines.length; idx++) {
       const line = lines[idx];
+      const keyBase = `${keyPrefix}-${idx}`;
 
       // Detect fenced ```mermaid ... ``` blocks
       if (/^\s*```mermaid\s*$/i.test(line)) {
@@ -2572,7 +3052,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
 
         elements.push(
           <div
-            key={`mermaid-block-${startIdx}`}
+            key={`${keyPrefix}-mermaid-block-${startIdx}`}
             data-testid="note-mermaid-diagram"
             className="my-2 rounded-xl border border-indigo-500/30 bg-slate-950/90 overflow-hidden shadow-lg"
           >
@@ -2589,7 +3069,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   type="button"
                   aria-label="Open Mermaid block in Flow tab"
                   onClick={() => onOpenMermaidInFlow(laidOut)}
-                  className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium inline-flex items-center justify-center gap-1.5 transition"
+                  className="sf-coarse-target min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-medium inline-flex items-center justify-center gap-1.5 transition"
                 >
                   Edit in Flow
                 </button>
@@ -2630,7 +3110,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
         }
         elements.push(
           <div
-            key={`code-block-${startIdx}`}
+            key={`${keyPrefix}-code-block-${startIdx}`}
             className="my-2 rounded-xl border border-slate-800 bg-slate-950/95 overflow-hidden"
           >
             <div className="px-3 py-1 bg-slate-900/90 border-b border-slate-800 text-[11px] font-mono text-slate-400 uppercase">
@@ -2644,9 +3124,162 @@ export const NotesView: React.FC<NotesViewProps> = ({
         continue;
       }
 
+      // Collapsible <details><summary>Title</summary> ... </details> expand blocks
+      if (/^\s*<details>\s*$/i.test(line)) {
+        const startIdx = idx;
+        idx += 1;
+        let summaryTitle = 'Details';
+        if (idx < lines.length) {
+          const sumMatch = lines[idx].match(
+            /^\s*<summary>([\s\S]*?)<\/summary>\s*$/i
+          );
+          if (sumMatch) {
+            summaryTitle = sumMatch[1].trim() || 'Details';
+            idx += 1;
+          }
+        }
+        const innerLines: string[] = [];
+        while (idx < lines.length && !/^\s*<\/details>\s*$/i.test(lines[idx])) {
+          innerLines.push(lines[idx]);
+          idx += 1;
+        }
+        elements.push(
+          <details
+            key={`${keyPrefix}-details-${startIdx}`}
+            data-testid="md-preview-expand"
+            open
+            className="my-2 rounded-xl border border-slate-700/90 bg-slate-900/70 overflow-hidden"
+          >
+            <summary className="px-3 py-1.5 bg-slate-900/95 border-b border-slate-800/80 text-xs font-semibold text-indigo-200 cursor-pointer select-none">
+              {renderInlineMarkdown(summaryTitle, `${keyBase}-sum`)}
+            </summary>
+            <div className="p-3 space-y-1.5">
+              {renderMarkdownLines(innerLines, `${keyBase}-det`, false)}
+            </div>
+          </details>
+        );
+        continue;
+      }
+
+      // GFM Pipe Table
+      if (
+        line.includes('|') &&
+        idx + 1 < lines.length &&
+        isMdTableSeparator(lines[idx + 1])
+      ) {
+        const startIdx = idx;
+        const headers = parseMdTableRow(line);
+        const colCount = Math.max(1, headers.length);
+        idx += 2;
+        const bodyRows: string[][] = [];
+        while (idx < lines.length && lines[idx].trim().includes('|')) {
+          bodyRows.push(parseMdTableRow(lines[idx]));
+          idx += 1;
+        }
+        idx -= 1;
+        elements.push(
+          <div
+            key={`${keyPrefix}-table-${startIdx}`}
+            data-testid="md-preview-table"
+            className="my-2 rounded-xl border border-slate-700/90 bg-slate-950/70 overflow-x-auto"
+          >
+            <table className="w-full border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-800 bg-slate-900/90">
+                  {headers.map((cellText, cIdx) => (
+                    <th
+                      key={cIdx}
+                      scope="col"
+                      className="px-2.5 py-1.5 text-left font-semibold text-white border-r border-slate-800/80 last:border-r-0"
+                    >
+                      {renderInlineMarkdown(cellText, `${keyBase}-th-${cIdx}`)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {bodyRows.map((rowCells, rIdx) => (
+                  <tr
+                    key={rIdx}
+                    className="border-b border-slate-800/80 last:border-b-0"
+                  >
+                    {Array.from({ length: colCount }, (_, cIdx) => (
+                      <td
+                        key={cIdx}
+                        className="px-2.5 py-1.5 text-slate-200 border-r border-slate-800/80 last:border-r-0 align-top"
+                      >
+                        {renderInlineMarkdown(
+                          rowCells[cIdx] || '',
+                          `${keyBase}-td-${rIdx}-${cIdx}`
+                        )}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+        continue;
+      }
+
+      // Callout Panels (> [!INFO|NOTE|WARNING|SUCCESS|ERROR|TIP|CAUTION])
+      const calloutMatch = line.match(
+        /^\s*>\s*\[!(INFO|NOTE|TIP|SUCCESS|WARNING|ERROR|CAUTION)\]\s*(.*)$/i
+      );
+      if (calloutMatch) {
+        const startIdx = idx;
+        const rawKind = calloutMatch[1].toUpperCase();
+        const kind =
+          rawKind === 'NOTE'
+            ? 'note'
+            : rawKind === 'TIP' || rawKind === 'SUCCESS'
+            ? 'success'
+            : rawKind === 'WARNING'
+            ? 'warning'
+            : rawKind === 'ERROR' || rawKind === 'CAUTION'
+            ? 'error'
+            : 'info';
+        const innerLines: string[] = [];
+        if (calloutMatch[2]?.trim()) {
+          innerLines.push(calloutMatch[2].trim());
+        }
+        idx += 1;
+        while (idx < lines.length && /^\s*>/.test(lines[idx])) {
+          innerLines.push(lines[idx].replace(/^\s*>\s?/, ''));
+          idx += 1;
+        }
+        idx -= 1;
+        const calloutClass =
+          kind === 'note'
+            ? 'bg-purple-950/45 border-purple-500/45 text-purple-100'
+            : kind === 'success'
+            ? 'bg-emerald-950/45 border-emerald-500/45 text-emerald-100'
+            : kind === 'warning'
+            ? 'bg-amber-950/45 border-amber-500/45 text-amber-100'
+            : kind === 'error'
+            ? 'bg-rose-950/45 border-rose-500/45 text-rose-100'
+            : 'bg-sky-950/45 border-sky-500/45 text-sky-100';
+        elements.push(
+          <div
+            key={`${keyPrefix}-callout-${startIdx}`}
+            data-testid={`md-preview-callout-${kind}`}
+            className={`my-2 rounded-xl border p-2.5 space-y-1 ${calloutClass}`}
+          >
+            <div className="text-[11px] font-bold uppercase tracking-wider opacity-90">
+              {rawKind}
+            </div>
+            <div className="space-y-1">
+              {renderMarkdownLines(innerLines, `${keyBase}-co`, false)}
+            </div>
+          </div>
+        );
+        continue;
+      }
+
       // Horizontal rule
       if (/^\s*([-*_]){3,}\s*$/.test(line)) {
-        elements.push(<hr key={idx} className="border-slate-800 my-2" />);
+        elements.push(<hr key={keyBase} className="border-slate-800 my-2" />);
         continue;
       }
 
@@ -2662,13 +3295,16 @@ export const NotesView: React.FC<NotesViewProps> = ({
         ).trim();
         elements.push(
           <label
-            key={idx}
+            key={keyBase}
             className="flex items-start gap-2 py-0.5 cursor-pointer group"
           >
             <input
               type="checkbox"
               checked={isChecked}
-              onChange={() => handleToggleChecklistLine(idx)}
+              disabled={!allowChecklistToggle}
+              onChange={() => {
+                if (allowChecklistToggle) handleToggleChecklistLine(idx);
+              }}
               aria-label={`Task: ${labelText || `Item ${idx + 1}`}`}
               className="mt-1 w-3.5 h-3.5 rounded accent-indigo-500 cursor-pointer shrink-0"
             />
@@ -2685,7 +3321,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   aria-hidden="true"
                 />
               )}
-              <span>{renderInlineMarkdown(labelText, `task-${idx}`)}</span>
+              <span>{renderInlineMarkdown(labelText, `${keyBase}-task`)}</span>
             </span>
           </label>
         );
@@ -2695,10 +3331,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
       if (line.startsWith('### ')) {
         elements.push(
           <h3
-            key={idx}
+            key={keyBase}
             className="text-sm font-bold text-indigo-300 pt-1.5 border-b border-slate-800/60 pb-0.5"
           >
-            {renderInlineMarkdown(line.slice(4), `h3-${idx}`)}
+            {renderInlineMarkdown(line.slice(4), `${keyBase}-h3`)}
           </h3>
         );
         continue;
@@ -2706,10 +3342,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
       if (line.startsWith('## ')) {
         elements.push(
           <h2
-            key={idx}
+            key={keyBase}
             className="text-base font-bold text-white pt-2 border-b border-slate-800 pb-1"
           >
-            {renderInlineMarkdown(line.slice(3), `h2-${idx}`)}
+            {renderInlineMarkdown(line.slice(3), `${keyBase}-h2`)}
           </h2>
         );
         continue;
@@ -2717,10 +3353,10 @@ export const NotesView: React.FC<NotesViewProps> = ({
       if (line.startsWith('# ')) {
         elements.push(
           <h1
-            key={idx}
+            key={keyBase}
             className="text-lg font-bold text-white pt-2 border-b border-indigo-500/30 pb-1"
           >
-            {renderInlineMarkdown(line.slice(2), `h1-${idx}`)}
+            {renderInlineMarkdown(line.slice(2), `${keyBase}-h1`)}
           </h1>
         );
         continue;
@@ -2731,11 +3367,29 @@ export const NotesView: React.FC<NotesViewProps> = ({
         const quoteText = line.replace(/^\s*>\s?/, '');
         elements.push(
           <blockquote
-            key={idx}
+            key={keyBase}
             className="border-l-2 border-indigo-400 bg-indigo-500/10 pl-3 py-1 my-1 rounded-r-lg text-slate-300 italic"
           >
-            {renderInlineMarkdown(quoteText, `quote-${idx}`)}
+            {renderInlineMarkdown(quoteText, `${keyBase}-quote`)}
           </blockquote>
+        );
+        continue;
+      }
+
+      // Decision item (<> item)
+      const decMatch = line.match(/^\s*(?:[-*]\s+)?<>\s+(.*)$/);
+      if (decMatch) {
+        elements.push(
+          <div
+            key={keyBase}
+            data-testid="md-preview-decision"
+            className="flex items-start gap-2 pl-1"
+          >
+            <span className="px-1 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-mono text-[11px] font-bold shrink-0">
+              &lt;&gt;
+            </span>
+            <span>{renderInlineMarkdown(decMatch[1], `${keyBase}-dec`)}</span>
+          </div>
         );
         continue;
       }
@@ -2744,11 +3398,11 @@ export const NotesView: React.FC<NotesViewProps> = ({
       const numberedMatch = line.match(/^\s*(\d+)\.\s+(.*)$/);
       if (numberedMatch) {
         elements.push(
-          <div key={idx} className="flex items-start gap-2 pl-1">
+          <div key={keyBase} className="flex items-start gap-2 pl-1">
             <span className="text-indigo-400 font-mono font-bold text-[11px] mt-0.5 shrink-0">
               {numberedMatch[1]}.
             </span>
-            <span>{renderInlineMarkdown(numberedMatch[2], `ol-${idx}`)}</span>
+            <span>{renderInlineMarkdown(numberedMatch[2], `${keyBase}-ol`)}</span>
           </div>
         );
         continue;
@@ -2757,27 +3411,40 @@ export const NotesView: React.FC<NotesViewProps> = ({
       if (/^\s*[-•*]\s+/.test(line)) {
         const itemText = line.replace(/^\s*[-•*]\s+/, '');
         elements.push(
-          <div key={idx} className="flex items-start gap-2 pl-1">
+          <div key={keyBase} className="flex items-start gap-2 pl-1">
             <span className="text-indigo-400 font-bold">•</span>
-            <span>{renderInlineMarkdown(itemText, `ul-${idx}`)}</span>
+            <span>{renderInlineMarkdown(itemText, `${keyBase}-ul`)}</span>
           </div>
         );
         continue;
       }
       if (!line.trim()) {
-        elements.push(<div key={idx} className="h-2" />);
+        elements.push(<div key={keyBase} className="h-2" />);
         continue;
       }
       elements.push(
-        <p key={idx} className="whitespace-pre-wrap leading-relaxed">
-          {renderInlineMarkdown(line, `p-${idx}`)}
+        <p key={keyBase} className="whitespace-pre-wrap leading-relaxed">
+          {renderInlineMarkdown(line, `${keyBase}-p`)}
+        </p>
+      );
+    }
+    return elements;
+  };
+
+  const renderMarkdownPreview = () => {
+    const lines = currentNote.body.split('\n');
+    if (!currentNote.body.trim()) {
+      return (
+        <p className="text-xs text-slate-400 italic">
+          Nothing to preview yet. Switch to Edit or dictate with the microphone
+          above.
         </p>
       );
     }
 
     return (
       <div className="space-y-1.5 cq-note-prose text-slate-200 leading-relaxed select-text">
-        {elements}
+        {renderMarkdownLines(lines, 'md-root', true)}
       </div>
     );
   };
@@ -2819,7 +3486,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 e.currentTarget.scrollLeft += e.deltaY;
               }
             }}
-            className="basis-full sm:basis-auto min-w-[180px] flex-1 flex items-center gap-1.5 overflow-x-auto pb-1"
+            className="basis-full min-w-[180px] flex-1 flex items-center gap-1.5 overflow-x-auto pb-1"
           >
             {sortedAndFilteredNotes.length === 0 ? (
               !isNoteSwitcherOpen ? (
@@ -2866,7 +3533,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   type="button"
                   aria-pressed={isActive}
                   onClick={() => setActiveNoteId(n.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-medium transition flex items-center gap-1.5 shrink-0 max-w-[175px] ${
+                  className={`sf-coarse-target px-3 py-1.5 rounded-xl text-xs font-medium transition flex items-center gap-1.5 shrink-0 max-w-[175px] ${
                     isActive
                       ? accent.activeTabClass
                       : 'bg-slate-900 text-slate-400 hover:text-white'
@@ -2888,7 +3555,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     <span
                       className={`px-1 py-0.2 rounded text-[11px] font-bold uppercase tracking-wider shrink-0 ${
                         isActive
-                          ? 'bg-black/25 text-white'
+                          ? 'sf-adf-active-badge bg-slate-950/90 text-white'
                           : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
                       }`}
                     >
@@ -2910,7 +3577,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               aria-expanded={isNoteSwitcherOpen}
               title="Expand Note Selection Drawer to browse and switch notes"
               onClick={() => setIsNoteSwitcherOpen((prev) => !prev)}
-              className={`min-h-[28px] px-2 py-1 rounded-xl border text-[11px] font-medium flex items-center gap-1 transition shrink-0 ${
+              className={`sf-coarse-target min-h-[28px] px-2 py-1 rounded-xl border text-[11px] font-medium flex items-center gap-1 transition shrink-0 ${
                 isNoteSwitcherOpen
                   ? 'bg-indigo-600/25 border-indigo-500/60 text-indigo-200'
                   : 'bg-slate-900 hover:bg-slate-800 border-slate-500/80 text-slate-300'
@@ -2978,12 +3645,37 @@ export const NotesView: React.FC<NotesViewProps> = ({
               </button>
             )}
 
+            <input
+              ref={importFileInputRef}
+              type="file"
+              data-testid="import-note-file-input"
+              accept=".md,.markdown,.txt,.json,.adf.json"
+              onChange={(e) => {
+                void handleImportNoteFile(e);
+              }}
+              className="hidden"
+            />
+            <button
+              type="button"
+              data-testid="import-note-file-btn"
+              aria-label="Import Note File"
+              title="Import .md or .adf.json Note"
+              onClick={() => importFileInputRef.current?.click()}
+              className="sf-coarse-target min-h-[28px] px-2 py-1 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-500/80 text-xs text-slate-200 flex items-center gap-1 shrink-0 transition"
+            >
+              <Upload
+                className="w-3.5 h-3.5 text-cyan-400"
+                aria-hidden="true"
+              />
+              <span className="cq-show-440">Import</span>
+            </button>
+
             <button
               type="button"
               aria-label="New Note"
               title="Create New Note"
               onClick={handleCreateNewNote}
-              className="min-h-[28px] px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-xs text-slate-200 flex items-center gap-1 shrink-0"
+              className="sf-coarse-target min-h-[28px] px-2.5 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-xs text-slate-200 flex items-center gap-1 shrink-0"
             >
               <FilePlus
                 className="w-3.5 h-3.5 text-indigo-400"
@@ -3264,6 +3956,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
             type="text"
             aria-label="Note Title"
             spellCheck={spellCheckEnabled}
+            lang={activeSpellCheckLang}
             value={currentNote.title}
             onChange={(e) =>
               handleUpdateCurrentNote({ title: e.target.value }, false)
@@ -3289,7 +3982,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   onClick={() =>
                     handleUpdateCurrentNote({ color: c.id }, false)
                   }
-                  className="w-6 h-6 flex items-center justify-center rounded-md hover:bg-slate-800 transition"
+                  className="sf-coarse-target w-6 h-6 flex items-center justify-center rounded-md hover:bg-slate-800 transition"
                 >
                   <span
                     className={`w-2.5 h-2.5 rounded-full transition ${
@@ -3310,7 +4003,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               aria-label={currentNote.pinned ? 'Unpin Note' : 'Pin Note'}
               aria-pressed={Boolean(currentNote.pinned)}
               title={currentNote.pinned ? 'Unpin Note' : 'Pin Note to Front'}
-              className={`w-7 h-7 flex items-center justify-center rounded-lg transition ${
+              className={`sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg transition ${
                 currentNote.pinned
                   ? 'text-indigo-400 bg-indigo-500/15'
                   : 'text-slate-400 hover:text-indigo-300 hover:bg-slate-900'
@@ -3333,7 +4026,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   ? 'Copy Rich Formatted Content for Direct Paste into Jira Cloud Description'
                   : 'Copy Note Markdown'
               }
-              className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-900 transition"
+              className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-900 transition"
             >
               <Copy className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -3344,7 +4037,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               onClick={handleDuplicateCurrentNote}
               aria-label="Duplicate Note"
               title="Duplicate Note (Create a copy of this note)"
-              className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-indigo-300 hover:bg-slate-900 transition"
+              className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-indigo-300 hover:bg-slate-900 transition"
             >
               <CopyPlus className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -3356,7 +4049,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 onClick={handleCopyAdfJson}
                 aria-label="Copy ADF JSON"
                 title="Copy Canonical Jira ADF v1 JSON Payload"
-                className="min-h-[28px] px-1.5 rounded-lg text-[11px] font-mono font-semibold text-sky-300 hover:text-white hover:bg-sky-600/25 border border-sky-500/30 flex items-center gap-1 transition"
+                className="sf-coarse-target min-h-[28px] px-1.5 rounded-lg text-[11px] font-mono font-semibold text-sky-300 hover:text-white hover:bg-sky-600/25 border border-sky-500/30 flex items-center gap-1 transition"
               >
                 <Braces className="w-3 h-3" aria-hidden="true" />
                 <span className="cq-show-440">JSON</span>
@@ -3372,7 +4065,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   ? 'Download Note as Jira ADF (.adf.json)'
                   : 'Download Note as Markdown (.md)'
               }
-              className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-900 transition"
+              className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-900 transition"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -3383,7 +4076,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               disabled={!canUndo}
               aria-label="Undo Note Edit"
               title="Undo (Ctrl+Z)"
-              className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-900 disabled:opacity-30 disabled:pointer-events-none transition"
+              className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-900 disabled:opacity-30 disabled:pointer-events-none transition"
             >
               <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -3394,7 +4087,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               disabled={!canRedo}
               aria-label="Redo Note Edit"
               title="Redo (Ctrl+Y)"
-              className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-900 disabled:opacity-30 disabled:pointer-events-none transition"
+              className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-900 disabled:opacity-30 disabled:pointer-events-none transition"
             >
               <Redo2 className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -3411,7 +4104,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     currentAdfDoc.content[0]?.type === 'paragraph'
                   : !currentNote.body
               }
-              className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-amber-300 hover:bg-slate-900 disabled:opacity-30 disabled:pointer-events-none transition"
+              className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-amber-300 hover:bg-slate-900 disabled:opacity-30 disabled:pointer-events-none transition"
             >
               <Eraser className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -3426,7 +4119,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                   : 'Delete Note'
               }
               disabled={notes.length <= 1}
-              className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-900 disabled:opacity-40 disabled:pointer-events-none transition"
+              className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-900 disabled:opacity-40 disabled:pointer-events-none transition"
             >
               <Trash className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -3449,7 +4142,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 aria-pressed={currentFormat === 'markdown'}
                 onClick={() => handleSwitchFormatMode('markdown')}
                 title="Option 1: Standard Markdown (MD) editor & preview"
-                className={`min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md flex items-center gap-1 transition ${
+                className={`sf-coarse-target min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md flex items-center gap-1 transition ${
                   currentFormat === 'markdown'
                     ? 'bg-indigo-600 text-white shadow'
                     : 'text-slate-400 hover:text-white'
@@ -3471,7 +4164,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 }}
                 onClick={() => handleSwitchFormatMode('adf')}
                 title="Option 2: Jira ADF (Atlassian Document Format v1) WYSIWYG Description Editor"
-                className={`min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md flex items-center gap-1 transition ${
+                className={`sf-coarse-target min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md flex items-center gap-1 transition ${
                   currentFormat === 'adf'
                     ? 'bg-sky-700 text-white shadow'
                     : 'text-slate-400 hover:text-sky-300'
@@ -3492,7 +4185,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     onClick={() => handleFormatMarkdown('bold')}
                     aria-label="Format Bold"
                     title="Bold (**text**)"
-                    className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+                    className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
                   >
                     <Bold className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -3501,7 +4194,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     onClick={() => handleFormatMarkdown('italic')}
                     aria-label="Format Italic"
                     title="Italic (*text*)"
-                    className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+                    className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
                   >
                     <Italic className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -3510,7 +4203,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     onClick={() => handleFormatMarkdown('heading')}
                     aria-label="Format Heading"
                     title="Heading (###)"
-                    className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+                    className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
                   >
                     <Heading2 className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -3519,7 +4212,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     onClick={() => handleFormatMarkdown('bullet')}
                     aria-label="Insert Bullet List"
                     title="Bullet List (- item)"
-                    className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+                    className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
                   >
                     <List className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -3528,7 +4221,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     onClick={() => handleFormatMarkdown('task')}
                     aria-label="Insert Task Checkbox"
                     title="Task Checklist (- [ ] item)"
-                    className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-indigo-300 hover:bg-slate-800 transition"
+                    className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-indigo-300 hover:bg-slate-800 transition"
                   >
                     <CheckSquare className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -3537,7 +4230,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     onClick={() => handleFormatMarkdown('code')}
                     aria-label="Format Inline Code"
                     title="Inline Code (`code`)"
-                    className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
+                    className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
                   >
                     <Code className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -3546,7 +4239,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     onClick={() => handleFormatMarkdown('mermaid')}
                     aria-label="Insert Mermaid Diagram"
                     title="Insert Mermaid Diagram Block (```mermaid)"
-                    className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-emerald-300 hover:bg-slate-800 transition"
+                    className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-emerald-300 hover:bg-slate-800 transition"
                   >
                     <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -3583,7 +4276,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                 onClick={handleConvertNoteToFlow}
                 aria-label="Convert List to Flowchart"
                 title="Convert note bullets, numbered steps, or checklist items into an interactive Flowchart on the Flow tab"
-                className="min-h-[24px] px-2 py-0.5 rounded-lg bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-500/30 text-[11px] font-medium text-emerald-300 hover:text-white flex items-center gap-1 transition ml-0.5"
+                className="sf-coarse-target min-h-[24px] px-2 py-0.5 rounded-lg bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-500/30 text-[11px] font-medium text-emerald-300 hover:text-white flex items-center gap-1 transition ml-0.5"
               >
                 <GitBranch className="w-3 h-3" aria-hidden="true" />
                 <span>List → Flow</span>
@@ -3708,7 +4401,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                       }`
                 }`}
                 onClick={() => setIsProofingOpen((prev) => !prev)}
-                className={`min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md border text-[11px] font-medium flex items-center gap-1.5 transition ${
+                className={`sf-coarse-target min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md border text-[11px] font-medium flex items-center gap-1.5 transition ${
                   isProofingOpen
                     ? 'bg-indigo-600/25 border-indigo-500/60 text-indigo-200'
                     : spellCheckEnabled && activeMisspellings.length > 0
@@ -3787,7 +4480,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               type="button"
               onClick={() => setViewMode('edit')}
               aria-pressed={viewMode === 'edit'}
-              className={`min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md flex items-center gap-1 transition ${
+              className={`sf-coarse-target min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md flex items-center gap-1 transition ${
                 viewMode === 'edit'
                   ? currentFormat === 'adf'
                     ? 'bg-sky-700 text-white'
@@ -3802,7 +4495,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               type="button"
               onClick={() => setViewMode('split')}
               aria-pressed={viewMode === 'split'}
-              className={`min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md flex items-center gap-1 transition ${
+              className={`sf-coarse-target min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md flex items-center gap-1 transition ${
                 viewMode === 'split'
                   ? currentFormat === 'adf'
                     ? 'bg-sky-700 text-white'
@@ -3816,7 +4509,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
               type="button"
               onClick={() => setViewMode('preview')}
               aria-pressed={viewMode === 'preview'}
-              className={`min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md flex items-center gap-1 transition ${
+              className={`sf-coarse-target min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md flex items-center gap-1 transition ${
                 viewMode === 'preview'
                   ? currentFormat === 'adf'
                     ? 'bg-sky-700 text-white'
@@ -3868,7 +4561,24 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     id="note-body-input"
                     aria-label="Note Body"
                     spellCheck={spellCheckEnabled}
+                    lang={activeSpellCheckLang}
                     value={currentNote.body}
+                    onMouseDown={(e) => {
+                      if (e.button === 2) {
+                        const ptrOffset = estimateOffsetFromBackdropPoint(
+                          markdownBackdropRef.current,
+                          e.clientX,
+                          e.clientY,
+                          e.currentTarget
+                        );
+                        lastBodyRightClickRef.current = {
+                          clientX: e.clientX,
+                          clientY: e.clientY,
+                          caretOffset: e.currentTarget.selectionStart ?? null,
+                          pointerOffset: ptrOffset,
+                        };
+                      }
+                    }}
                     onChange={(e) => {
                       lastDialogueTurnRef.current = null;
                       const pos =
@@ -3977,6 +4687,7 @@ export const NotesView: React.FC<NotesViewProps> = ({
                     onOpenMermaidInFlow={onOpenMermaidInFlow}
                     isInterimBannerVisible={isInterimBannerVisible}
                     spellCheckEnabled={spellCheckEnabled}
+                    spellCheckLang={activeSpellCheckLang}
                     customDictionary={customDictionary}
                     ignoredWords={ignoredWords}
                     onSpellCheckContextMenu={handleAdfSpellCheckContextMenu}

@@ -26,7 +26,7 @@ export interface InferredAppMeta {
   color: AccentColor;
 }
 
-const SAFE_URI_PROTOCOLS = new Set([
+export const SAFE_URI_PROTOCOLS = new Set([
   'https:',
   'http:',
   'vscode:',
@@ -41,6 +41,20 @@ const SAFE_URI_PROTOCOLS = new Set([
   'app:',
   'shell:',
 ]);
+
+export function isAllowedAppUriScheme(rawCommand?: string | null): boolean {
+  if (!rawCommand || typeof rawCommand !== 'string') return false;
+  const trimmed = rawCommand.trim().replace(/^["']|["']$/g, '').trim();
+  if (!trimmed) return false;
+  if (isUncFolderPath(trimmed)) return false;
+
+  const schemeMatch = trimmed.match(/^([a-zA-Z][a-zA-Z0-9+.-]+):/);
+  if (schemeMatch) {
+    const scheme = `${schemeMatch[1].toLowerCase()}:`;
+    return SAFE_URI_PROTOCOLS.has(scheme);
+  }
+  return true;
+}
 
 export function extractFilenameFromPath(fullPath: string): string {
   const parts = fullPath.split(/[\\/]/);
@@ -137,30 +151,78 @@ export function resolveDroppedFilePath(
 
 export function isSafeAppIconUrl(url?: string | null): url is string {
   if (typeof url !== 'string') return false;
-  return url.startsWith('data:image/') || url.startsWith('sideflow-icon://');
+  const trimmed = url.trim();
+  if (!trimmed || trimmed.length > 1024 * 512) return false;
+  if (/[\r\n\0]/.test(trimmed)) return false;
+  if (/^(\\\\|\/\/)/.test(trimmed)) return false;
+
+  if (
+    /^data:image\/(?:png|jpeg|jpg|webp|gif|x-icon|vnd\.microsoft\.icon|svg\+xml)[;,]/i.test(
+      trimmed
+    )
+  ) {
+    return true;
+  }
+
+  if (/^blob:/i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === 'blob:';
+    } catch {
+      return false;
+    }
+  }
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    } catch {
+      return false;
+    }
+  }
+
+  if (
+    /^sideflow-icon:\/\/cache\/[a-f0-9]{40}\.(?:png|jpg|webp|bmp|ico)$/i.test(
+      trimmed
+    )
+  ) {
+    return !trimmed.includes('..') && !trimmed.includes('\\');
+  }
+
+  return false;
 }
 
-export function splitCliArgs(rawArgs?: string): string[] {
+export function splitCliArgs(rawArgs?: string | null): string[] {
   if (!rawArgs || typeof rawArgs !== 'string') return [];
   const trimmed = rawArgs.replace(/[\r\n\0]/g, '').trim();
   if (!trimmed) return [];
 
   const tokens: string[] = [];
   let current = '';
-  let inQuotes = false;
+  let quoteChar: '"' | "'" | null = null;
 
   for (let i = 0; i < trimmed.length; i += 1) {
     const ch = trimmed[i];
-    if (ch === '"') {
-      if (inQuotes && trimmed[i + 1] === '"') {
+    if (quoteChar) {
+      if (ch === '\\' && i + 1 < trimmed.length && trimmed[i + 1] === quoteChar) {
+        current += quoteChar;
+        i += 1;
+      } else if (quoteChar === '"' && ch === '"' && trimmed[i + 1] === '"') {
         current += '"';
         i += 1;
+      } else if (ch === quoteChar) {
+        quoteChar = null;
       } else {
-        inQuotes = !inQuotes;
+        current += ch;
       }
       continue;
     }
-    if (!inQuotes && /\s/.test(ch)) {
+    if (ch === '"' || ch === "'") {
+      quoteChar = ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
       if (current.length > 0) {
         tokens.push(current);
         current = '';

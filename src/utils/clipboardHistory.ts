@@ -2,8 +2,20 @@ import {
   ClipboardHistoryEntry,
   ClipboardHistorySettings,
 } from '../types/sideflow';
+import { isSafeAppIconUrl } from './fileMeta';
 
 export const MAX_CLIPBOARD_ENTRY_CHARS = 16_384;
+const CLIPBOARD_IMAGE_DATA_URL_RE =
+  /^data:image\/(?:png|jpeg|jpg|webp|gif)[;,]/i;
+
+export function isSafeClipboardImageDataUrl(
+  url?: string | null
+): url is string {
+  if (typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!CLIPBOARD_IMAGE_DATA_URL_RE.test(trimmed)) return false;
+  return isSafeAppIconUrl(trimmed);
+}
 
 export const DEFAULT_CLIPBOARD_HISTORY_SETTINGS: ClipboardHistorySettings = {
   enabled: false,
@@ -48,17 +60,61 @@ export function normalizeClipboardHistoryEntries(
   if (!Array.isArray(raw)) return [];
   const valid: ClipboardHistoryEntry[] = [];
   const seenText = new Set<string>();
+  const seenImage = new Set<string>();
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Partial<ClipboardHistoryEntry>;
     if (
       typeof rec.id !== 'string' ||
       !rec.id ||
-      typeof rec.text !== 'string' ||
-      !rec.text.trim() ||
-      rec.text.length > MAX_CLIPBOARD_ENTRY_CHARS ||
       typeof rec.capturedAt !== 'number' ||
       !Number.isFinite(rec.capturedAt)
+    ) {
+      continue;
+    }
+
+    if (rec.type === 'image') {
+      if (!isSafeClipboardImageDataUrl(rec.imageDataUrl)) continue;
+      const cleanDataUrl = rec.imageDataUrl.trim();
+      if (seenImage.has(cleanDataUrl)) continue;
+      seenImage.add(cleanDataUrl);
+      const imageWidth =
+        typeof rec.imageWidth === 'number' &&
+        Number.isFinite(rec.imageWidth) &&
+        rec.imageWidth > 0
+          ? Math.round(rec.imageWidth)
+          : undefined;
+      const imageHeight =
+        typeof rec.imageHeight === 'number' &&
+        Number.isFinite(rec.imageHeight) &&
+        rec.imageHeight > 0
+          ? Math.round(rec.imageHeight)
+          : undefined;
+      const fallbackLabel =
+        imageWidth && imageHeight
+          ? `[PNG Image ${imageWidth}x${imageHeight}]`
+          : '[PNG Image]';
+      const label =
+        typeof rec.text === 'string' && rec.text.trim()
+          ? rec.text.slice(0, 200)
+          : fallbackLabel;
+      valid.push({
+        id: rec.id,
+        type: 'image',
+        text: label,
+        imageDataUrl: cleanDataUrl,
+        ...(imageWidth ? { imageWidth } : {}),
+        ...(imageHeight ? { imageHeight } : {}),
+        capturedAt: rec.capturedAt,
+        ...(rec.pinned ? { pinned: true } : {}),
+      });
+      continue;
+    }
+
+    if (
+      typeof rec.text !== 'string' ||
+      !rec.text.trim() ||
+      rec.text.length > MAX_CLIPBOARD_ENTRY_CHARS
     ) {
       continue;
     }
@@ -67,6 +123,7 @@ export function normalizeClipboardHistoryEntries(
     seenText.add(rec.text);
     valid.push({
       id: rec.id,
+      ...(rec.type === 'text' ? { type: 'text' as const } : {}),
       text: rec.text,
       capturedAt: rec.capturedAt,
       ...(rec.pinned ? { pinned: true } : {}),
@@ -122,13 +179,97 @@ export function upsertClipboardEntry(
     nowMs
   );
 
-  const existing = retained.find((e) => e.text === rawText);
-  const remaining = retained.filter((e) => e.text !== rawText);
+  const existing = retained.find(
+    (e) => (e.type ?? 'text') === 'text' && e.text === rawText
+  );
+  const remaining = retained.filter(
+    (e) => !((e.type ?? 'text') === 'text' && e.text === rawText)
+  );
   const updatedEntry: ClipboardHistoryEntry = existing
-    ? { ...existing, capturedAt: nowMs }
+    ? { ...existing, type: 'text', capturedAt: nowMs }
     : {
         id: `clip-${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
+        type: 'text',
         text: rawText,
+        capturedAt: nowMs,
+      };
+
+  const combined = [updatedEntry, ...remaining];
+  const pinned = combined
+    .filter((e) => e.pinned)
+    .sort((a, b) => b.capturedAt - a.capturedAt);
+  const unpinned = combined
+    .filter((e) => !e.pinned)
+    .sort((a, b) => b.capturedAt - a.capturedAt)
+    .slice(0, maxUnpinned);
+
+  return [...pinned, ...unpinned];
+}
+
+/**
+ * Inserts or deduplicates a captured clipboard PNG image entry, enforcing
+ * max-item limits for unpinned entries while preserving pinned items at the top.
+ */
+export function upsertClipboardImageEntry(
+  entries: ClipboardHistoryEntry[],
+  payload: { dataUrl: string; width?: number; height?: number },
+  settings: ClipboardHistorySettings = DEFAULT_CLIPBOARD_HISTORY_SETTINGS,
+  nowMs: number = Date.now()
+): ClipboardHistoryEntry[] {
+  if (!payload || !isSafeClipboardImageDataUrl(payload.dataUrl)) {
+    return entries;
+  }
+
+  const cleanDataUrl = payload.dataUrl.trim();
+  const imageWidth =
+    typeof payload.width === 'number' &&
+    Number.isFinite(payload.width) &&
+    payload.width > 0
+      ? Math.round(payload.width)
+      : undefined;
+  const imageHeight =
+    typeof payload.height === 'number' &&
+    Number.isFinite(payload.height) &&
+    payload.height > 0
+      ? Math.round(payload.height)
+      : undefined;
+  const label =
+    imageWidth && imageHeight
+      ? `[PNG Image ${imageWidth}x${imageHeight}]`
+      : '[PNG Image]';
+
+  const maxUnpinned = Math.max(
+    1,
+    Math.min(200, Math.round(settings.maxItems || 50))
+  );
+  const retained = pruneExpiredClipboardEntries(
+    entries,
+    settings.retentionHours,
+    nowMs
+  );
+
+  const existing = retained.find(
+    (e) => e.type === 'image' && e.imageDataUrl === cleanDataUrl
+  );
+  const remaining = retained.filter(
+    (e) => !(e.type === 'image' && e.imageDataUrl === cleanDataUrl)
+  );
+  const updatedEntry: ClipboardHistoryEntry = existing
+    ? {
+        ...existing,
+        type: 'image',
+        text: existing.text || label,
+        ...(imageWidth ? { imageWidth } : {}),
+        ...(imageHeight ? { imageHeight } : {}),
+        capturedAt: nowMs,
+      }
+    : {
+        id: `clip-img-${nowMs}-${Math.random().toString(36).slice(2, 7)}`,
+        type: 'image',
+        text: label,
+        imageDataUrl: cleanDataUrl,
+        ...(imageWidth ? { imageWidth } : {}),
+        ...(imageHeight ? { imageHeight } : {}),
         capturedAt: nowMs,
       };
 

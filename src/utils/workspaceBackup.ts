@@ -1,6 +1,8 @@
 import type {
   AppDrawer,
   AppItem,
+  ClipboardHistoryEntry,
+  ClipboardHistorySettings,
   DockHoverEffect,
   DockIconSize,
   FlowchartState,
@@ -18,6 +20,10 @@ import {
   markdownToAdf,
   validateAndNormalizeAdfDoc,
 } from './adf';
+import {
+  DEFAULT_CLIPBOARD_HISTORY_SETTINGS,
+  normalizeClipboardHistoryEntries,
+} from './clipboardHistory';
 import { clampPanelWidthPercent, sanitizeMonitorSettings } from './defaults';
 
 export const MAX_BACKUP_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
@@ -47,6 +53,8 @@ export interface NormalizedWorkspaceBackup {
   customDictionary?: string[];
   sttSettings?: Record<string, unknown>;
   themePreset?: ThemePreset;
+  clipboardSettings?: ClipboardHistorySettings;
+  clipboardHistory?: ClipboardHistoryEntry[];
 }
 
 function isClientUncPath(rawInput: string): boolean {
@@ -511,6 +519,46 @@ export function normalizeWorkspaceBackupPayloadWithStats(
     rawThemePreset === 'high-contrast'
   ) {
     out.themePreset = rawThemePreset;
+    restoredAny = true;
+  }
+
+  const rawClipboardSettings = pickKey(
+    obj,
+    'clipboardSettings',
+    'sideflow_clipboard_settings'
+  );
+  if (
+    rawClipboardSettings &&
+    typeof rawClipboardSettings === 'object' &&
+    !Array.isArray(rawClipboardSettings)
+  ) {
+    const rec = rawClipboardSettings as Record<string, unknown>;
+    const maxItems =
+      typeof rec.maxItems === 'number' && Number.isFinite(rec.maxItems)
+        ? Math.max(1, Math.min(200, Math.round(rec.maxItems)))
+        : DEFAULT_CLIPBOARD_HISTORY_SETTINGS.maxItems;
+    const retentionHours =
+      typeof rec.retentionHours === 'number' &&
+      Number.isFinite(rec.retentionHours) &&
+      rec.retentionHours >= 0
+        ? Math.round(rec.retentionHours)
+        : DEFAULT_CLIPBOARD_HISTORY_SETTINGS.retentionHours;
+    out.clipboardSettings = {
+      enabled: Boolean(rec.enabled),
+      paused: Boolean(rec.paused),
+      maxItems,
+      retentionHours,
+    };
+    restoredAny = true;
+  }
+
+  const rawClipboardHistory = pickKey(
+    obj,
+    'clipboardHistory',
+    'sideflow_clipboard_history'
+  );
+  if (Array.isArray(rawClipboardHistory)) {
+    out.clipboardHistory = normalizeClipboardHistoryEntries(rawClipboardHistory);
     restoredAny = true;
   }
 

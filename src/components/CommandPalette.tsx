@@ -45,7 +45,11 @@ import {
 } from '../utils/themeTokens';
 import { defaultFlowData } from '../utils/defaults';
 import { readSharedStorage } from '../hooks/useLocalStorage';
-import { extractFilenameFromPath, sortDrawerApps } from '../utils/fileMeta';
+import {
+  extractFilenameFromPath,
+  isSafeAppIconUrl,
+  sortDrawerApps,
+} from '../utils/fileMeta';
 import { getMermaidTemplatePreset } from '../utils/mermaid';
 import { getPrimaryModLabel } from '../utils/lazyWithPreload';
 import { DynamicIcon } from './DynamicIcon';
@@ -74,6 +78,8 @@ interface CommandItem {
   accent?: AccentColor;
   iconName?: string;
   customIconUrl?: string;
+  imagePreviewUrl?: string;
+  disabled?: boolean;
   renderIcon?: () => React.ReactNode;
   onSelect: () => void;
 }
@@ -102,6 +108,7 @@ export interface CommandPaletteProps {
   onToggleDockLock: () => void;
   onExportBackup: () => void;
   onCheckForUpdates: () => void;
+  strictOfflineMode?: boolean;
   onOpenOnboardingWizard?: () => void;
   onClosePanel: () => void;
   clipboardEntries?: ClipboardHistoryEntry[];
@@ -152,32 +159,7 @@ const SECTION_ORDER: CommandSection[] = [
   'actions',
 ];
 
-export function isSafeCustomIconUrl(url?: string): boolean {
-  if (!url || typeof url !== 'string') return false;
-  const trimmed = url.trim();
-  if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('\\\\')) {
-    return false;
-  }
-  if (
-    /^data:image\/(?:png|jpeg|jpg|webp|gif|x-icon|vnd\.microsoft\.icon|svg\+xml)[;,]/i.test(
-      trimmed
-    )
-  ) {
-    return true;
-  }
-  if (/^blob:/i.test(trimmed)) {
-    return true;
-  }
-  if (/^https?:\/\//i.test(trimmed)) {
-    try {
-      const parsed = new URL(trimmed);
-      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-    } catch {
-      return false;
-    }
-  }
-  return false;
-}
+export const isSafeCustomIconUrl = isSafeAppIconUrl;
 
 function isSubsequenceMatch(needle: string, haystack: string): boolean {
   if (!needle) return true;
@@ -348,6 +330,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onToggleDockLock,
   onExportBackup,
   onCheckForUpdates,
+  strictOfflineMode = false,
   onOpenOnboardingWizard,
   onClosePanel,
   clipboardEntries = [],
@@ -418,7 +401,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           shortcutHint: quickBadge,
           accent: app.color || 'indigo',
           iconName: app.icon || 'rocket',
-          customIconUrl: isSafeCustomIconUrl(app.customIconUrl)
+          customIconUrl: isSafeAppIconUrl(app.customIconUrl)
             ? app.customIconUrl
             : undefined,
           onSelect: () => {
@@ -677,12 +660,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       {
         id: 'action-check-updates',
         section: 'actions',
-        title: 'Check for SideFlow Updates',
-        subtitle: 'Query GitHub Releases for newer desktop builds',
-        keywords: 'update upgrade version release github check',
-        accent: 'indigo',
+        title: strictOfflineMode
+          ? 'Check for SideFlow Updates (Paused — Strict Offline Mode)'
+          : 'Check for SideFlow Updates',
+        subtitle: strictOfflineMode
+          ? 'Update checks paused — Strict Offline Mode is enabled in Trust Center'
+          : 'Query GitHub Releases for newer desktop builds',
+        keywords: 'update upgrade version release github check offline',
+        badge: strictOfflineMode ? 'Offline' : undefined,
+        disabled: Boolean(strictOfflineMode),
+        accent: strictOfflineMode ? 'amber' : 'indigo',
         renderIcon: () => <RefreshCw className="w-4 h-4" aria-hidden="true" />,
         onSelect: () => {
+          if (strictOfflineMode) return;
           onClose();
           onCheckForUpdates();
         },
@@ -795,6 +785,40 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     if (clipboardEntries && clipboardEntries.length > 0) {
       for (const entry of clipboardEntries) {
+        const isImage =
+          entry.type === 'image' && isSafeAppIconUrl(entry.imageDataUrl);
+        if (isImage) {
+          const dims =
+            entry.imageWidth && entry.imageHeight
+              ? `${entry.imageWidth}×${entry.imageHeight}`
+              : '';
+          const title =
+            entry.text?.trim() || (dims ? `PNG Image (${dims})` : 'PNG Image');
+          items.push({
+            id: `clip-${entry.id}`,
+            section: 'clipboard',
+            title,
+            subtitle: `${
+              dims ? `${dims} PNG • ` : 'PNG Image • '
+            }${formatClipboardAgeLabel(entry.capturedAt)}`,
+            clipboardEntry: entry,
+            imagePreviewUrl: entry.imageDataUrl,
+            keywords: `clipboard image png screenshot copy paste ${
+              entry.pinned ? 'pinned ' : ''
+            }${dims} ${title}`,
+            badge: entry.pinned ? 'Pinned' : 'PNG',
+            shortcutHint: 'Enter Copy',
+            accent: entry.pinned ? 'amber' : 'cyan',
+            renderIcon: () => (
+              <Clipboard className="w-4 h-4" aria-hidden="true" />
+            ),
+            onSelect: () => {
+              onClose();
+              onCopyClipboardEntry?.(entry);
+            },
+          });
+          continue;
+        }
         const previewLine = entry.text.replace(/\s+/g, ' ').trim();
         const title =
           previewLine.length > 64 ? `${previewLine.slice(0, 64)}…` : previewLine;
@@ -849,6 +873,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onToggleDockLock,
     onExportBackup,
     onCheckForUpdates,
+    strictOfflineMode,
     onOpenOnboardingWizard,
     onClosePanel,
     clipboardEntries,
@@ -1000,8 +1025,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         e.preventDefault();
         onClose();
         onSaveClipboardEntryAsNote?.(activeItem.clipboardEntry);
+      } else if (
+        e.key === 'Delete' &&
+        activeItem?.clipboardEntry &&
+        onRemoveClipboardEntry &&
+        (!query || (inputRef.current?.selectionStart ?? 0) === query.length)
+      ) {
+        e.preventDefault();
+        onRemoveClipboardEntry(activeItem.clipboardEntry.id);
       } else if (e.key === 'Enter') {
-        if (activeItem) {
+        if (activeItem && !activeItem.disabled) {
           e.preventDefault();
           activeItem.onSelect();
         }
@@ -1010,7 +1043,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     [
       orderedItems.length,
       activeItem,
+      query,
       onClose,
+      onRemoveClipboardEntry,
       onSaveClipboardEntryAsNote,
       onTogglePinClipboardEntry,
     ]
@@ -1081,7 +1116,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 setActiveIndex(0);
                 inputRef.current?.focus();
               }}
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition shrink-0"
+              className="sf-coarse-target w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition shrink-0"
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -1091,7 +1126,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             data-testid="command-palette-close-btn"
             aria-label="Close Command Palette (Esc)"
             onClick={onClose}
-            className="min-h-[26px] px-2 py-0.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-[11px] font-mono text-slate-300 hover:text-white transition shrink-0"
+            className="sf-coarse-target min-h-[26px] px-2 py-0.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-slate-700 text-[11px] font-mono text-slate-300 hover:text-white transition shrink-0"
           >
             Esc
           </button>
@@ -1197,15 +1232,25 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               className="py-10 px-4 text-center space-y-2.5"
             >
               <div className="w-10 h-10 rounded-2xl bg-slate-800/80 border border-slate-700 mx-auto flex items-center justify-center text-indigo-400">
-                <Sparkles className="w-5 h-5" aria-hidden="true" />
+                {effectiveCategory === 'clipboard' ? (
+                  <Clipboard className="w-5 h-5" aria-hidden="true" />
+                ) : (
+                  <Sparkles className="w-5 h-5" aria-hidden="true" />
+                )}
               </div>
               <p className="text-xs font-semibold text-white">
-                No matching apps, flows, notes, or commands
+                {effectiveCategory === 'clipboard'
+                  ? 'Clipboard history is empty'
+                  : 'No matching apps, flows, notes, or commands'}
               </p>
               <p className="text-[11px] text-slate-400 max-w-xs mx-auto">
-                Try a different keyword or reset the active category filter.
+                {effectiveCategory === 'clipboard'
+                  ? query
+                    ? 'No clipboard items match your search.'
+                    : 'Copy text or PNG images while SideFlow is running to view, pin, and reuse them here.'
+                  : 'Try a different keyword or reset the active category filter.'}
               </p>
-              {(query || category !== 'all') && (
+              {(query || (category !== 'all' && effectiveCategory !== 'clipboard')) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1255,99 +1300,204 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     const accentStyle =
                       ACCENT_ICON_BADGE[item.accent || 'indigo'];
                     const clipboardShortcutHint = item.clipboardEntry
-                      ? `, ${modLabel}+P to pin, ${modLabel}+S to save as note`
+                      ? `, ${modLabel}+P to pin, ${modLabel}+S to save as note, Delete to remove`
                       : '';
                     const optionAriaLabel = `${item.title}${
                       item.badge ? `, ${item.badge}` : ''
                     } — ${item.subtitle}${
                       item.shortcutHint ? ` (${item.shortcutHint})` : ''
                     }${clipboardShortcutHint}`;
+                    const clipEntry = item.clipboardEntry;
+                    const hasSafeImgPreview =
+                      Boolean(item.imagePreviewUrl) &&
+                      isSafeAppIconUrl(item.imagePreviewUrl);
                     return (
                       <div
                         key={item.id}
-                        id={`cmd-option-${item.id}`}
-                        data-testid={`cmd-option-${item.id}`}
-                        role="option"
-                        aria-selected={isActive}
-                        aria-label={optionAriaLabel}
-                        tabIndex={-1}
-                        onMouseMove={(e) => {
-                          const prev = lastPointerPosRef.current;
-                          if (
-                            prev &&
-                            prev.x === e.clientX &&
-                            prev.y === e.clientY
-                          ) {
-                            return;
-                          }
-                          lastPointerPosRef.current = {
-                            x: e.clientX,
-                            y: e.clientY,
-                          };
-                          if (activeIndex !== flatIndex) {
-                            setActiveIndex(flatIndex);
-                          }
-                        }}
-                        onClick={() => item.onSelect()}
-                        className={`min-h-[44px] px-2.5 py-2 rounded-xl flex items-center justify-between gap-3 cursor-pointer transition border ${
-                          isActive
-                            ? 'bg-indigo-600/25 border-indigo-400/60 text-white shadow-sm'
-                            : 'bg-transparent border-transparent text-slate-200 hover:bg-slate-800/60'
-                        }`}
+                        className="flex items-center gap-1"
                       >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div
-                            aria-hidden="true"
-                            className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 overflow-hidden ${accentStyle}`}
-                          >
-                            {item.customIconUrl ? (
-                              <img
-                                src={item.customIconUrl}
-                                alt=""
-                                aria-hidden="true"
-                                className="w-5 h-5 object-contain"
-                              />
-                            ) : item.renderIcon ? (
-                              item.renderIcon()
-                            ) : (
-                              <DynamicIcon
-                                name={item.iconName || 'rocket'}
-                                className="w-4 h-4"
-                              />
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-xs font-semibold text-white truncate">
-                                {item.title}
-                              </span>
-                              {item.badge && (
-                                <span className="max-w-[110px] truncate px-1.5 py-0.5 rounded-md bg-slate-800/90 border border-slate-700/80 text-[11px] font-medium text-slate-300 shrink-0">
-                                  {item.badge}
-                                </span>
+                        <div
+                          id={`cmd-option-${item.id}`}
+                          data-testid={`cmd-option-${item.id}`}
+                          role="option"
+                          aria-selected={isActive}
+                          aria-disabled={item.disabled ? 'true' : undefined}
+                          aria-label={optionAriaLabel}
+                          tabIndex={-1}
+                          onMouseMove={(e) => {
+                            const prev = lastPointerPosRef.current;
+                            if (
+                              prev &&
+                              prev.x === e.clientX &&
+                              prev.y === e.clientY
+                            ) {
+                              return;
+                            }
+                            lastPointerPosRef.current = {
+                              x: e.clientX,
+                              y: e.clientY,
+                            };
+                            if (activeIndex !== flatIndex) {
+                              setActiveIndex(flatIndex);
+                            }
+                          }}
+                          onClick={() => {
+                            if (!item.disabled) {
+                              item.onSelect();
+                            }
+                          }}
+                          className={`flex-1 min-w-0 min-h-[44px] px-2.5 py-2 rounded-xl flex items-center justify-between gap-3 transition border ${
+                            item.disabled
+                              ? 'opacity-60 cursor-not-allowed border-transparent text-slate-400'
+                              : isActive
+                              ? 'cursor-pointer bg-indigo-600/25 border-indigo-400/60 text-white shadow-sm'
+                              : 'cursor-pointer bg-transparent border-transparent text-slate-200 hover:bg-slate-800/60'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div
+                              aria-hidden="true"
+                              className={`${
+                                hasSafeImgPreview ? 'w-11 h-8 rounded-lg' : 'w-8 h-8 rounded-xl'
+                              } border flex items-center justify-center shrink-0 overflow-hidden ${accentStyle}`}
+                            >
+                              {hasSafeImgPreview ? (
+                                <img
+                                  src={item.imagePreviewUrl}
+                                  alt=""
+                                  data-testid={`cmd-clipboard-img-${clipEntry?.id || item.id}`}
+                                  aria-hidden="true"
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : item.customIconUrl ? (
+                                <img
+                                  src={item.customIconUrl}
+                                  alt=""
+                                  aria-hidden="true"
+                                  className="w-5 h-5 object-contain"
+                                />
+                              ) : item.renderIcon ? (
+                                item.renderIcon()
+                              ) : (
+                                <DynamicIcon
+                                  name={item.iconName || 'rocket'}
+                                  className="w-4 h-4"
+                                />
                               )}
                             </div>
-                            <p className="text-[11px] text-slate-400 truncate">
-                              {item.subtitle}
-                            </p>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-semibold text-white truncate">
+                                  {item.title}
+                                </span>
+                                {item.badge && (
+                                  <span className="max-w-[110px] truncate px-1.5 py-0.5 rounded-md bg-slate-800/90 border border-slate-700/80 text-[11px] font-medium text-slate-300 shrink-0">
+                                    {item.badge}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-slate-400 truncate">
+                                {item.subtitle}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {item.shortcutHint && (
+                              <kbd className="max-w-[96px] truncate px-1.5 py-0.5 rounded-md bg-slate-950/90 border border-slate-700/80 font-mono text-[11px] text-slate-300">
+                                {item.shortcutHint}
+                              </kbd>
+                            )}
+                            {isActive && !item.disabled && (
+                              <span
+                                aria-hidden="true"
+                                className="w-6 h-6 rounded-lg bg-indigo-500/30 border border-indigo-400/50 text-indigo-200 flex items-center justify-center"
+                              >
+                                <CornerDownLeft className="w-3 h-3" />
+                              </span>
+                            )}
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {item.shortcutHint && (
-                            <kbd className="max-w-[96px] truncate px-1.5 py-0.5 rounded-md bg-slate-950/90 border border-slate-700/80 font-mono text-[11px] text-slate-300">
-                              {item.shortcutHint}
-                            </kbd>
-                          )}
-                          {isActive && (
-                            <span
-                              aria-hidden="true"
-                              className="w-6 h-6 rounded-lg bg-indigo-500/30 border border-indigo-400/50 text-indigo-200 flex items-center justify-center"
-                            >
-                              <CornerDownLeft className="w-3 h-3" />
-                            </span>
-                          )}
-                        </div>
+                        {clipEntry && (
+                          <div className="flex items-center gap-1 shrink-0">
+                            {onTogglePinClipboardEntry && (
+                              <button
+                                type="button"
+                                tabIndex={-1}
+                                data-testid={`cmd-row-pin-${clipEntry.id}`}
+                                aria-label={
+                                  clipEntry.pinned
+                                    ? `Unpin ${item.title}`
+                                    : `Pin ${item.title}`
+                                }
+                                title={
+                                  clipEntry.pinned
+                                    ? `Unpin (${modLabel}+P)`
+                                    : `Pin (${modLabel}+P)`
+                                }
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onTogglePinClipboardEntry(clipEntry.id);
+                                  inputRef.current?.focus();
+                                }}
+                                className={`sf-coarse-target w-7 h-7 min-w-[28px] min-h-[28px] rounded-lg border flex items-center justify-center transition ${
+                                  clipEntry.pinned
+                                    ? 'bg-amber-500/20 border-amber-500/40 text-amber-200'
+                                    : 'bg-slate-900/80 border-slate-700/80 text-slate-300 hover:text-amber-200 hover:border-amber-400/50'
+                                }`}
+                              >
+                                <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                            {onSaveClipboardEntryAsNote && (
+                              <button
+                                type="button"
+                                tabIndex={-1}
+                                data-testid={`cmd-row-save-note-${clipEntry.id}`}
+                                aria-label={`Save ${item.title} as Note`}
+                                title={`Save as Note (${modLabel}+S)`}
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onClose();
+                                  onSaveClipboardEntryAsNote(clipEntry);
+                                }}
+                                className="sf-coarse-target w-7 h-7 min-w-[28px] min-h-[28px] rounded-lg bg-slate-900/80 hover:bg-indigo-600/30 border border-slate-700/80 hover:border-indigo-500/40 text-indigo-200 flex items-center justify-center transition"
+                              >
+                                <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                            {onRemoveClipboardEntry && (
+                              <button
+                                type="button"
+                                tabIndex={-1}
+                                data-testid={`cmd-row-delete-${clipEntry.id}`}
+                                aria-label={`Delete ${item.title}`}
+                                title="Delete (Del)"
+                                onMouseDown={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onRemoveClipboardEntry(clipEntry.id);
+                                  inputRef.current?.focus();
+                                }}
+                                className="sf-coarse-target w-7 h-7 min-w-[28px] min-h-[28px] rounded-lg bg-slate-900/80 hover:bg-rose-950/60 border border-slate-700/80 hover:border-rose-500/40 text-slate-300 hover:text-rose-200 flex items-center justify-center transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1370,7 +1520,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     onTogglePinClipboardEntry(activeItem.clipboardEntry!.id);
                     inputRef.current?.focus();
                   }}
-                  className={`min-h-[24px] px-2 py-0.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition ${
+                  className={`sf-coarse-target min-h-[24px] px-2 py-0.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 transition ${
                     activeItem.clipboardEntry.pinned
                       ? 'bg-amber-500/20 border-amber-500/40 text-amber-200'
                       : 'bg-slate-900 border-slate-700 text-slate-200 hover:border-amber-400/50'
@@ -1391,7 +1541,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     onClose();
                     onSaveClipboardEntryAsNote(activeItem.clipboardEntry!);
                   }}
-                  className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-indigo-600/30 border border-slate-700 hover:border-indigo-500/40 text-[11px] font-medium text-indigo-200 inline-flex items-center gap-1 transition"
+                  className="sf-coarse-target min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-indigo-600/30 border border-slate-700 hover:border-indigo-500/40 text-[11px] font-medium text-indigo-200 inline-flex items-center gap-1 transition"
                 >
                   <FileText className="w-3 h-3" aria-hidden="true" />
                   <span>Save as Note</span>
@@ -1401,12 +1551,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 <button
                   type="button"
                   data-testid="cmd-clipboard-delete-btn"
-                  title="Remove snippet from clipboard history"
+                  title="Remove snippet from clipboard history (Del)"
                   onClick={() => {
                     onRemoveClipboardEntry(activeItem.clipboardEntry!.id);
                     inputRef.current?.focus();
                   }}
-                  className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-rose-950/60 border border-slate-700 hover:border-rose-500/40 text-[11px] font-medium text-slate-300 hover:text-rose-200 inline-flex items-center gap-1 transition"
+                  className="sf-coarse-target min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-900 hover:bg-rose-950/60 border border-slate-700 hover:border-rose-500/40 text-[11px] font-medium text-slate-300 hover:text-rose-200 inline-flex items-center gap-1 transition"
                 >
                   <Trash2 className="w-3 h-3" aria-hidden="true" />
                   <span>Delete</span>

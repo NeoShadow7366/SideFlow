@@ -6,10 +6,13 @@ import {
   preloadLocalSttEngine,
   setWhisperWorkerFactoryForTests,
   setWhisperWorkerIdleTimeoutForTests,
+  transcribeAudioChunkHybrid,
   transcribeViaWebGpuWorker,
   WHISPER_WORKER_IDLE_MS,
 } from '../utils/localSttEngine';
 import {
+  applyVocabularyBiasing,
+  buildWhisperInitialPrompt,
   disposeAllCachedPipelines,
   pipelineCache,
   storePipelineInCache,
@@ -229,5 +232,69 @@ describe('Phase 4 Offline STT Gate, ONNX Cache Proxy & 5-Min Idle Worker Reaper 
         )
       ).toBe(true);
     });
+  });
+
+  it('forwards promptContext and customDictionary vocabulary into whisperWorker and applies vocabulary biasing cleanly', async () => {
+    writeSharedStorage('sideflow_strict_offline', false);
+
+    let createdWorker: MockWhisperWorker | null = null;
+    setWhisperWorkerFactoryForTests(() => {
+      createdWorker = new MockWhisperWorker();
+      return createdWorker as unknown as Worker;
+    });
+
+    const audio = new Float32Array(2400);
+    audio.fill(0.25);
+
+    const res = await transcribeAudioChunkHybrid({
+      audio16k: audio,
+      lang: 'en-US',
+      engineMode: 'webgpu-whisper',
+      modelSize: 'moonshine-tiny',
+      promptContext: 'Recent note tail. Vocabulary: SideFlow, JiraADF.',
+      vocabulary: ['SideFlow', 'JiraADF', 'SideFlow'],
+    });
+
+    expect(res.success).toBe(true);
+    const transcribeMsg = createdWorker!.postedMessages.find(
+      (m) => m.type === 'transcribe'
+    );
+    expect(transcribeMsg).toMatchObject({
+      type: 'transcribe',
+      promptContext: 'Recent note tail. Vocabulary: SideFlow, JiraADF.',
+      vocabulary: ['SideFlow', 'JiraADF'],
+    });
+
+    // Verify Whisper initial prompt preserves Vocabulary: without tail truncation
+    // and breaks cleanly on whole-term boundaries within 140 chars
+    const builtPrompt = buildWhisperInitialPrompt(
+      'A'.repeat(250),
+      ['SideFlow', 'Kubernetify']
+    );
+    expect(builtPrompt).toContain('Vocabulary: SideFlow, Kubernetify.');
+
+    const longVocabPrompt = buildWhisperInitialPrompt('', [
+      'AlphaTermOne',
+      'BetaTermTwo',
+      'GammaTermThree',
+      'DeltaTermFour',
+      'EpsilonTermFive',
+      'ZetaTermSix',
+      'EtaTermSeven',
+      'ThetaTermEight',
+      'IotaTermNine',
+      'KappaTermTen',
+      'LambdaPartialCutCheck',
+    ]);
+    expect(longVocabPrompt).not.toContain('LambdaPartial');
+    expect(longVocabPrompt).toMatch(/^Vocabulary: .+\.$/);
+
+    // Verify applyVocabularyBiasing restores canonical casing & split CamelCase terms
+    expect(
+      applyVocabularyBiasing('Testing side flow and jiraadf integration.', [
+        'SideFlow',
+        'JiraADF',
+      ])
+    ).toBe('Testing SideFlow and JiraADF integration.');
   });
 });

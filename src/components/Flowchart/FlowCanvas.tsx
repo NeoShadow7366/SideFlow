@@ -1038,6 +1038,17 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
   const [openSubgraphNudgeId, setOpenSubgraphNudgeId] = useState<string | null>(
     null
   );
+  const [openSubgraphStyleId, setOpenSubgraphStyleId] = useState<string | null>(
+    null
+  );
+  const [isConfirmClearOpen, setIsConfirmClearOpen] = useState<boolean>(false);
+  const subgraphStyleAnchorRefs = useRef<Map<string, HTMLButtonElement>>(
+    new Map()
+  );
+  const cancelClearCanvasBtnRef = useRef<HTMLButtonElement | null>(null);
+  const liveDrawerKeepEditingBtnRef = useRef<HTMLButtonElement | null>(null);
+  const openedViaTypingRef = useRef<boolean>(false);
+  const activeDragPointerIdRef = useRef<number | null>(null);
 
   // Snap-to-grid, minimap & alignment guides state
   const [snapToGrid, setSnapToGrid] = useState<boolean>(true);
@@ -1223,15 +1234,21 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
   const currentEdgeCurve: FlowEdgeCurve = flowData.edgeCurve || 'bezier';
   const isSequenceDiagram = currentDiagramType === 'sequenceDiagram';
 
-  // Adaptive Screen-Presence Layout Tier based on panelWidthPercent
+  // Adaptive Screen-Presence Layout Tier based on measured pixel width (with % fallback in jsdom)
   const layoutMode: 'compact' | 'standard' | 'expanded' =
-    panelWidthPercent >= 65
-      ? 'expanded'
-      : panelWidthPercent >= 45
-        ? 'standard'
-        : 'compact';
+    containerWidthPx > 0
+      ? containerWidthPx >= 820
+        ? 'expanded'
+        : containerWidthPx >= 520
+          ? 'standard'
+          : 'compact'
+      : panelWidthPercent >= 65
+        ? 'expanded'
+        : panelWidthPercent >= 45
+          ? 'standard'
+          : 'compact';
   const isNarrowCompactToolbar =
-    containerWidthPx > 0 ? containerWidthPx <= 480 : panelWidthPercent < 30;
+    containerWidthPx > 0 ? containerWidthPx <= 600 : panelWidthPercent < 30;
   const shouldDockMermaidBottom =
     layoutMode !== 'expanded' ||
     (containerWidthPx > 0 &&
@@ -1273,6 +1290,21 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         const x1 = fromEntry.node.x + 72;
         const x2 = toEntry.node.x + 72;
         const y = 115 + idx * 46;
+        if (edge.from === edge.to) {
+          const loopW = 36;
+          const loopH = 22;
+          return {
+            edge,
+            idx,
+            x1,
+            y1: y - 6,
+            x2: x1,
+            y2: y + loopH - 6,
+            pathData: `M ${x1} ${y - 6} L ${x1 + loopW} ${y - 6} L ${x1 + loopW} ${y + loopH - 6} L ${x1} ${y + loopH - 6}`,
+            midX: x1 + loopW + 14,
+            midY: y + Math.round(loopH / 2) - 6,
+          };
+        }
         return {
           edge,
           idx,
@@ -1557,6 +1589,44 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  // Non-passive wheel listener for Ctrl/Meta + wheel zoom at cursor
+  useEffect(() => {
+    const el = canvasWrapperRef.current;
+    if (!el) return;
+    const handleNativeWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const delta = e.deltaY < 0 ? 0.12 : -0.12;
+      const currZoom = zoomRef.current;
+      const nextZoom = Math.min(
+        2.25,
+        Math.max(0.35, Math.round((currZoom + delta) * 100) / 100)
+      );
+      if (nextZoom === currZoom) return;
+      const rect = el.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+      const scaleRatio = nextZoom / currZoom;
+      setPanOffset((prev) => ({
+        x: Math.round(mouseX - (mouseX - prev.x) * scaleRatio),
+        y: Math.round(mouseY - (mouseY - prev.y) * scaleRatio),
+      }));
+      setZoomLevel(nextZoom);
+      setLiveStatusAnnouncement(`Zoom ${Math.round(nextZoom * 100)}%`);
+    };
+    el.addEventListener('wheel', handleNativeWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleNativeWheel);
+  }, []);
+
+  useEffect(() => {
+    if (!showLiveDrawerDirtyWarning) return;
+    const rafId = window.requestAnimationFrame(() => {
+      liveDrawerKeepEditingBtnRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [showLiveDrawerDirtyWarning]);
+
   const panCanvasBy = useCallback((dx: number, dy: number) => {
     const next = { x: panRef.current.x + dx, y: panRef.current.y + dy };
     panRef.current = next;
@@ -1620,7 +1690,12 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
 
   const createEdgeBetween = useCallback(
     (sourceId: string, targetId: string, explicitLabel?: string) => {
-      if (sourceId === targetId) return;
+      if (
+        sourceId === targetId &&
+        flowDataRef.current.diagramType !== 'sequenceDiagram'
+      ) {
+        return;
+      }
       commitFlowUpdate((prev) => {
         const isSeq = prev.diagramType === 'sequenceDiagram';
         const exists =
@@ -1800,6 +1875,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       });
 
       if (createdNodeId) {
+        openedViaTypingRef.current = false;
         setSelectedNodeId(createdNodeId);
         setEditingNodeId(createdNodeId);
         setEditingText(createdNodeText);
@@ -1808,19 +1884,19 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     [commitFlowUpdate, activeEdgeStyle, activeEdgeArrow]
   );
 
-  // Unified high-performance pointer move & up listeners (zero localStorage/IPC writes during drag)
+  // Unified high-performance pointer/mouse move & up listeners (zero localStorage/IPC writes during drag)
   useEffect(() => {
-    const handleMouseMove = (e: MouseEvent) => {
+    const applyDragMove = (clientX: number, clientY: number) => {
       if (draggingWaypointRef.current && canvasWrapperRef.current) {
         const { edgeIdx } = draggingWaypointRef.current;
         const rect =
           cachedWrapperRectRef.current ||
           canvasWrapperRef.current.getBoundingClientRect();
         const wx = Math.round(
-          (e.clientX - rect.left - panRef.current.x) / zoomRef.current
+          (clientX - rect.left - panRef.current.x) / zoomRef.current
         );
         const wy = Math.round(
-          (e.clientY - rect.top - panRef.current.y) / zoomRef.current
+          (clientY - rect.top - panRef.current.y) / zoomRef.current
         );
         const snappedX = snapToGridRef.current ? Math.round(wx / 8) * 8 : wx;
         const snappedY = snapToGridRef.current ? Math.round(wy / 8) * 8 : wy;
@@ -1844,11 +1920,11 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
 
       if (panningCanvasRef.current) {
         const pan = panningCanvasRef.current;
-        const dx = Math.round(e.clientX - pan.lastClientX);
-        const dy = Math.round(e.clientY - pan.lastClientY);
+        const dx = Math.round(clientX - pan.lastClientX);
+        const dy = Math.round(clientY - pan.lastClientY);
         if (dx === 0 && dy === 0) return;
-        pan.lastClientX = e.clientX;
-        pan.lastClientY = e.clientY;
+        pan.lastClientX = clientX;
+        pan.lastClientY = clientY;
         setPanOffset((prev) => ({ x: prev.x + dx, y: prev.y + dy }));
         return;
       }
@@ -1859,10 +1935,10 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           cachedWrapperRectRef.current ||
           canvasWrapperRef.current.getBoundingClientRect();
         const currX = Math.round(
-          (e.clientX - rect.left - panRef.current.x) / zoomRef.current
+          (clientX - rect.left - panRef.current.x) / zoomRef.current
         );
         const currY = Math.round(
-          (e.clientY - rect.top - panRef.current.y) / zoomRef.current
+          (clientY - rect.top - panRef.current.y) / zoomRef.current
         );
         const startX = marqueeBoxRef.current.startX;
         const startY = marqueeBoxRef.current.startY;
@@ -1895,10 +1971,10 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           cachedWrapperRectRef.current ||
           canvasWrapperRef.current.getBoundingClientRect();
         const currX = Math.round(
-          (e.clientX - rect.left - panRef.current.x) / zoomRef.current
+          (clientX - rect.left - panRef.current.x) / zoomRef.current
         );
         const currY = Math.round(
-          (e.clientY - rect.top - panRef.current.y) / zoomRef.current
+          (clientY - rect.top - panRef.current.y) / zoomRef.current
         );
         const currentNodes = flowDataRef.current.nodes;
         const hovered = currentNodes.find((n) => {
@@ -1928,10 +2004,10 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       if (draggingSubgraphRef.current) {
         const sgDrag = draggingSubgraphRef.current;
         const dx = Math.round(
-          (e.clientX - sgDrag.startClientX) / zoomRef.current
+          (clientX - sgDrag.startClientX) / zoomRef.current
         );
         const dy = Math.round(
-          (e.clientY - sgDrag.startClientY) / zoomRef.current
+          (clientY - sgDrag.startClientY) / zoomRef.current
         );
         if (dx === 0 && dy === 0) return;
 
@@ -1961,11 +2037,11 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         canvasWrapperRef.current.getBoundingClientRect();
 
       let nextX = Math.round(
-        (e.clientX - wrapperRect.left - panRef.current.x) / zoomRef.current -
+        (clientX - wrapperRect.left - panRef.current.x) / zoomRef.current -
           dragOffsetRef.current.x
       );
       let nextY = Math.round(
-        (e.clientY - wrapperRect.top - panRef.current.y) / zoomRef.current -
+        (clientY - wrapperRect.top - panRef.current.y) / zoomRef.current -
           dragOffsetRef.current.y
       );
 
@@ -2000,7 +2076,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       setDragNodePositions(nextMap);
     };
 
-    const handleMouseUp = () => {
+    const finishDrag = () => {
       if (marqueeBoxRef.current) {
         marqueeBoxRef.current = null;
         setMarqueeBox(null);
@@ -2011,7 +2087,11 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         const draft = draftConnectionRef.current;
         draftConnectionRef.current = null;
         setDraftConnection(null);
-        if (draft.hoverTargetId && draft.hoverTargetId !== draft.sourceId) {
+        if (
+          draft.hoverTargetId &&
+          (draft.hoverTargetId !== draft.sourceId ||
+            flowDataRef.current.diagramType === 'sequenceDiagram')
+        ) {
           createEdgeBetween(draft.sourceId, draft.hoverTargetId);
         } else {
           const dist = Math.hypot(
@@ -2064,6 +2144,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 };
               });
               if (spawnedId) {
+                openedViaTypingRef.current = false;
                 setSelectedNodeId(spawnedId);
                 setSelectedNodeIds([spawnedId]);
                 setEditingNodeId(spawnedId);
@@ -2133,14 +2214,36 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               (e) => e.from === movedId || e.to === movedId
             );
             if (!hasEdges && pos) {
-              const dropCenterX = pos.x + 72;
-              const dropCenterY = pos.y + 26;
               const nodeLookup = new Map(updatedNodes.map((n) => [n.id, n]));
-              const hitEdgeIdx = prev.edges.findIndex((edge) => {
+              const movedNode = nodeLookup.get(movedId);
+              const movedDim = movedNode
+                ? getNodeDimensions(movedNode)
+                : { width: 144, height: 52 };
+              const dropCenterX = pos.x + movedDim.width / 2;
+              const dropCenterY = pos.y + movedDim.height / 2;
+              const parallelOffsets = computeParallelEdgeOffsets(prev.edges);
+              const dir = prev.direction;
+              const globalCurve = prev.edgeCurve || 'bezier';
+              const hitEdgeIdx = prev.edges.findIndex((edge, idx) => {
                 const fn = nodeLookup.get(edge.from);
                 const tn = nodeLookup.get(edge.to);
                 if (!fn || !tn) return false;
-                const g = computeEdgeGeometry(fn, tn);
+                const fDim = getNodeDimensions(fn);
+                const tDim = getNodeDimensions(tn);
+                const activeCurve = edge.curve || globalCurve;
+                const g = computeEdgeGeometry(
+                  fn,
+                  tn,
+                  fDim.width,
+                  fDim.height,
+                  dir,
+                  activeCurve,
+                  tDim.width,
+                  tDim.height,
+                  parallelOffsets[idx] || 0,
+                  edge.waypoint,
+                  activeCurve === 'orthogonal' ? updatedNodes : undefined
+                );
                 return (
                   Math.hypot(dropCenterX - g.midX, dropCenterY - g.midY) <= 42
                 );
@@ -2166,6 +2269,40 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       cachedWrapperRectRef.current = null;
     };
 
+    const handlePointerMove = (e: PointerEvent) => {
+      if (
+        activeDragPointerIdRef.current === null ||
+        e.pointerId !== activeDragPointerIdRef.current
+      ) {
+        return;
+      }
+      applyDragMove(e.clientX, e.clientY);
+    };
+
+    const handlePointerUpOrCancel = (e: PointerEvent) => {
+      if (
+        activeDragPointerIdRef.current === null ||
+        e.pointerId !== activeDragPointerIdRef.current
+      ) {
+        return;
+      }
+      activeDragPointerIdRef.current = null;
+      finishDrag();
+    };
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (activeDragPointerIdRef.current !== null) return;
+      applyDragMove(e.clientX, e.clientY);
+    };
+
+    const handleMouseUp = () => {
+      if (activeDragPointerIdRef.current !== null) return;
+      finishDrag();
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUpOrCancel);
+    window.addEventListener('pointercancel', handlePointerUpOrCancel);
     window.addEventListener('mousemove', handleMouseMove);
     window.addEventListener('mouseup', handleMouseUp);
     return () => {
@@ -2173,6 +2310,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         window.cancelAnimationFrame(dragWaypointRafRef.current);
         dragWaypointRafRef.current = null;
       }
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUpOrCancel);
+      window.removeEventListener('pointercancel', handlePointerUpOrCancel);
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
@@ -2212,6 +2352,17 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     const idsToDelete = selectedNodeIdsRef.current;
     if (idsToDelete.length === 0) return;
     const deleteSet = new Set(idsToDelete);
+    const hiddenIds = new Set<string>();
+    for (const sg of flowDataRef.current.subgraphs || []) {
+      if (sg.collapsed) {
+        for (const id of sg.nodeIds) hiddenIds.add(id);
+      }
+    }
+    const remainingVisible = flowDataRef.current.nodes.filter(
+      (n) => !deleteSet.has(n.id) && !hiddenIds.has(n.id)
+    );
+    const nextFocusNode = remainingVisible[0] || null;
+
     commitFlowUpdate((prev) => {
       const updatedSubgraphs = (prev.subgraphs || [])
         .map((sg) => ({
@@ -2240,6 +2391,15 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       'check',
       'Removed selected nodes and their connectors'
     );
+    window.requestAnimationFrame(() => {
+      if (nextFocusNode) {
+        setSelectedNodeId(nextFocusNode.id);
+        setSelectedNodeIds([nextFocusNode.id]);
+        nodeElementRefs.current.get(nextFocusNode.id)?.focus();
+      } else {
+        canvasWrapperRef.current?.focus();
+      }
+    });
   }, [commitFlowUpdate, onNotify]);
 
   const handleAlignOrDistribute = useCallback(
@@ -2525,6 +2685,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     });
     setEditingEdgeIdx(null);
     if (createdId) {
+      openedViaTypingRef.current = false;
       setSelectedNodeId(createdId);
       setSelectedNodeIds([createdId]);
       setEditingNodeId(createdId);
@@ -2607,18 +2768,70 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       onNotify(
         'Binary Image Clipboard Unavailable',
         'zap',
-        'Use Download SVG to save diagram file',
+        'Use Download PNG or Download SVG to save diagram file',
         { variant: 'warning' }
       );
     } catch {
       onNotify(
         'Binary Image Clipboard Unavailable',
         'zap',
-        'Use Download SVG to save diagram file',
+        'Use Download PNG or Download SVG to save diagram file',
         { variant: 'warning' }
       );
     } finally {
       isCopyingPngRef.current = false;
+    }
+  };
+
+  const handleDownloadPNG = async () => {
+    try {
+      const { blob, dataUrl } = await renderFlowchartToPngData(flowData, 2);
+      const pngBlob = blob || (dataUrl ? pngDataUrlToBlob(dataUrl) : null);
+      if (pngBlob && typeof URL.createObjectURL === 'function') {
+        const url = URL.createObjectURL(pngBlob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'sideflow-flowchart.png';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        onNotify(
+          'Downloaded Flowchart PNG',
+          'download',
+          'Saved as sideflow-flowchart.png',
+          { variant: 'success' }
+        );
+        return;
+      }
+      if (dataUrl) {
+        const link = document.createElement('a');
+        link.href = dataUrl;
+        link.download = 'sideflow-flowchart.png';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        onNotify(
+          'Downloaded Flowchart PNG',
+          'download',
+          'Saved as sideflow-flowchart.png',
+          { variant: 'success' }
+        );
+        return;
+      }
+      onNotify(
+        'PNG Export Unavailable',
+        'zap',
+        'Use Download SVG to save diagram file',
+        { variant: 'warning' }
+      );
+    } catch {
+      onNotify(
+        'PNG Export Unavailable',
+        'zap',
+        'Use Download SVG to save diagram file',
+        { variant: 'warning' }
+      );
     }
   };
 
@@ -2628,18 +2841,24 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       if (document.body.hasAttribute('data-sideflow-modal-open')) {
         return;
       }
+      const sectionEl = sectionRef.current;
+      if (sectionEl?.closest('[hidden]')) {
+        return;
+      }
 
       if (e.key === 'Escape') {
         const wasShapePaletteOpen = isShapePaletteOpen;
         const prevCompartmentNodeId = compartmentNodeId;
         const prevEditingEdgeIdx = editingEdgeIdx;
         const wasHealthOpen = isHealthPopoverOpen;
+        const prevSubgraphStyleId = openSubgraphStyleId;
 
         const hasTransientOverlay =
           connectMode ||
           marqueeMode ||
           isShapePaletteOpen ||
           isHealthPopoverOpen ||
+          Boolean(openSubgraphStyleId) ||
           Boolean(editingNodeId) ||
           editingEdgeIdx !== null ||
           Boolean(editingSubgraphId) ||
@@ -2652,6 +2871,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         setMarqueeBox(null);
         setIsShapePaletteOpen(false);
         setIsHealthPopoverOpen(false);
+        setOpenSubgraphStyleId(null);
+        setOpenSubgraphNudgeId(null);
         setEditingNodeId(null);
         if (prevEditingEdgeIdx !== null) {
           edgeToolbarCancelOnCloseRef.current = true;
@@ -2667,6 +2888,10 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           );
         } else if (wasHealthOpen) {
           window.requestAnimationFrame(() => healthBtnRef.current?.focus());
+        } else if (prevSubgraphStyleId) {
+          window.requestAnimationFrame(() =>
+            subgraphStyleAnchorRefs.current.get(prevSubgraphStyleId)?.focus()
+          );
         } else if (prevCompartmentNodeId) {
           window.requestAnimationFrame(() => {
             document
@@ -2691,6 +2916,20 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         }
         return;
       }
+
+      const activeEl = document.activeElement as HTMLElement | null;
+      const isFocusInFlowchart = Boolean(
+        (sectionEl && activeEl && sectionEl.contains(activeEl)) ||
+          (activeEl && activeEl.closest('[data-sideflow-portal="true"]'))
+      );
+      const isFocusOutsideFlowchart = Boolean(
+        activeEl &&
+          activeEl !== document.body &&
+          activeEl !== document.documentElement &&
+          activeEl.id !== 'sideflow-main' &&
+          !isFocusInFlowchart
+      );
+      if (isFocusOutsideFlowchart) return;
 
       const target = e.target as HTMLElement | null;
       const isEditable =
@@ -2753,27 +2992,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         selectedNodeIdsRef.current.length > 1
       ) {
         e.preventDefault();
-        const delSet = new Set(selectedNodeIdsRef.current);
-        const hiddenIds = new Set<string>();
-        for (const sg of flowDataRef.current.subgraphs || []) {
-          if (sg.collapsed) {
-            for (const id of sg.nodeIds) hiddenIds.add(id);
-          }
-        }
-        const remainingVisible = flowDataRef.current.nodes.filter(
-          (n) => !delSet.has(n.id) && !hiddenIds.has(n.id)
-        );
-        const nextFocusNode = remainingVisible[0] || null;
         handleBatchDeleteSelected();
-        window.requestAnimationFrame(() => {
-          if (nextFocusNode) {
-            setSelectedNodeId(nextFocusNode.id);
-            setSelectedNodeIds([nextFocusNode.id]);
-            nodeElementRefs.current.get(nextFocusNode.id)?.focus();
-          } else {
-            canvasWrapperRef.current?.focus();
-          }
-        });
       }
     };
 
@@ -2896,6 +3115,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         return res.state;
       });
       if (createdId) {
+        openedViaTypingRef.current = false;
         setSelectedNodeId(createdId);
         setSelectedNodeIds([createdId]);
         setEditingNodeId(createdId);
@@ -2927,6 +3147,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       };
     });
     if (createdId) {
+      openedViaTypingRef.current = false;
       setSelectedNodeId(createdId);
       setSelectedNodeIds([createdId]);
       setEditingNodeId(createdId);
@@ -3181,6 +3402,27 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
   };
 
   const handleRemoveSubgraph = (subgraphId: string) => {
+    const prevSubgraphs = flowDataRef.current.subgraphs || [];
+    const removedIdx = prevSubgraphs.findIndex((s) => s.id === subgraphId);
+    const removedSg = removedIdx >= 0 ? prevSubgraphs[removedIdx] : undefined;
+    const remainingSubgraphs = prevSubgraphs.filter((s) => s.id !== subgraphId);
+    const nextSubgraph =
+      remainingSubgraphs.length > 0
+        ? remainingSubgraphs[
+            Math.min(Math.max(0, removedIdx), remainingSubgraphs.length - 1)
+          ]
+        : null;
+    const fallbackNodeId = removedSg?.nodeIds.find((id) =>
+      flowDataRef.current.nodes.some((n) => n.id === id)
+    );
+
+    if (openSubgraphStyleId === subgraphId) {
+      setOpenSubgraphStyleId(null);
+    }
+    if (openSubgraphNudgeId === subgraphId) {
+      setOpenSubgraphNudgeId(null);
+    }
+
     commitFlowUpdate((prev) => {
       const remaining = (prev.subgraphs || []).filter(
         (s) => s.id !== subgraphId
@@ -3193,6 +3435,21 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         delete nextState.subgraphs;
       }
       return nextState;
+    });
+
+    window.requestAnimationFrame(() => {
+      const nextSgEl = nextSubgraph
+        ? document.querySelector<HTMLElement>(
+            `[data-testid="subgraph-title-${nextSubgraph.id}"]`
+          )
+        : null;
+      if (nextSgEl) {
+        nextSgEl.focus();
+      } else if (fallbackNodeId) {
+        nodeElementRefs.current.get(fallbackNodeId)?.focus();
+      } else {
+        canvasWrapperRef.current?.focus();
+      }
     });
   };
 
@@ -3325,6 +3582,24 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
 
   const handleDeleteNode = (nodeId: string) => {
     const deletedNode = flowDataRef.current.nodes.find((n) => n.id === nodeId);
+    const hiddenIds = new Set<string>();
+    for (const sg of flowDataRef.current.subgraphs || []) {
+      if (sg.collapsed) {
+        for (const id of sg.nodeIds) hiddenIds.add(id);
+      }
+    }
+    const visibleBefore = flowDataRef.current.nodes.filter(
+      (n) => !hiddenIds.has(n.id)
+    );
+    const currIdx = visibleBefore.findIndex((n) => n.id === nodeId);
+    const remainingVisible = visibleBefore.filter((n) => n.id !== nodeId);
+    const nextTarget =
+      remainingVisible.length > 0
+        ? remainingVisible[
+            Math.min(Math.max(0, currIdx), remainingVisible.length - 1)
+          ]
+        : null;
+
     commitFlowUpdate((prev) => {
       const updatedSubgraphs = (prev.subgraphs || [])
         .map((sg) => ({
@@ -3359,6 +3634,16 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       setSelectedNodeId(null);
     }
     setSelectedNodeIds((prev) => prev.filter((id) => id !== nodeId));
+
+    window.requestAnimationFrame(() => {
+      if (nextTarget) {
+        setSelectedNodeId(nextTarget.id);
+        setSelectedNodeIds([nextTarget.id]);
+        nodeElementRefs.current.get(nextTarget.id)?.focus();
+      } else {
+        canvasWrapperRef.current?.focus();
+      }
+    });
   };
 
   const handleSetNodeStereotype = (nodeId: string, rawStereotype: string) => {
@@ -3432,6 +3717,18 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
   };
 
   const handleDeleteEdge = (index: number) => {
+    const prevEdges = flowDataRef.current.edges;
+    const remainingEdgesCount = prevEdges.length - 1;
+    const hiddenIds = new Set<string>();
+    for (const sg of flowDataRef.current.subgraphs || []) {
+      if (sg.collapsed) {
+        for (const id of sg.nodeIds) hiddenIds.add(id);
+      }
+    }
+    const firstVisibleNode = flowDataRef.current.nodes.find(
+      (n) => !hiddenIds.has(n.id)
+    );
+
     commitFlowUpdate((prev) => ({
       ...prev,
       edges: prev.edges.filter((_, idx) => idx !== index),
@@ -3439,6 +3736,24 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     if (editingEdgeIdx === index) {
       setEditingEdgeIdx(null);
     }
+
+    window.requestAnimationFrame(() => {
+      if (remainingEdgesCount > 0) {
+        const targetEdgeIdx = Math.min(index, remainingEdgesCount - 1);
+        const pill = document.querySelector<HTMLElement>(
+          `[data-testid="edge-label-pill-${targetEdgeIdx}"]`
+        );
+        if (pill) {
+          pill.focus();
+          return;
+        }
+      }
+      if (firstVisibleNode) {
+        nodeElementRefs.current.get(firstVisibleNode.id)?.focus();
+      } else {
+        canvasWrapperRef.current?.focus();
+      }
+    });
   };
 
   const handleReverseEdge = (index: number) => {
@@ -3581,8 +3896,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     }
   };
 
-  const handlePortMouseDown = (
-    e: React.MouseEvent<HTMLButtonElement>,
+  const startPortDrag = (
+    e: { stopPropagation: () => void },
     node: FlowNode,
     port: FlowPortDirection
   ) => {
@@ -3616,8 +3931,13 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
     });
   };
 
-  const handleNodeMouseDown = (
-    e: React.MouseEvent<HTMLDivElement>,
+  const handleNodePointerOrMouseDown = (
+    e: {
+      clientX: number;
+      clientY: number;
+      shiftKey: boolean;
+      stopPropagation: () => void;
+    },
     node: FlowNode
   ) => {
     if (editingNodeId === node.id) return;
@@ -3627,7 +3947,10 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       setSelectedNodeId(node.id);
       if (!connectSourceNodeId) {
         setConnectSourceNodeId(node.id);
-      } else if (connectSourceNodeId !== node.id) {
+      } else if (
+        connectSourceNodeId !== node.id ||
+        flowDataRef.current.diagramType === 'sequenceDiagram'
+      ) {
         createEdgeBetween(connectSourceNodeId, node.id);
       }
       return;
@@ -3795,6 +4118,28 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       return;
     }
 
+    // Tab from an already-selected node enters selected-node-toolbar in logical order
+    if (
+      e.key === 'Tab' &&
+      !e.shiftKey &&
+      selectedNodeId === node.id &&
+      selectedNodeIdsRef.current.length <= 1 &&
+      !connectMode &&
+      compartmentNodeId !== node.id
+    ) {
+      const toolbarEl = document.querySelector<HTMLElement>(
+        `[data-testid="selected-node-toolbar-${node.id}"]`
+      );
+      const firstBtn = toolbarEl?.querySelector<HTMLElement>(
+        'button:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (firstBtn) {
+        e.preventDefault();
+        firstBtn.focus();
+        return;
+      }
+    }
+
     const step = e.shiftKey ? 20 : 10;
     if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
       e.preventDefault();
@@ -3852,32 +4197,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
 
     if (e.key === 'Delete' || e.key === 'Backspace') {
       e.preventDefault();
-      const hiddenIds = new Set<string>();
-      for (const sg of flowDataRef.current.subgraphs || []) {
-        if (sg.collapsed) {
-          for (const id of sg.nodeIds) hiddenIds.add(id);
-        }
-      }
-      const visibleBefore = flowDataRef.current.nodes.filter(
-        (n) => !hiddenIds.has(n.id)
-      );
-      const currIdx = visibleBefore.findIndex((n) => n.id === node.id);
-      const remaining = visibleBefore.filter((n) => n.id !== node.id);
-      const nextTarget =
-        remaining.length > 0
-          ? remaining[Math.min(Math.max(0, currIdx), remaining.length - 1)]
-          : null;
-
       handleDeleteNode(node.id);
-      window.requestAnimationFrame(() => {
-        if (nextTarget) {
-          setSelectedNodeId(nextTarget.id);
-          setSelectedNodeIds([nextTarget.id]);
-          nodeElementRefs.current.get(nextTarget.id)?.focus();
-        } else {
-          canvasWrapperRef.current?.focus();
-        }
-      });
       return;
     }
 
@@ -3890,12 +4210,14 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
       !connectMode
     ) {
       e.preventDefault();
+      openedViaTypingRef.current = true;
       setEditingNodeId(node.id);
       setEditingText(e.key);
     }
   };
 
   const startEditingNode = (node: FlowNode) => {
+    openedViaTypingRef.current = false;
     setSelectedNodeId(node.id);
     setEditingNodeId(node.id);
     setEditingText(node.text);
@@ -4047,31 +4369,12 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
 
   const handleCanvasWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      const delta = e.deltaY < 0 ? 0.12 : -0.12;
-      const nextZoom = Math.min(
-        2.25,
-        Math.max(0.35, Math.round((zoomLevel + delta) * 100) / 100)
-      );
-      if (nextZoom === zoomLevel) return;
-      const rect = canvasWrapperRef.current?.getBoundingClientRect();
-      if (rect) {
-        const mouseX = e.clientX - rect.left;
-        const mouseY = e.clientY - rect.top;
-        const scaleRatio = nextZoom / zoomLevel;
-        setPanOffset((prev) => ({
-          x: Math.round(mouseX - (mouseX - prev.x) * scaleRatio),
-          y: Math.round(mouseY - (mouseY - prev.y) * scaleRatio),
-        }));
-      }
-      setZoomLevel(nextZoom);
-      setLiveStatusAnnouncement(`Zoom ${Math.round(nextZoom * 100)}%`);
-    } else {
-      setPanOffset((prev) => ({
-        x: Math.round(prev.x - e.deltaX),
-        y: Math.round(prev.y - e.deltaY),
-      }));
+      return;
     }
+    setPanOffset((prev) => ({
+      x: Math.round(prev.x - e.deltaX),
+      y: Math.round(prev.y - e.deltaY),
+    }));
   };
 
   const sourceNode = connectSourceNodeId
@@ -4400,7 +4703,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               aria-controls="flow-primitives-bar"
               onClick={() => setIsCompactToolsExpanded((prev) => !prev)}
               title="Show or hide secondary shapes, templates, routing, and direction controls"
-              className={`min-h-[28px] px-2 py-1 rounded-lg border text-xs flex items-center gap-1 transition ${
+              className={`sf-coarse-target min-h-[28px] px-2 py-1 rounded-lg border text-xs flex items-center gap-1 transition ${
                 isCompactToolsExpanded
                   ? 'bg-indigo-600/30 border-indigo-400/70 text-indigo-100'
                   : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
@@ -4419,7 +4722,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             disabled={!canUndo}
             aria-label="Undo Flowchart Edit"
             title="Undo Flowchart Edit (Ctrl+Z)"
-            className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-300 text-xs"
+            className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-300 text-xs"
           >
             <Undo2 className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
@@ -4429,7 +4732,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             disabled={!canRedo}
             aria-label="Redo Flowchart Edit"
             title="Redo Flowchart Edit (Ctrl+Y)"
-            className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-300 text-xs"
+            className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-300 text-xs"
           >
             <Redo2 className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
@@ -4440,7 +4743,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             aria-pressed={marqueeMode}
             onClick={() => setMarqueeMode((prev) => !prev)}
             title="Marquee Box Multi-Select (or Shift+Drag on canvas)"
-            className={`w-7 h-7 flex items-center justify-center rounded-lg text-xs transition ${
+            className={`sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg text-xs transition ${
               marqueeMode
                 ? 'bg-cyan-500/30 border border-cyan-400/60 text-cyan-200'
                 : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
@@ -4454,7 +4757,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             aria-label="Toggle Live Mermaid Editor"
             aria-pressed={isLiveCodeOpen}
             title="Toggle Live Mermaid Code Drawer"
-            className={`w-7 h-7 flex items-center justify-center rounded-lg text-xs transition ${
+            className={`sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg text-xs transition ${
               isLiveCodeOpen
                 ? 'bg-indigo-600 text-white'
                 : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
@@ -4467,7 +4770,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             onClick={handleAutoAlign}
             aria-label="Auto-Align Nodes"
             title="Auto-Layout Nodes (Hierarchical DAG)"
-            className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs"
+            className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs"
           >
             <LayoutGrid className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
@@ -4476,23 +4779,30 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             onClick={handleResetDemo}
             aria-label="Reset Demo Flowchart"
             title="Reset Demo Flowchart"
-            className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs"
+            className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs"
           >
             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
           <button
             type="button"
-            onClick={handleClearCanvas}
+            data-testid="clear-canvas-btn"
+            onClick={() => {
+              if (flowDataRef.current.nodes.length > 0) {
+                setIsConfirmClearOpen(true);
+              } else {
+                handleClearCanvas();
+              }
+            }}
             aria-label="Clear Canvas"
             title="Clear Canvas"
-            className="w-7 h-7 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-rose-950 hover:text-rose-300 text-slate-300 text-xs"
+            className="sf-coarse-target w-7 h-7 flex items-center justify-center rounded-lg bg-slate-800 hover:bg-rose-950 hover:text-rose-300 text-slate-300 text-xs"
           >
             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
           <button
             type="button"
             onClick={() => setIsLucidModalOpen(true)}
-            className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-xs font-medium flex items-center gap-1.5 transition"
+            className="sf-coarse-target px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-300 text-xs font-medium flex items-center gap-1.5 transition"
           >
             <Share2 className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Lucidchart Sync</span>
@@ -4606,13 +4916,14 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           isNarrowCompactToolbar && !isCompactToolsExpanded ? 'hidden' : 'flex'
         } flex-wrap items-center justify-between gap-2 text-[11px]`}
       >
-        {/* Additional Mermaid Node Shapes + Subgraph Group (De-duplicated when Studio Sidebar is open) */}
+        {/* Additional Mermaid Node Shapes + Subgraph Group (De-duplicated: Shapes popover is single source in compact/standard) */}
         <div
           role="group"
           aria-label="Additional Mermaid Shapes"
           className="flex items-center gap-1 flex-wrap"
         >
-          {!(layoutMode === 'expanded' && isStudioSidebarOpen) &&
+          {layoutMode === 'expanded' &&
+            !isStudioSidebarOpen &&
             EXTRA_SHAPE_BUTTONS.map(
               ({ type, label, title, colorClass, Icon }) => (
                 <button
@@ -4620,7 +4931,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   type="button"
                   onClick={() => handleAddNode(type)}
                   title={title}
-                  className={`min-h-[24px] px-2 py-0.5 rounded-md bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 ${colorClass} flex items-center gap-1 transition`}
+                  className={`sf-coarse-target min-h-[24px] px-2 py-0.5 rounded-md bg-slate-800/90 hover:bg-slate-700 border border-slate-700/80 ${colorClass} flex items-center gap-1 transition`}
                 >
                   <Icon className="w-3 h-3" aria-hidden="true" />
                   <span>{label}</span>
@@ -5024,7 +5335,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             aria-label="Copy PNG — Copy Flowchart as PNG"
             onClick={handleCopyPNG}
             title="Copy 2x High-DPI PNG to Clipboard"
-            className="min-h-[24px] flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/40 text-emerald-200 hover:text-white transition"
+            className="sf-coarse-target min-h-[24px] flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-400/40 text-emerald-200 hover:text-white transition"
           >
             <ImageIcon className="w-3 h-3" aria-hidden="true" />
             <span>Copy PNG</span>
@@ -5032,8 +5343,19 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
 
           <button
             type="button"
+            data-testid="download-png-btn"
+            aria-label="Download PNG — Download Flowchart as PNG"
+            onClick={handleDownloadPNG}
+            title="Download 2x High-DPI PNG Image"
+            className="sf-coarse-target min-h-[24px] px-1.5 rounded underline hover:text-white"
+          >
+            Download PNG
+          </button>
+
+          <button
+            type="button"
             onClick={handleExportSVG}
-            className="min-h-[24px] px-1.5 rounded underline hover:text-white"
+            className="sf-coarse-target min-h-[24px] px-1.5 rounded underline hover:text-white"
           >
             Download SVG
           </button>
@@ -5342,7 +5664,50 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               handleDropShapeOnCanvas(rawShape, e.clientX, e.clientY);
             }
           }}
+          onPointerDown={(e) => {
+            if (e.button !== undefined && e.button !== 0) return;
+            if (e.target !== e.currentTarget) return;
+            activeDragPointerIdRef.current = e.pointerId ?? 1;
+            try {
+              (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+            } catch {
+              // ignore synthetic PointerEvent in jsdom
+            }
+            setEditingEdgeIdx(null);
+            setCompartmentNodeId(null);
+            if (connectMode) {
+              setConnectMode(false);
+              setConnectSourceNodeId(null);
+              return;
+            }
+            if (e.shiftKey || marqueeMode) {
+              const rect = canvasWrapperRef.current?.getBoundingClientRect();
+              if (rect) {
+                cachedWrapperRectRef.current = rect;
+                const startX = Math.round(
+                  (e.clientX - rect.left - panOffset.x) / zoomLevel
+                );
+                const startY = Math.round(
+                  (e.clientY - rect.top - panOffset.y) / zoomLevel
+                );
+                setMarqueeBox({
+                  startX,
+                  startY,
+                  currX: startX,
+                  currY: startY,
+                });
+              }
+            } else {
+              setSelectedNodeId(null);
+              setSelectedNodeIds([]);
+              panningCanvasRef.current = {
+                lastClientX: e.clientX,
+                lastClientY: e.clientY,
+              };
+            }
+          }}
           onMouseDown={(e) => {
+            if (activeDragPointerIdRef.current !== null) return;
             if (e.target === e.currentTarget) {
               setEditingEdgeIdx(null);
               setCompartmentNodeId(null);
@@ -5379,6 +5744,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             }
           }}
           style={{
+            touchAction: 'none',
             backgroundPosition: `${panOffset.x}px ${panOffset.y}px`,
             backgroundSize: `${Math.round(24 * zoomLevel)}px ${Math.round(24 * zoomLevel)}px`,
           }}
@@ -5571,58 +5937,63 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           {/* Floating Bottom-Right Viewport HUD (Pan / Zoom / Fit / Snap-to-Grid / Minimap) */}
           <div
             data-testid="flow-canvas-hud"
+            onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
-            className="absolute bottom-3 right-3 z-30 flex items-center gap-1 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-xl p-1 shadow-xl"
+            className="absolute bottom-3 right-3 z-30 max-w-[calc(100%-1.5rem)] flex-wrap flex items-center gap-1 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-xl p-1 shadow-xl"
           >
-            <div
-              role="group"
-              aria-label="Canvas Pan Controls"
-              className="flex items-center gap-0.5"
-            >
-              <button
-                type="button"
-                data-testid="pan-left-btn"
-                onClick={() => panCanvasBy(40, 0)}
-                aria-label="Pan Canvas Left"
-                title="Pan Left (Ctrl+ArrowLeft)"
-                className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
-              >
-                <ArrowLeft className="w-3 h-3" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                data-testid="pan-up-btn"
-                onClick={() => panCanvasBy(0, 40)}
-                aria-label="Pan Canvas Up"
-                title="Pan Up (Ctrl+ArrowUp)"
-                className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
-              >
-                <ArrowUp className="w-3 h-3" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                data-testid="pan-down-btn"
-                onClick={() => panCanvasBy(0, -40)}
-                aria-label="Pan Canvas Down"
-                title="Pan Down (Ctrl+ArrowDown)"
-                className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
-              >
-                <ArrowDown className="w-3 h-3" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                data-testid="pan-right-btn"
-                onClick={() => panCanvasBy(-40, 0)}
-                aria-label="Pan Canvas Right"
-                title="Pan Right (Ctrl+ArrowRight)"
-                className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
-              >
-                <ArrowRight className="w-3 h-3" aria-hidden="true" />
-              </button>
-            </div>
+            {!(containerWidthPx > 0 && containerWidthPx < 360) && (
+              <>
+                <div
+                  role="group"
+                  aria-label="Canvas Pan Controls"
+                  className="flex items-center gap-0.5"
+                >
+                  <button
+                    type="button"
+                    data-testid="pan-left-btn"
+                    onClick={() => panCanvasBy(40, 0)}
+                    aria-label="Pan Canvas Left"
+                    title="Pan Left (Ctrl+ArrowLeft)"
+                    className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
+                  >
+                    <ArrowLeft className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="pan-up-btn"
+                    onClick={() => panCanvasBy(0, 40)}
+                    aria-label="Pan Canvas Up"
+                    title="Pan Up (Ctrl+ArrowUp)"
+                    className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
+                  >
+                    <ArrowUp className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="pan-down-btn"
+                    onClick={() => panCanvasBy(0, -40)}
+                    aria-label="Pan Canvas Down"
+                    title="Pan Down (Ctrl+ArrowDown)"
+                    className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
+                  >
+                    <ArrowDown className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="pan-right-btn"
+                    onClick={() => panCanvasBy(-40, 0)}
+                    aria-label="Pan Canvas Right"
+                    title="Pan Right (Ctrl+ArrowRight)"
+                    className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
+                  >
+                    <ArrowRight className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                </div>
 
-            <div className="h-3.5 w-px bg-slate-700/80 mx-0.5" />
+                <div className="h-3.5 w-px bg-slate-700/80 mx-0.5" />
+              </>
+            )}
 
             <div
               role="group"
@@ -5634,7 +6005,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 onClick={handleZoomOut}
                 aria-label="Zoom Out Flowchart"
                 title="Zoom Out"
-                className="w-6 h-6 flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
+                className="sf-coarse-target w-6 h-6 flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
               >
                 <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
@@ -5643,7 +6014,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 onClick={handleResetZoom}
                 aria-label="Reset Flowchart Zoom"
                 title="Reset Zoom & Pan (100%)"
-                className="min-h-[24px] px-1.5 rounded-lg font-mono text-[11px] text-indigo-300 hover:text-white hover:bg-slate-800 transition"
+                className="sf-coarse-target min-h-[24px] px-1.5 rounded-lg font-mono text-[11px] text-indigo-300 hover:text-white hover:bg-slate-800 transition"
               >
                 {Math.round(zoomLevel * 100)}%
               </button>
@@ -5652,7 +6023,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 onClick={handleZoomIn}
                 aria-label="Zoom In Flowchart"
                 title="Zoom In"
-                className="w-6 h-6 flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
+                className="sf-coarse-target w-6 h-6 flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
               >
                 <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
@@ -5666,7 +6037,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               onClick={handleFitView}
               aria-label="Fit Flowchart to View"
               title="Center & Fit Diagram in Viewport"
-              className="w-6 h-6 flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
+              className="sf-coarse-target w-6 h-6 flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
             >
               <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -5678,7 +6049,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               aria-pressed={snapToGrid}
               onClick={() => setSnapToGrid((prev) => !prev)}
               title="Toggle 8px Grid & Center Alignment Snap Guides"
-              className={`w-6 h-6 flex items-center justify-center rounded-lg transition ${
+              className={`sf-coarse-target w-6 h-6 flex items-center justify-center rounded-lg transition ${
                 snapToGrid
                   ? 'bg-indigo-600/30 border border-indigo-500/50 text-indigo-300'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
@@ -5700,7 +6071,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   ? 'Minimap auto-hidden below 190px canvas height'
                   : 'Toggle Interactive Flowchart Minimap Radar'
               }
-              className={`w-6 h-6 flex items-center justify-center rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`sf-coarse-target w-6 h-6 flex items-center justify-center rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed ${
                 !isMinimapAutoHidden && showMinimap
                   ? 'bg-indigo-600/30 border border-indigo-500/50 text-indigo-300'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
@@ -6001,7 +6372,40 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                   className={`absolute rounded-2xl border border-dashed pointer-events-none ${sgBorderMap[sgColor]}`}
                 >
                   <div
+                    onPointerDown={(e) => {
+                      if (e.button !== undefined && e.button !== 0) return;
+                      e.stopPropagation();
+                      const sg = (flowData.subgraphs || []).find(
+                        (s) => s.id === bounds.id
+                      );
+                      if (!sg) return;
+                      activeDragPointerIdRef.current = e.pointerId ?? 1;
+                      try {
+                        (e.currentTarget as HTMLElement).setPointerCapture?.(
+                          e.pointerId
+                        );
+                      } catch {
+                        // ignore synthetic PointerEvent in jsdom
+                      }
+                      const initialPositions: Record<
+                        string,
+                        { x: number; y: number }
+                      > = {};
+                      const memberSet = new Set(sg.nodeIds);
+                      for (const n of flowData.nodes) {
+                        if (memberSet.has(n.id)) {
+                          initialPositions[n.id] = { x: n.x, y: n.y };
+                        }
+                      }
+                      draggingSubgraphRef.current = {
+                        id: bounds.id,
+                        startClientX: e.clientX,
+                        startClientY: e.clientY,
+                        initialPositions,
+                      };
+                    }}
                     onMouseDown={(e) => {
+                      if (activeDragPointerIdRef.current !== null) return;
                       e.stopPropagation();
                       const sg = (flowData.subgraphs || []).find(
                         (s) => s.id === bounds.id
@@ -6024,7 +6428,8 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         initialPositions,
                       };
                     }}
-                    className="pointer-events-auto cursor-move px-3 py-1 rounded-t-2xl bg-slate-900/80 border-b border-slate-800/80 flex items-center justify-between gap-2 group"
+                    style={{ touchAction: 'none' }}
+                    className="pointer-events-auto cursor-move px-2.5 py-1 rounded-t-2xl bg-slate-900/80 border-b border-slate-800/80 flex items-center justify-between gap-1.5 min-w-0 group"
                   >
                     {editingSubgraphId === bounds.id ? (
                       <input
@@ -6058,13 +6463,14 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                           }
                         }}
                         autoFocus
-                        className="bg-slate-950 text-indigo-200 text-[11px] px-1.5 py-0.5 rounded border border-indigo-400 focus:outline-none"
+                        className="min-w-0 flex-1 bg-slate-950 text-indigo-200 text-[11px] px-1.5 py-0.5 rounded border border-indigo-400 focus:outline-none"
                       />
                     ) : (
                       <button
                         type="button"
                         data-testid={`subgraph-title-${bounds.id}`}
                         aria-label={`Subgraph ${bounds.title} (press F2 to rename, Arrow keys to move)`}
+                        onPointerDown={(e) => e.stopPropagation()}
                         onDoubleClick={(e) => {
                           e.stopPropagation();
                           setEditingSubgraphId(bounds.id);
@@ -6105,146 +6511,244 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                           }
                         }}
                         title="Double-click or press F2 to rename • Arrow keys (Shift+Arrow = 24px) or Drag header to move"
-                        className="min-h-[24px] px-1 rounded text-left text-[11px] font-semibold uppercase tracking-wider text-indigo-300/90 hover:text-indigo-200 truncate"
+                        className="min-w-0 flex-1 min-h-[24px] px-1 rounded text-left text-[11px] font-semibold uppercase tracking-wider text-indigo-300/90 hover:text-indigo-200 truncate"
                       >
                         {bounds.title}
                       </button>
                     )}
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        data-testid={`subgraph-nudge-toggle-${bounds.id}`}
-                        aria-label={`Nudge position of subgraph ${bounds.title}`}
-                        aria-expanded={openSubgraphNudgeId === bounds.id}
-                        title="Move subgraph position by 8px steps"
-                        onMouseDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setOpenSubgraphNudgeId((prev) =>
-                            prev === bounds.id ? null : bounds.id
-                          );
-                        }}
-                        className={`w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded transition ${
-                          openSubgraphNudgeId === bounds.id
-                            ? 'bg-indigo-600/40 text-indigo-100'
-                            : 'hover:bg-slate-800 text-slate-300 hover:text-white'
-                        }`}
-                      >
-                        <Move className="w-3 h-3" aria-hidden="true" />
-                      </button>
-                      {openSubgraphNudgeId === bounds.id && (
-                        <div
-                          role="group"
-                          aria-label={`Move subgraph ${bounds.title}`}
-                          className="flex items-center gap-0.5 bg-slate-950/90 border border-slate-700 rounded-lg p-0.5"
-                        >
-                          <button
-                            type="button"
-                            data-testid={`subgraph-nudge-left-${bounds.id}`}
-                            aria-label={`Move subgraph ${bounds.title} left`}
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              nudgeSubgraphBy(bounds.id, -8, 0);
-                            }}
-                            className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-200"
-                          >
-                            <ArrowLeft className="w-3 h-3" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`subgraph-nudge-up-${bounds.id}`}
-                            aria-label={`Move subgraph ${bounds.title} up`}
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              nudgeSubgraphBy(bounds.id, 0, -8);
-                            }}
-                            className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-200"
-                          >
-                            <ArrowUp className="w-3 h-3" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`subgraph-nudge-down-${bounds.id}`}
-                            aria-label={`Move subgraph ${bounds.title} down`}
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              nudgeSubgraphBy(bounds.id, 0, 8);
-                            }}
-                            className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-200"
-                          >
-                            <ArrowDown className="w-3 h-3" aria-hidden="true" />
-                          </button>
-                          <button
-                            type="button"
-                            data-testid={`subgraph-nudge-right-${bounds.id}`}
-                            aria-label={`Move subgraph ${bounds.title} right`}
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              nudgeSubgraphBy(bounds.id, 8, 0);
-                            }}
-                            className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-200"
-                          >
-                            <ArrowRight
-                              className="w-3 h-3"
-                              aria-hidden="true"
-                            />
-                          </button>
-                        </div>
-                      )}
-                      <div
-                        role="group"
-                        aria-label={`Color theme for subgraph ${bounds.title}`}
-                        className="flex items-center gap-1.5 mr-0.5"
-                      >
-                        {(
-                          ['indigo', 'cyan', 'emerald', 'amber', 'rose'] as const
-                        ).map((c) => (
-                          <button
-                            key={`sg-color-${bounds.id}-${c}`}
-                            type="button"
-                            data-testid={`subgraph-color-${bounds.id}-${c}`}
-                            aria-label={`Set subgraph ${bounds.title} color to ${c}`}
-                            aria-pressed={sgColor === c}
-                            onMouseDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleSetSubgraphColor(bounds.id, c);
-                            }}
-                            className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800/80 transition"
-                          >
-                            <span
-                              className={`w-2.5 h-2.5 rounded-full border ${ACCENT_SWATCH_CLASSES[c]} ${
-                                sgColor === c
-                                  ? 'ring-1 ring-white scale-110'
-                                  : 'opacity-60 hover:opacity-100'
-                              } transition`}
-                            />
-                          </button>
-                        ))}
-                      </div>
+                    <div className="flex items-center gap-0.5 shrink-0">
                       {bounds.collapsed && (
                         <span
                           data-testid={`subgraph-collapsed-badge-${bounds.id}`}
                           className="px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/30 text-[11px] font-mono text-indigo-200"
                         >
-                          {bounds.memberCount || 0} nodes
+                          {bounds.memberCount || 0}
                         </span>
                       )}
+                      <button
+                        ref={(el) => {
+                          if (el) {
+                            subgraphStyleAnchorRefs.current.set(bounds.id, el);
+                          } else {
+                            subgraphStyleAnchorRefs.current.delete(bounds.id);
+                          }
+                        }}
+                        type="button"
+                        data-testid={`subgraph-style-btn-${bounds.id}`}
+                        aria-label={`Style and move subgraph ${bounds.title}`}
+                        aria-expanded={openSubgraphStyleId === bounds.id}
+                        title="Subgraph color swatches & position nudge controls"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenSubgraphStyleId((prev) =>
+                            prev === bounds.id ? null : bounds.id
+                          );
+                        }}
+                        className={`sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded transition ${
+                          openSubgraphStyleId === bounds.id
+                            ? 'bg-indigo-600/40 text-indigo-100'
+                            : 'hover:bg-slate-800 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        <Palette className="w-3 h-3" aria-hidden="true" />
+                      </button>
+
+                      <FloatingPortal
+                        isOpen={openSubgraphStyleId === bounds.id}
+                        anchorRef={{
+                          current:
+                            subgraphStyleAnchorRefs.current.get(bounds.id) ??
+                            null,
+                        }}
+                        returnFocusRef={{
+                          current:
+                            subgraphStyleAnchorRefs.current.get(bounds.id) ??
+                            null,
+                        }}
+                        placement="bottom-end"
+                        offsetPx={6}
+                        autoFocusFirst={true}
+                        trapFocus={true}
+                        closeOnOutsidePointerDown={true}
+                        onClose={() => {
+                          setOpenSubgraphStyleId(null);
+                          setOpenSubgraphNudgeId(null);
+                        }}
+                      >
+                        <div
+                          data-testid={`subgraph-style-popover-${bounds.id}`}
+                          role="dialog"
+                          aria-label={`Style and Move ${bounds.title}`}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                          className="bg-slate-950/95 border border-indigo-500/50 rounded-xl p-2 shadow-2xl space-y-2 text-[11px] text-slate-200 min-w-[180px]"
+                        >
+                          <div className="flex items-center justify-between border-b border-slate-800 pb-1">
+                            <span className="font-semibold text-indigo-300">
+                              Style &amp; Move
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={`Close style popover for ${bounds.title}`}
+                              onClick={() => {
+                                setOpenSubgraphStyleId(null);
+                                setOpenSubgraphNudgeId(null);
+                                subgraphStyleAnchorRefs.current
+                                  .get(bounds.id)
+                                  ?.focus();
+                              }}
+                              className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-400 hover:text-white"
+                            >
+                              ×
+                            </button>
+                          </div>
+
+                          <div
+                            role="group"
+                            aria-label={`Color theme for subgraph ${bounds.title}`}
+                            className="flex items-center gap-1.5"
+                          >
+                            {(
+                              [
+                                'indigo',
+                                'cyan',
+                                'emerald',
+                                'amber',
+                                'rose',
+                              ] as const
+                            ).map((c) => (
+                              <button
+                                key={`sg-color-${bounds.id}-${c}`}
+                                type="button"
+                                data-testid={`subgraph-color-${bounds.id}-${c}`}
+                                aria-label={`Set subgraph ${bounds.title} color to ${c}`}
+                                aria-pressed={sgColor === c}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSetSubgraphColor(bounds.id, c);
+                                }}
+                                className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800/80 transition"
+                              >
+                                <span
+                                  className={`w-3 h-3 rounded-full border ${ACCENT_SWATCH_CLASSES[c]} ${
+                                    sgColor === c
+                                      ? 'ring-1 ring-white scale-110'
+                                      : 'opacity-70 hover:opacity-100'
+                                  } transition`}
+                                />
+                              </button>
+                            ))}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              data-testid={`subgraph-nudge-toggle-${bounds.id}`}
+                              aria-label={`Nudge position of subgraph ${bounds.title}`}
+                              aria-expanded={openSubgraphNudgeId === bounds.id}
+                              title="Move subgraph position by 8px steps"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setOpenSubgraphNudgeId((prev) =>
+                                  prev === bounds.id ? null : bounds.id
+                                );
+                              }}
+                              className={`sf-coarse-target min-h-[24px] px-2 py-0.5 flex items-center gap-1 rounded border transition ${
+                                openSubgraphNudgeId === bounds.id
+                                  ? 'bg-indigo-600/40 border-indigo-400 text-indigo-100'
+                                  : 'bg-slate-900 border-slate-700 hover:bg-slate-800 text-slate-300 hover:text-white'
+                              }`}
+                            >
+                              <Move className="w-3 h-3" aria-hidden="true" />
+                              <span>Move</span>
+                            </button>
+                            {openSubgraphNudgeId === bounds.id && (
+                              <div
+                                role="group"
+                                aria-label={`Move subgraph ${bounds.title}`}
+                                className="flex items-center gap-0.5 bg-slate-900 border border-slate-700 rounded-lg p-0.5"
+                              >
+                                <button
+                                  type="button"
+                                  data-testid={`subgraph-nudge-left-${bounds.id}`}
+                                  aria-label={`Move subgraph ${bounds.title} left`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    nudgeSubgraphBy(bounds.id, -8, 0);
+                                  }}
+                                  className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-200"
+                                >
+                                  <ArrowLeft
+                                    className="w-3 h-3"
+                                    aria-hidden="true"
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`subgraph-nudge-up-${bounds.id}`}
+                                  aria-label={`Move subgraph ${bounds.title} up`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    nudgeSubgraphBy(bounds.id, 0, -8);
+                                  }}
+                                  className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-200"
+                                >
+                                  <ArrowUp
+                                    className="w-3 h-3"
+                                    aria-hidden="true"
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`subgraph-nudge-down-${bounds.id}`}
+                                  aria-label={`Move subgraph ${bounds.title} down`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    nudgeSubgraphBy(bounds.id, 0, 8);
+                                  }}
+                                  className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-200"
+                                >
+                                  <ArrowDown
+                                    className="w-3 h-3"
+                                    aria-hidden="true"
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`subgraph-nudge-right-${bounds.id}`}
+                                  aria-label={`Move subgraph ${bounds.title} right`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    nudgeSubgraphBy(bounds.id, 8, 0);
+                                  }}
+                                  className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-200"
+                                >
+                                  <ArrowRight
+                                    className="w-3 h-3"
+                                    aria-hidden="true"
+                                  />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </FloatingPortal>
+
                       <button
                         type="button"
                         data-testid={`subgraph-autofit-${bounds.id}`}
                         aria-label={`Auto-fit nodes in subgraph ${bounds.title}`}
                         title="Compact and align member nodes inside this subgraph"
+                        onPointerDown={(e) => e.stopPropagation()}
                         onMouseDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleAutoFitSubgraph(bounds.id);
                         }}
-                        className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-cyan-300 hover:text-white transition"
+                        className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-cyan-300 hover:text-white transition"
                       >
                         <Minimize2 className="w-3 h-3" aria-hidden="true" />
                       </button>
@@ -6258,12 +6762,13 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                             ? 'Expand subgraph container'
                             : 'Collapse subgraph into compact summary bar'
                         }
+                        onPointerDown={(e) => e.stopPropagation()}
                         onMouseDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleToggleCollapseSubgraph(bounds.id);
                         }}
-                        className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-300 hover:text-white transition"
+                        className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-300 hover:text-white transition"
                       >
                         {bounds.collapsed ? (
                           <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -6275,12 +6780,13 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         type="button"
                         aria-label={`Remove subgraph ${bounds.title}`}
                         title="Ungroup subgraph"
+                        onPointerDown={(e) => e.stopPropagation()}
                         onMouseDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleRemoveSubgraph(bounds.id);
                         }}
-                        className="w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-400 hover:text-rose-400 text-xs leading-none"
+                        className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded hover:bg-slate-800 text-slate-400 hover:text-rose-400 text-xs leading-none"
                       >
                         ×
                       </button>
@@ -6294,6 +6800,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             {/* SVG Layer for Sequence Lifelines, Snap Guides, Draft Line & Directed Arrows */}
             <svg
               id="flow-svg-layer"
+              style={{ touchAction: 'none' }}
               className="absolute inset-0 w-full h-full pointer-events-none overflow-visible"
             >
               <defs>
@@ -6669,8 +7176,39 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                               data-testid={`edge-waypoint-handle-${idx}`}
                               data-offset-x={wpHandleX}
                               data-offset-y={wpHandleY}
-                              className="cursor-move"
+                              tabIndex={0}
+                              role="button"
+                              aria-label={`Bend waypoint for connector ${idx + 1}. Drag or press Arrow keys to nudge, Delete to reset.`}
+                              className="cursor-move focus:outline-none"
+                              style={{ touchAction: 'none' }}
+                              onPointerDown={(e) => {
+                                if (e.button !== undefined && e.button !== 0)
+                                  return;
+                                e.stopPropagation();
+                                activeDragPointerIdRef.current =
+                                  e.pointerId ?? 1;
+                                try {
+                                  (
+                                    e.currentTarget as Element
+                                  ).setPointerCapture?.(e.pointerId);
+                                } catch {
+                                  // ignore synthetic PointerEvent in jsdom
+                                }
+                                if (canvasWrapperRef.current) {
+                                  cachedWrapperRectRef.current =
+                                    canvasWrapperRef.current.getBoundingClientRect();
+                                }
+                                draggingWaypointRef.current = { edgeIdx: idx };
+                                dragWaypointRef.current = {
+                                  edgeIdx: idx,
+                                  x: edge.waypoint?.x ?? midX,
+                                  y: edge.waypoint?.y ?? midY,
+                                };
+                                setDragWaypoint(dragWaypointRef.current);
+                              }}
                               onMouseDown={(e) => {
+                                if (activeDragPointerIdRef.current !== null)
+                                  return;
                                 e.stopPropagation();
                                 if (canvasWrapperRef.current) {
                                   cachedWrapperRectRef.current =
@@ -6683,6 +7221,59 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                   y: edge.waypoint?.y ?? midY,
                                 };
                                 setDragWaypoint(dragWaypointRef.current);
+                              }}
+                              onClick={(e) => e.stopPropagation()}
+                              onKeyDown={(e) => {
+                                const step = e.shiftKey ? 24 : 8;
+                                if (
+                                  [
+                                    'ArrowLeft',
+                                    'ArrowRight',
+                                    'ArrowUp',
+                                    'ArrowDown',
+                                  ].includes(e.key)
+                                ) {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  const dx =
+                                    e.key === 'ArrowRight'
+                                      ? step
+                                      : e.key === 'ArrowLeft'
+                                        ? -step
+                                        : 0;
+                                  const dy =
+                                    e.key === 'ArrowDown'
+                                      ? step
+                                      : e.key === 'ArrowUp'
+                                        ? -step
+                                        : 0;
+                                  const baseX = edge.waypoint?.x ?? midX;
+                                  const baseY = edge.waypoint?.y ?? midY;
+                                  const nextWp = {
+                                    x: Math.round((baseX + dx) / 8) * 8,
+                                    y: Math.round((baseY + dy) / 8) * 8,
+                                  };
+                                  commitFlowUpdate((prev) => ({
+                                    ...prev,
+                                    edges: prev.edges.map((ed, i) =>
+                                      i === idx
+                                        ? { ...ed, waypoint: nextWp }
+                                        : ed
+                                    ),
+                                  }));
+                                  setLiveStatusAnnouncement(
+                                    `Moved waypoint to (${nextWp.x}, ${nextWp.y})`
+                                  );
+                                  return;
+                                }
+                                if (
+                                  e.key === 'Delete' ||
+                                  e.key === 'Backspace'
+                                ) {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  handleSetEdgeWaypoint(idx, undefined);
+                                }
                               }}
                             >
                               <line
@@ -6776,7 +7367,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         );
                       }}
                       style={{ left: `${midX}px`, top: `${midY}px` }}
-                      className={`pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 z-10 rounded-full transition ${
+                      className={`sf-coarse-target pointer-events-auto absolute -translate-x-1/2 -translate-y-1/2 z-10 rounded-full transition ${
                         edge.label || edge.cardinality
                           ? 'min-h-[24px] px-2 py-0.5 bg-slate-900/95 border border-indigo-500/50 text-[11px] font-medium text-indigo-200 hover:border-indigo-400 shadow inline-flex items-center'
                           : 'w-6 h-6 bg-slate-900/85 border border-slate-500/80 text-[11px] text-slate-300 sf-edge-pill-unlabeled flex items-center justify-center'
@@ -6813,12 +7404,13 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                           commitEditingEdgeIfDirty(idx);
                         }}
                       >
-                        <div
-                          data-testid="uml-edge-toolbar"
-                          role="toolbar"
-                          aria-label="Edge Relationship Toolbar"
-                          onMouseDown={(e) => e.stopPropagation()}
-                          onClick={(e) => e.stopPropagation()}
+                          <div
+                            data-testid="uml-edge-toolbar"
+                            role="toolbar"
+                            aria-label="Edge Relationship Toolbar"
+                            onPointerDown={(e) => e.stopPropagation()}
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onClick={(e) => e.stopPropagation()}
                           onKeyDown={(e) => {
                             if (e.key === 'Escape') {
                               e.preventDefault();
@@ -6875,7 +7467,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                             aria-label="Delete connector"
                             title="Delete connector"
                             onClick={() => handleDeleteEdge(idx)}
-                            className="w-6 h-6 flex items-center justify-center rounded-full bg-rose-950/80 hover:bg-rose-600 text-rose-300 hover:text-white transition"
+                            className="sf-coarse-target w-6 h-6 flex items-center justify-center rounded-full bg-rose-950/80 hover:bg-rose-600 text-rose-300 hover:text-white transition"
                           >
                             <Trash2 className="w-3 h-3" aria-hidden="true" />
                           </button>
@@ -6889,7 +7481,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                             aria-label="Insert step on connector"
                             title="Splice a new Process node into this connector"
                             onClick={() => handleInsertNodeOnEdge(idx)}
-                            className="min-h-[24px] px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-[11px] font-medium text-white flex items-center gap-0.5 transition"
+                            className="sf-coarse-target min-h-[24px] px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-500 text-[11px] font-medium text-white flex items-center gap-0.5 transition"
                           >
                             <Plus className="w-2.5 h-2.5" aria-hidden="true" />
                             <span>Insert Step</span>
@@ -6900,7 +7492,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                             aria-label="Reverse connector direction"
                             title="Swap connector source and target direction (From ↔ To)"
                             onClick={() => handleReverseEdge(idx)}
-                            className="min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-cyan-600 text-[11px] font-medium text-cyan-200 hover:text-white flex items-center gap-1 transition"
+                            className="sf-coarse-target min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-cyan-600 text-[11px] font-medium text-cyan-200 hover:text-white flex items-center gap-1 transition"
                           >
                             <ArrowLeftRight
                               className="w-2.5 h-2.5"
@@ -6919,7 +7511,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 y: Math.round((midY - 24) / 8) * 8,
                               })
                             }
-                            className="min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-indigo-600 text-[11px] font-medium text-indigo-200 hover:text-white flex items-center gap-1 transition"
+                            className="sf-coarse-target min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-indigo-600 text-[11px] font-medium text-indigo-200 hover:text-white flex items-center gap-1 transition"
                           >
                             <Spline className="w-2.5 h-2.5" aria-hidden="true" />
                             <span>Bend</span>
@@ -6931,7 +7523,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                               aria-label="Reset Bend — Reset connector waypoint"
                               title="Remove custom waypoint bend and restore automatic routing"
                               onClick={() => handleSetEdgeWaypoint(idx, undefined)}
-                              className="min-h-[24px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-600 text-[11px] text-rose-200 hover:text-white transition"
+                              className="sf-coarse-target min-h-[24px] px-1.5 py-0.5 rounded bg-slate-800 hover:bg-rose-600 text-[11px] text-rose-200 hover:text-white transition"
                             >
                               Reset Bend
                             </button>
@@ -7069,8 +7661,74 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                               &#125;|..|&#123; N : M
                             </option>
                             <option value="|o..o|">|o..o| 0..1 : 0..1</option>
+                            {editingEdgeCardinality &&
+                              ![
+                                '<|--',
+                                '*--',
+                                'o--',
+                                '<|..',
+                                '..>',
+                                '-->',
+                                '||--o{',
+                                '||--|{',
+                                '||--||',
+                                '}|..|{',
+                                '|o..o|',
+                              ].includes(editingEdgeCardinality) && (
+                                <option value={editingEdgeCardinality}>
+                                  {editingEdgeCardinality}
+                                </option>
+                              )}
                           </select>
                         </div>
+
+                        {edge.waypoint && (
+                          <div
+                            data-testid="edge-waypoint-nudge-controls"
+                            role="group"
+                            aria-label="Nudge connector waypoint X and Y"
+                            className="flex items-center gap-1 pt-0.5 border-t border-slate-800/80 w-full justify-center text-[11px]"
+                          >
+                            <span className="font-mono text-cyan-300">
+                              X:{edge.waypoint.x} Y:{edge.waypoint.y}
+                            </span>
+                            {(
+                              [
+                                { dir: 'left', dx: -8, dy: 0, Icon: ArrowLeft },
+                                { dir: 'up', dx: 0, dy: -8, Icon: ArrowUp },
+                                { dir: 'down', dx: 0, dy: 8, Icon: ArrowDown },
+                                { dir: 'right', dx: 8, dy: 0, Icon: ArrowRight },
+                              ] as const
+                            ).map(({ dir, dx, dy, Icon }) => (
+                              <button
+                                key={`wp-nudge-${dir}`}
+                                type="button"
+                                data-testid={`edge-waypoint-nudge-${dir}`}
+                                aria-label={`Nudge waypoint ${dir}`}
+                                onClick={() => {
+                                  const nextWp = {
+                                    x: (edge.waypoint?.x ?? midX) + dx,
+                                    y: (edge.waypoint?.y ?? midY) + dy,
+                                  };
+                                  commitFlowUpdate((prev) => ({
+                                    ...prev,
+                                    edges: prev.edges.map((ed, i) =>
+                                      i === idx
+                                        ? { ...ed, waypoint: nextWp }
+                                        : ed
+                                    ),
+                                  }));
+                                  setLiveStatusAnnouncement(
+                                    `Moved waypoint to (${nextWp.x}, ${nextWp.y})`
+                                  );
+                                }}
+                                className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] flex items-center justify-center rounded bg-slate-800 hover:bg-slate-700 text-slate-200"
+                              >
+                                <Icon className="w-3 h-3" aria-hidden="true" />
+                              </button>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     </FloatingPortal>
                     )}
@@ -7173,7 +7831,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     role="group"
                     tabIndex={node.id === rovingActiveNodeId ? 0 : -1}
                     aria-label={`Node: ${node.text}`}
-                    aria-selected={isSelected}
+                    aria-current={isSelected ? 'true' : undefined}
                     aria-roledescription="flowchart node"
                     aria-describedby="flow-node-shortcuts-hint"
                     data-id={node.id}
@@ -7183,8 +7841,24 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                     data-search-match={isSearchMatch ? 'true' : 'false'}
                     data-path-highlighted={isPathHighlighted ? 'true' : 'false'}
                     data-testid={`flow-node-${node.id}`}
-                    style={{ left: `${node.x}px`, top: `${node.y}px` }}
-                    onMouseDown={(e) => handleNodeMouseDown(e, node)}
+                    style={{ left: `${node.x}px`, top: `${node.y}px`, touchAction: 'none' }}
+                    onPointerDown={(e) => {
+                      if (e.button !== undefined && e.button !== 0) return;
+                      if (editingNodeId === node.id) return;
+                      activeDragPointerIdRef.current = e.pointerId ?? 1;
+                      try {
+                        (e.currentTarget as HTMLElement).setPointerCapture?.(
+                          e.pointerId
+                        );
+                      } catch {
+                        // ignore synthetic PointerEvent in jsdom
+                      }
+                      handleNodePointerOrMouseDown(e, node);
+                    }}
+                    onMouseDown={(e) => {
+                      if (activeDragPointerIdRef.current !== null) return;
+                      handleNodePointerOrMouseDown(e, node);
+                    }}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
                       startEditingNode(node);
@@ -7216,6 +7890,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                             data-testid={`selected-node-toolbar-${node.id}`}
                             role="toolbar"
                             aria-label="Selected Node Actions"
+                            onPointerDown={(e) => e.stopPropagation()}
                             onMouseDown={(e) => e.stopPropagation()}
                             onClick={(e) => e.stopPropagation()}
                             onDoubleClick={(e) => e.stopPropagation()}
@@ -7224,6 +7899,44 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                                 e.preventDefault();
                                 e.stopPropagation();
                                 nodeElementRefs.current.get(node.id)?.focus();
+                                return;
+                              }
+                              if (e.key === 'Tab') {
+                                const toolbarEl = e.currentTarget;
+                                const focusables = Array.from(
+                                  toolbarEl.querySelectorAll<HTMLElement>(
+                                    'button:not([disabled]), select:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+                                  )
+                                );
+                                if (focusables.length > 0) {
+                                  const first = focusables[0];
+                                  const last =
+                                    focusables[focusables.length - 1];
+                                  const active =
+                                    document.activeElement as HTMLElement | null;
+                                  if (e.shiftKey && active === first) {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    nodeElementRefs.current
+                                      .get(node.id)
+                                      ?.focus();
+                                    return;
+                                  }
+                                  if (!e.shiftKey && active === last) {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    const nodeEl = nodeElementRefs.current.get(
+                                      node.id
+                                    );
+                                    const nextPort =
+                                      nodeEl?.querySelector<HTMLElement>(
+                                        '[data-testid^="quick-add-"][tabindex="0"], [data-testid^="edit-compartment-btn-"][tabindex="0"]'
+                                      );
+                                    (nextPort ?? nodeEl)?.focus();
+                                    return;
+                                  }
+                                }
+                                e.stopPropagation();
                                 return;
                               }
                               e.stopPropagation();
@@ -7354,13 +8067,30 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                           data-testid={`quick-add-${dir}-${node.id}`}
                           aria-label={`Quick add ${dir} from ${node.text}`}
                           title={title}
-                          onMouseDown={(e) => handlePortMouseDown(e, node, dir)}
+                          onPointerDown={(e) => {
+                            if (e.button !== undefined && e.button !== 0)
+                              return;
+                            activeDragPointerIdRef.current = e.pointerId ?? 1;
+                            try {
+                              (
+                                e.currentTarget as HTMLElement
+                              ).setPointerCapture?.(e.pointerId);
+                            } catch {
+                              // ignore synthetic PointerEvent in jsdom
+                            }
+                            startPortDrag(e, node, dir);
+                          }}
+                          onMouseDown={(e) => {
+                            if (activeDragPointerIdRef.current !== null) return;
+                            startPortDrag(e, node, dir);
+                          }}
                           onDoubleClick={(e) => e.stopPropagation()}
                           onClick={(e) => {
                             e.stopPropagation();
                             handleQuickAddDirection(node, dir);
                           }}
-                          className={`pointer-events-auto absolute ${positionClass} w-6 h-6 rounded-full bg-indigo-600 hover:bg-cyan-400 text-white hover:text-slate-950 border border-indigo-300/80 shadow flex items-center justify-center transition-all z-20 focus:opacity-100 ${
+                          style={{ touchAction: 'none' }}
+                          className={`sf-coarse-target pointer-events-auto absolute ${positionClass} w-6 h-6 rounded-full bg-indigo-600 hover:bg-cyan-400 text-white hover:text-slate-950 border border-indigo-300/80 shadow flex items-center justify-center transition-all z-20 focus:opacity-100 ${
                             isSelected
                               ? 'opacity-95 scale-100'
                               : 'opacity-0 group-hover:opacity-95 group-focus-within:opacity-95 scale-90 group-hover:scale-100'
@@ -7395,7 +8125,15 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                           aria-label="Edit node label"
                           value={editingText}
                           onChange={(e) => setEditingText(e.target.value)}
-                          onFocus={(e) => e.currentTarget.select()}
+                          onFocus={(e) => {
+                            if (openedViaTypingRef.current) {
+                              openedViaTypingRef.current = false;
+                              const len = e.currentTarget.value.length;
+                              e.currentTarget.setSelectionRange(len, len);
+                            } else {
+                              e.currentTarget.select();
+                            }
+                          }}
                           onBlur={() => commitEditingNode(node.id)}
                           onKeyDown={(e) => {
                             e.stopPropagation();
@@ -7477,13 +8215,14 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         tabIndex={-1}
                         aria-label={`Cycle color for ${node.text}`}
                         title="Cycle node accent color (Mermaid style)"
+                        onPointerDown={(e) => e.stopPropagation()}
                         onMouseDown={(e) => e.stopPropagation()}
                         onDoubleClick={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleCycleNodeColor(node.id);
                         }}
-                        className="absolute -top-2.5 -left-2.5 w-6 h-6 rounded-full bg-slate-800 border border-slate-600 text-slate-200 hover:text-indigo-300 flex items-center justify-center shadow z-20 transition-opacity opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100"
+                        className="sf-coarse-target absolute -top-3.5 left-5 w-6 h-6 rounded-full bg-slate-800 border border-slate-600 text-slate-200 hover:text-indigo-300 flex items-center justify-center shadow z-20 transition-opacity opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100"
                       >
                         <Palette className="w-3 h-3" aria-hidden="true" />
                       </button>
@@ -7497,6 +8236,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                       aria-label={`Edit compartment for ${node.text}`}
                       data-testid={`edit-compartment-btn-${node.id}`}
                       title="Edit UML stereotype & class/ER members"
+                      onPointerDown={(e) => e.stopPropagation()}
                       onMouseDown={(e) => e.stopPropagation()}
                       onDoubleClick={(e) => e.stopPropagation()}
                       onClick={(e) => {
@@ -7507,7 +8247,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         );
                         setNewMemberInput('');
                       }}
-                      className={`absolute -bottom-2.5 -left-2.5 w-6 h-6 rounded-full bg-slate-800 border border-slate-600 text-slate-200 hover:text-cyan-300 flex items-center justify-center shadow z-20 transition-opacity ${
+                      className={`sf-coarse-target absolute -bottom-3.5 left-5 w-6 h-6 rounded-full bg-slate-800 border border-slate-600 text-slate-200 hover:text-cyan-300 flex items-center justify-center shadow z-20 transition-opacity ${
                         isSelected && selectedNodeIds.length <= 1
                           ? 'opacity-95'
                           : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100'
@@ -7522,13 +8262,14 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                         isSelected && selectedNodeIds.length <= 1 ? 0 : -1
                       }
                       aria-label={`Delete node ${node.text}`}
+                      onPointerDown={(e) => e.stopPropagation()}
                       onMouseDown={(e) => e.stopPropagation()}
                       onDoubleClick={(e) => e.stopPropagation()}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleDeleteNode(node.id);
                       }}
-                      className={`absolute -top-2.5 -right-2.5 w-6 h-6 rounded-full bg-rose-700 hover:bg-rose-600 text-white flex items-center justify-center text-xs shadow z-20 transition-opacity ${
+                      className={`sf-coarse-target absolute -top-3.5 right-4 w-6 h-6 rounded-full bg-rose-700 hover:bg-rose-600 text-white flex items-center justify-center text-xs shadow z-20 transition-opacity ${
                         isSelected && selectedNodeIds.length <= 1
                           ? 'opacity-95'
                           : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100'
@@ -7770,6 +8511,13 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
             id="live-mermaid-drawer"
             data-testid="live-mermaid-drawer"
             aria-label="Live Mermaid Code Drawer"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                requestCloseLiveMermaidDrawer();
+              }
+            }}
             className="w-64 border-l border-slate-800 bg-slate-950/95 p-3 flex flex-col gap-2 shrink-0"
           >
             <div className="flex items-center justify-between gap-1.5">
@@ -7826,6 +8574,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
+                    ref={liveDrawerKeepEditingBtnRef}
                     type="button"
                     onClick={() => setShowLiveDrawerDirtyWarning(false)}
                     className="min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-slate-100"
@@ -7913,6 +8662,13 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
           id="live-mermaid-drawer"
           data-testid="live-mermaid-drawer"
           aria-label="Live Mermaid Code Drawer"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              requestCloseLiveMermaidDrawer();
+            }
+          }}
           className="h-32 border-t border-slate-800 bg-slate-950/95 p-2.5 flex flex-col gap-1.5 overflow-y-auto shrink-0"
         >
           <div className="flex items-center justify-between gap-2 shrink-0">
@@ -7972,6 +8728,7 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
               </span>
               <div className="flex items-center gap-1.5">
                 <button
+                  ref={liveDrawerKeepEditingBtnRef}
                   type="button"
                   onClick={() => setShowLiveDrawerDirtyWarning(false)}
                   className="min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-slate-100"
@@ -8052,6 +8809,58 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         </div>
       )}
 
+      {/* Confirm Clear Canvas AlertDialog */}
+      <Modal
+        isOpen={isConfirmClearOpen}
+        onClose={() => setIsConfirmClearOpen(false)}
+        ariaLabel="Clear Canvas Confirmation"
+        role="alertdialog"
+        dataTestId="confirm-clear-canvas-modal"
+        initialFocusRef={cancelClearCanvasBtnRef}
+        maxWidthClass="max-w-sm"
+        panelClassName="border-rose-500/40 space-y-4"
+      >
+        <div className="space-y-1.5">
+          <h2 className="text-sm font-semibold text-white">
+            Clear Flowchart Canvas?
+          </h2>
+          <p className="text-xs text-slate-300">
+            This will remove{' '}
+            <span className="font-semibold text-amber-300">
+              {flowData.nodes.length} nodes
+            </span>{' '}
+            and{' '}
+            <span className="font-semibold text-amber-300">
+              {flowData.edges.length} connections
+            </span>{' '}
+            from the current canvas (you can still restore them from the Undo
+            toast).
+          </p>
+        </div>
+        <div className="flex items-center justify-end gap-2">
+          <button
+            ref={cancelClearCanvasBtnRef}
+            type="button"
+            data-testid="cancel-clear-canvas-btn"
+            onClick={() => setIsConfirmClearOpen(false)}
+            className="min-h-[28px] px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-xs text-slate-200 transition"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            data-testid="confirm-clear-canvas-btn"
+            onClick={() => {
+              setIsConfirmClearOpen(false);
+              handleClearCanvas();
+            }}
+            className="min-h-[28px] px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-xs font-semibold text-white transition"
+          >
+            Clear Canvas
+          </button>
+        </div>
+      </Modal>
+
       {/* Confirm Delete Diagram AlertDialog (P-310) */}
       <Modal
         isOpen={Boolean(pendingDeleteDiagram)}
@@ -8066,9 +8875,9 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
         {pendingDeleteDiagram && (
           <>
             <div className="space-y-1.5">
-              <h3 className="text-sm font-semibold text-white">
+              <h2 className="text-sm font-semibold text-white">
                 Delete &ldquo;{pendingDeleteDiagram.title}&rdquo;?
-              </h3>
+              </h2>
               <p className="text-xs text-slate-300">
                 This flowchart contains{' '}
                 <span className="font-semibold text-amber-300">
@@ -8097,8 +8906,32 @@ export const FlowCanvas: React.FC<FlowCanvasProps> = ({
                 data-testid="confirm-delete-diagram-btn"
                 onClick={() => {
                   const targetId = pendingDeleteDiagram.id;
+                  const deletedIdx = savedDiagrams.findIndex(
+                    (d) => d.id === targetId
+                  );
+                  const remaining = savedDiagrams.filter(
+                    (d) => d.id !== targetId
+                  );
+                  const nextDiagram =
+                    remaining.length > 0
+                      ? remaining[
+                          Math.min(Math.max(0, deletedIdx), remaining.length - 1)
+                        ]
+                      : null;
                   setPendingDeleteDiagramId(null);
                   handleDeleteDiagram(targetId);
+                  window.requestAnimationFrame(() => {
+                    const nextCard = nextDiagram
+                      ? document.querySelector<HTMLElement>(
+                          `[data-testid="flow-diagram-card-${nextDiagram.id}"]`
+                        )
+                      : null;
+                    if (nextCard) {
+                      nextCard.focus();
+                    } else {
+                      canvasWrapperRef.current?.focus();
+                    }
+                  });
                 }}
                 className="min-h-[28px] px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-xs font-semibold text-white transition"
               >

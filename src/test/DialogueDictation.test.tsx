@@ -459,7 +459,7 @@ describe('Two-Source Dialogue Transcription (ADF Speaker Lozenges, Bleed Suppres
       expect(persisted.secondarySourceId).toBe('system-loopback');
     });
 
-    it('inserts simulated two-speaker turns in both Markdown mode (**Host:** / **Client:**) and Jira ADF mode (2 valid status-lozenge paragraphs, undoable via Undo)', () => {
+    it('shows stt-error-banner without corrupting notes when mic is unavailable, and inserts simulated two-speaker turns via explicit voice-demo-transcript-btn in Markdown & Jira ADF modes', () => {
       render(<App />);
       fireEvent.click(screen.getByRole('tab', { name: /Notes/i }));
 
@@ -486,10 +486,19 @@ describe('Two-Source Dialogue Transcription (ADF Speaker Lozenges, Bleed Suppres
         target: { value: 'Client' },
       });
 
-      // 1. Trigger simulated fallback in Markdown mode
+      // Clicking Start voice dictation when mic/SpeechRecognition are unavailable surfaces stt-error-banner and NEVER injects fake prose
       fireEvent.click(
         screen.getByRole('button', { name: /Start voice dictation/i })
       );
+      expect(bodyInput.value).toBe('');
+      const errBanner = screen.getByTestId('stt-error-banner');
+      expect(errBanner).toHaveAttribute('role', 'alert');
+      expect(screen.getByTestId('stt-error-retry-btn')).toBeInTheDocument();
+      expect(screen.getByTestId('stt-error-recovery-btn')).toBeInTheDocument();
+
+      // 1. Trigger explicit demo transcript button in Markdown mode
+      const demoBtn = screen.getByTestId('voice-demo-transcript-btn');
+      fireEvent.click(demoBtn);
 
       expect(bodyInput.value).toBe(
         '**Host:** Can we confirm the rollout checklist before Friday?\n**Client:** Yes, staging sign-off passed and rollback alerts are verified.'
@@ -501,22 +510,18 @@ describe('Two-Source Dialogue Transcription (ADF Speaker Lozenges, Bleed Suppres
       const timestampedBodyInput = document.getElementById(
         'note-body-input'
       ) as HTMLTextAreaElement;
-      fireEvent.click(
-        screen.getByRole('button', { name: /Start voice dictation/i })
-      );
+      fireEvent.click(screen.getByTestId('voice-demo-transcript-btn'));
       expect(timestampedBodyInput.value).toMatch(
         /^\[.+\] \*\*Host:\*\* Can we confirm the rollout checklist before Friday\?\n\[.+\] \*\*Client:\*\* Yes, staging sign-off passed and rollback alerts are verified\.$/
       );
 
-      // 2. Create a fresh blank note, switch to Jira ADF mode + Split view, and trigger simulated dialogue fallback
+      // 2. Create a fresh blank note, switch to Jira ADF mode + Split view, and trigger explicit demo dialogue transcript
       fireEvent.click(screen.getByTestId('dialogue-timestamps-toggle')); // turn timestamps back off
       fireEvent.click(screen.getByRole('button', { name: /New Note/i }));
       fireEvent.click(screen.getByTestId('format-mode-adf'));
       fireEvent.click(screen.getByRole('button', { name: /^Split$/i }));
 
-      fireEvent.click(
-        screen.getByRole('button', { name: /Start voice dictation/i })
-      );
+      fireEvent.click(screen.getByTestId('voice-demo-transcript-btn'));
 
       expect(screen.getByTestId('adf-json-valid-badge')).toHaveTextContent(
         'version: 1 • valid'
@@ -1029,6 +1034,163 @@ describe('Two-Source Dialogue Transcription (ADF Speaker Lozenges, Bleed Suppres
           screen.getByRole('button', { name: /Stop voice dictation/i })
         );
       });
+    });
+
+    it('does not warm up STT models on focus/hover, surfaces denied mic permission in stt-error-banner, disables duplicate default mic, shows platform-accurate loopback hint, and passes vocabulary intact', async () => {
+      const warmupMock = vi.fn().mockResolvedValue({
+        success: true,
+        engineUsed: 'faster-whisper CUDA',
+        durationMs: 12,
+      });
+      const transcribeMock = vi.fn().mockResolvedValue({
+        success: true,
+        text: 'Custom term captured.',
+        engineUsed: 'faster-whisper CUDA',
+        durationMs: 15,
+      });
+
+      window.localStorage.setItem(
+        'sideflow_custom_dictionary',
+        JSON.stringify(['SideFlow', 'JiraADF'])
+      );
+
+      const originalPlatformDesc = Object.getOwnPropertyDescriptor(
+        navigator,
+        'platform'
+      );
+      Object.defineProperty(navigator, 'platform', {
+        configurable: true,
+        value: 'Win32',
+      });
+
+      Object.defineProperty(navigator, 'mediaDevices', {
+        configurable: true,
+        writable: true,
+        value: {
+          getUserMedia: vi
+            .fn()
+            .mockRejectedValue(
+              Object.assign(new Error('Permission denied'), {
+                name: 'NotAllowedError',
+              })
+            ),
+          enumerateDevices: vi.fn().mockResolvedValue([
+            {
+              kind: 'audioinput',
+              deviceId: 'default',
+              label: 'Default - Yeti Nano Mic',
+              groupId: 'grp-yeti',
+            },
+            {
+              kind: 'audioinput',
+              deviceId: 'yeti-usb',
+              label: 'Yeti Nano Mic',
+              groupId: 'grp-yeti',
+            },
+            {
+              kind: 'audioinput',
+              deviceId: 'line-in',
+              label: 'Line In Stereo',
+              groupId: 'grp-line',
+            },
+          ]),
+        },
+      });
+
+      class MockAudioContext48k {
+        sampleRate = 48000;
+        state = 'running';
+        destination = {};
+        createMediaStreamSource() {
+          return { connect: vi.fn(), disconnect: vi.fn() };
+        }
+        createScriptProcessor() {
+          return { onaudioprocess: null, connect: vi.fn(), disconnect: vi.fn() };
+        }
+        resume = vi.fn().mockResolvedValue(undefined);
+        close = vi.fn().mockResolvedValue(undefined);
+      }
+
+      Object.defineProperty(window, 'AudioContext', {
+        configurable: true,
+        writable: true,
+        value: MockAudioContext48k,
+      });
+
+      window.sideflow = {
+        isElectron: true,
+        getLocalSttStatus: vi.fn().mockResolvedValue({
+          available: true,
+          fasterWhisperAvailable: true,
+          cudaAvailable: false,
+          windowsSapiAvailable: true,
+        }),
+        warmupLocalStt: warmupMock,
+        transcribeAudioLocal: transcribeMock,
+      } as unknown as typeof window.sideflow;
+
+      try {
+        render(<App />);
+        fireEvent.click(screen.getByRole('tab', { name: /Notes/i }));
+
+        const recordBtn = screen.getByRole('button', {
+          name: /Start voice dictation/i,
+        });
+        expect(recordBtn.className).toContain('sf-coarse-target');
+
+        // Focus and pointerEnter MUST NOT trigger warmup
+        fireEvent.pointerEnter(recordBtn);
+        fireEvent.focus(recordBtn);
+        expect(warmupMock).not.toHaveBeenCalled();
+
+        // Enable Dialogue Mode -> Windows Electron loopback hint
+        fireEvent.click(
+          document.getElementById('voice-dialogue-mode-toggle') as HTMLElement
+        );
+        expect(screen.getByTestId('dialogue-loopback-hint')).toHaveTextContent(
+          /Captures Windows PC audio automatically/i
+        );
+
+        // Open config drawer -> duplicate physical default mic disabled in secondary-source-select
+        fireEvent.click(
+          screen.getByRole('button', {
+            name: /Configure Local STT Engine & Microphone/i,
+          })
+        );
+        const secondarySelect = screen.getByTestId('secondary-source-select');
+        await waitFor(() => {
+          expect(
+            within(secondarySelect).getByRole('option', {
+              name: /Secondary Input: Yeti Nano Mic/i,
+            })
+          ).toBeDisabled();
+        });
+        expect(
+          within(secondarySelect).getByRole('option', {
+            name: /Secondary Input: Line In Stereo/i,
+          })
+        ).not.toBeDisabled();
+
+        // Explicit Preload Model button triggers warmup
+        await act(async () => {
+          fireEvent.click(screen.getByTestId('preload-stt-model-btn'));
+        });
+        expect(warmupMock).toHaveBeenCalledTimes(1);
+
+        // Denied mic surfaces in stt-error-banner (not only toast)
+        await act(async () => {
+          fireEvent.click(recordBtn);
+        });
+        const errBanner = await screen.findByTestId('stt-error-banner');
+        expect(errBanner).toHaveAttribute('role', 'alert');
+        expect(errBanner).toHaveTextContent(/Microphone Access Blocked/i);
+        expect(screen.getByTestId('stt-error-retry-btn')).toBeInTheDocument();
+        expect(screen.getByTestId('stt-error-recovery-btn')).toBeInTheDocument();
+      } finally {
+        if (originalPlatformDesc) {
+          Object.defineProperty(navigator, 'platform', originalPlatformDesc);
+        }
+      }
     });
   });
 });

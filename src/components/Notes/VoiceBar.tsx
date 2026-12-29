@@ -67,6 +67,7 @@ interface SpeechRecognitionInstance {
 interface AudioDeviceOption {
   deviceId: string;
   label: string;
+  groupId?: string;
 }
 
 export interface LiveInterimPayload {
@@ -203,6 +204,7 @@ interface SttErrorBannerState {
   cause: string;
   recoveryLabel?: string;
   onRecover?: () => void;
+  onRetry?: () => void;
 }
 
 export const VoiceBar: React.FC<VoiceBarProps> = ({
@@ -293,6 +295,9 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
     useState<PythonSttInstallProgress | null>(null);
   const [showVoiceModesHelp, setShowVoiceModesHelp] = useState(false);
   const [sttError, setSttError] = useState<SttErrorBannerState | null>(null);
+  const [downloadStatusAnnouncement, setDownloadStatusAnnouncement] =
+    useState('');
+  const hadDownloadProgressRef = useRef(false);
 
   useEffect(() => {
     if (!isInstallingPythonStt) {
@@ -384,20 +389,32 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
   onTranscriptRef.current = onTranscript;
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
+  const normalizedVocabulary = React.useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (customDictionary || []).map((w) => w.trim()).filter(Boolean)
+        )
+      ).slice(0, 64),
+    [customDictionary]
+  );
+  const vocabularyRef = useRef<string[]>(normalizedVocabulary);
+  vocabularyRef.current = normalizedVocabulary;
+
   const rawVocabTerms =
-    customDictionary && customDictionary.length > 0
-      ? customDictionary
-          .map((w) => w.trim())
-          .filter(Boolean)
-          .slice(0, 40)
-          .join(', ')
-          .slice(0, 220)
+    normalizedVocabulary.length > 0
+      ? normalizedVocabulary.slice(0, 40).join(', ').slice(0, 220)
       : '';
-  const vocabPrefix = rawVocabTerms ? `Vocabulary: ${rawVocabTerms}. ` : '';
+  const vocabSuffix = rawVocabTerms ? `Vocabulary: ${rawVocabTerms}.` : '';
   const trimmedTailContext = promptContext
-    ? promptContext.slice(-Math.max(80, 560 - vocabPrefix.length))
+    ? promptContext
+        .slice(-Math.max(80, 560 - (vocabSuffix ? vocabSuffix.length + 1 : 0)))
+        .trim()
     : '';
-  const effectivePromptContext = `${vocabPrefix}${trimmedTailContext}`.trim();
+  const effectivePromptContext = [trimmedTailContext, vocabSuffix]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
   const promptContextRef = useRef(effectivePromptContext);
   promptContextRef.current = effectivePromptContext;
   const onDictatingChangeRef = useRef(onDictatingChange);
@@ -621,6 +638,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
         .map((d, idx) => ({
           deviceId: d.deviceId || `mic-${idx}`,
           label: d.label || `Microphone ${idx + 1}`,
+          groupId: d.groupId || undefined,
         }));
       if (inputs.length > 0) {
         setMicDevices(inputs);
@@ -637,6 +655,11 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       const cause = rawError.trim() || 'Local speech engine failed.';
       const hasElectronSapi = Boolean(window.sideflow?.transcribeAudioLocal);
       const currentMode = engineModeRef.current;
+      const retryWarmup = () => {
+        setSttError(null);
+        warmupKeyRef.current = '';
+        void triggerWarmupRef.current();
+      };
 
       if (/strict offline/i.test(cause)) {
         if (hasElectronSapi && currentMode !== 'os-speech') {
@@ -644,6 +667,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
             title: 'Offline Model Blocked',
             cause,
             recoveryLabel: 'Switch to OS Speech',
+            onRetry: retryWarmup,
             onRecover: () => {
               setSttError(null);
               updateSttSetting('engineMode', 'os-speech');
@@ -653,11 +677,14 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
         return {
           title: 'Strict Offline Mode Active',
           cause: `${cause} Disable Strict Offline Mode in Trust Center to cache this model first, or use a pre-cached engine.`,
-          recoveryLabel: 'Retry',
+          recoveryLabel: 'Switch Engine',
+          onRetry: retryWarmup,
           onRecover: () => {
             setSttError(null);
-            warmupKeyRef.current = '';
-            void triggerWarmupRef.current();
+            updateSttSetting(
+              'engineMode',
+              currentMode === 'webgpu-whisper' ? 'auto' : 'webgpu-whisper'
+            );
           },
         };
       }
@@ -668,6 +695,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
             title: 'Native Speech Engine Error',
             cause,
             recoveryLabel: 'Switch to In-App WASM',
+            onRetry: retryWarmup,
             onRecover: () => {
               setSttError(null);
               updateSttSetting('engineMode', 'webgpu-whisper');
@@ -679,6 +707,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
             title: 'Native Speech Engine Error',
             cause,
             recoveryLabel: 'Switch to OS Speech',
+            onRetry: retryWarmup,
             onRecover: () => {
               setSttError(null);
               updateSttSetting('engineMode', 'os-speech');
@@ -692,6 +721,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
           title: 'Windows Speech Engine Error',
           cause,
           recoveryLabel: 'Switch to In-App WASM',
+          onRetry: retryWarmup,
           onRecover: () => {
             setSttError(null);
             updateSttSetting('engineMode', 'webgpu-whisper');
@@ -704,6 +734,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
           title: 'Speech Recognition Error',
           cause,
           recoveryLabel: 'Switch to OS Speech',
+          onRetry: retryWarmup,
           onRecover: () => {
             setSttError(null);
             updateSttSetting('engineMode', 'os-speech');
@@ -714,11 +745,14 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       return {
         title: 'Speech Recognition Error',
         cause,
-        recoveryLabel: 'Retry',
+        recoveryLabel: 'Switch Engine',
+        onRetry: retryWarmup,
         onRecover: () => {
           setSttError(null);
-          warmupKeyRef.current = '';
-          void triggerWarmupRef.current();
+          updateSttSetting(
+            'engineMode',
+            currentMode === 'webgpu-whisper' ? 'auto' : 'webgpu-whisper'
+          );
         },
       };
     },
@@ -729,6 +763,8 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
     warmupKeyRef.current = '';
     setWarmupState('idle');
     setModelProgress(null);
+    hadDownloadProgressRef.current = false;
+    setDownloadStatusAnnouncement('Speech model download cancelled.');
     void disposeWhisperWorkerNow();
   }, []);
 
@@ -806,7 +842,14 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       if (!mounted) return;
       if (info.progress >= 100) {
         setModelProgress(null);
+        if (hadDownloadProgressRef.current) {
+          hadDownloadProgressRef.current = false;
+          setDownloadStatusAnnouncement(
+            'Speech model download complete and cached locally.'
+          );
+        }
       } else {
+        hadDownloadProgressRef.current = true;
         setModelProgress(info);
       }
     });
@@ -861,6 +904,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
           engineMode: engineModeRef.current,
           modelSize: modelSizeRef.current,
           promptContext: promptContextRef.current,
+          vocabulary: vocabularyRef.current,
           instantMode: true,
           isPartial: true,
         });
@@ -950,6 +994,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
             engineMode: engineModeRef.current,
             modelSize: modelSizeRef.current,
             promptContext: promptContextRef.current,
+            vocabulary: vocabularyRef.current,
             instantMode: instantModeRef.current,
             isPartial: false,
           });
@@ -1276,14 +1321,33 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
         return;
       }
       const errCode = event?.error || '';
-      const wasActiveWithoutSpeech =
-        isDictatingRef.current && !hasReceivedSpeechRef.current;
       stopVoiceDictationUI();
       if (
         errCode === 'not-allowed' ||
         errCode === 'service-not-allowed' ||
         errCode === 'audio-capture'
       ) {
+        const deniedBanner: SttErrorBannerState = {
+          title: 'Microphone Access Blocked',
+          cause:
+            'Grant microphone permission in system settings or check your audio input device.',
+          recoveryLabel: 'Switch Engine',
+          onRetry: () => {
+            setSttError(null);
+            warmupKeyRef.current = '';
+            void triggerWarmupRef.current();
+          },
+          onRecover: () => {
+            setSttError(null);
+            updateSttSetting(
+              'engineMode',
+              engineModeRef.current === 'webgpu-whisper'
+                ? 'auto'
+                : 'webgpu-whisper'
+            );
+          },
+        };
+        setSttError(deniedBanner);
         onNotifyRef.current(
           'Microphone Access Blocked',
           'zap',
@@ -1292,9 +1356,10 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
         );
         return;
       }
-      if (wasActiveWithoutSpeech) {
-        triggerSimulatedFallback();
-      }
+      const causeMsg = errCode
+        ? `Browser speech recognition error (${errCode}). Check your microphone or switch engines.`
+        : 'Speech recognition failed. Check your microphone or switch engines.';
+      setSttError(buildSttErrorBanner(causeMsg));
     };
 
     rec.onend = () => {
@@ -1520,9 +1585,10 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       const isFastMode = instantModeRef.current;
       const silenceFlushMs = isFastMode ? 380 : 780;
       const maxChunkMs = isFastMode ? 4200 : 8000;
+      const sampleRate = ctx.sampleRate || 16000;
       const frameDurationMs = Math.max(
-        16,
-        (frameCopy.length / (ctx.sampleRate || 16000)) * 1000
+        1,
+        (frameCopy.length / sampleRate) * 1000
       );
       const preRollFrames = Math.max(3, Math.ceil(280 / frameDurationMs));
 
@@ -1882,6 +1948,11 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       if (res !== 'started' && isDictatingRef.current) {
         stopVoiceDictationUI();
         if (res === 'denied') {
+          setSttError(
+            buildSttErrorBanner(
+              'Microphone access blocked. Grant microphone permission or choose a connected input device.'
+            )
+          );
           onNotifyRef.current(
             'Microphone Access Blocked',
             'zap',
@@ -1971,6 +2042,27 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       }
       stopVoiceDictationUI();
       if (localResult === 'denied') {
+        setSttError({
+          title: 'Microphone Access Blocked',
+          cause:
+            'Microphone permission was denied. Grant microphone access in system settings or choose a connected input device.',
+          recoveryLabel: window.sideflow?.transcribeAudioLocal
+            ? 'Switch to OS Speech'
+            : 'Switch Engine',
+          onRetry: () => {
+            setSttError(null);
+            void handleToggleVoice();
+          },
+          onRecover: () => {
+            setSttError(null);
+            updateSttSetting(
+              'engineMode',
+              window.sideflow?.transcribeAudioLocal
+                ? 'os-speech'
+                : 'webgpu-whisper'
+            );
+          },
+        });
         onNotify(
           'Microphone Access Blocked',
           'zap',
@@ -1981,14 +2073,18 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
       }
     }
 
-    // Fallback to SpeechRecognition or simulated dictation (e.g. in jsdom or sandbox without mic)
+    // Fallback to SpeechRecognition when WebAudio mic capture is unavailable
     let rec = recognitionRef.current;
     if (!rec) {
       rec = initSpeechRecognition(lang, true);
     }
 
     if (!rec) {
-      triggerSimulatedFallback();
+      setSttError(
+        buildSttErrorBanner(
+          'Microphone capture and browser speech recognition are unavailable in this environment.'
+        )
+      );
       return;
     }
 
@@ -1997,9 +2093,15 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
     setDictatingState(true);
     try {
       rec.start();
-    } catch {
+    } catch (err) {
       stopVoiceDictationUI();
-      triggerSimulatedFallback();
+      setSttError(
+        buildSttErrorBanner(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Failed to start speech recognition.'
+        )
+      );
     }
   };
 
@@ -2069,9 +2171,30 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
     ? 'Instant Dictation Ready'
     : 'Voice Dictation Ready';
 
+  const isElectronApp = Boolean(
+    typeof window !== 'undefined' && window.sideflow?.isElectron
+  );
+  const isWindowsPlatform =
+    typeof navigator !== 'undefined' &&
+    /win/i.test(navigator.platform || '');
+  const defaultMicDevice = micDevices.find((d) => d.deviceId === 'default');
+  const defaultMicCleanLabel = (defaultMicDevice?.label || '')
+    .replace(/^default\s*-\s*/i, '')
+    .replace(/^communications\s*-\s*/i, '')
+    .trim()
+    .toLowerCase();
+
   return (
     <div className="rounded-2xl bg-slate-950/80 border border-slate-800 p-2.5 space-y-2">
       <h2 className="sr-only">Voice Dictation Controls</h2>
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="stt-download-status-live"
+        className="sr-only"
+      >
+        {downloadStatusAnnouncement}
+      </div>
       {/* Row 1: Mic Trigger + Engine/Latency Status + Dialogue / Instant Mode & Quick Controls */}
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
         <div className="flex items-center gap-2 min-w-[155px] flex-1">
@@ -2082,14 +2205,8 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
             aria-label={
               isDictating ? 'Stop voice dictation' : 'Start voice dictation'
             }
-            onPointerEnter={() => {
-              void triggerWarmup();
-            }}
-            onFocus={() => {
-              void triggerWarmup();
-            }}
             onClick={handleToggleVoice}
-            className={`isolate relative w-9 h-9 rounded-full border border-rose-500/40 flex items-center justify-center transition shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 ${
+            className={`sf-coarse-target isolate relative w-9 h-9 rounded-full border border-rose-500/40 flex items-center justify-center transition shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 ${
               isDictating
                 ? 'recording-pulse bg-rose-600 text-white'
                 : 'bg-rose-500/20 hover:bg-rose-500/30 text-rose-400'
@@ -2148,7 +2265,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                 : 'Enable 2-Source Dialogue Mode (User Mic + PC Call Audio / External Source)'
             }
             onClick={handleToggleDialogueMode}
-            className={`min-h-[28px] min-w-[28px] px-2 py-1 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+            className={`sf-coarse-target min-h-[28px] min-w-[28px] px-2 py-1 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
               dialogueMode
                 ? 'bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border-cyan-400/50'
                 : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-500/80'
@@ -2160,7 +2277,10 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
               }`}
               aria-hidden="true"
             />
-            <span className="cq-show-440">Dialogue</span>
+            <span className="cq-hide-420">Dialogue</span>
+            <span className="cq-show-below-420" aria-hidden="true">
+              Dial
+            </span>
           </button>
 
           <button
@@ -2176,7 +2296,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                 : 'Instant Mode OFF: Standard 780ms pause window + deeper beam accuracy'
             }
             onClick={() => updateSttSetting('instantMode', !instantMode)}
-            className={`min-h-[28px] min-w-[28px] px-2 py-1 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+            className={`sf-coarse-target min-h-[28px] min-w-[28px] px-2 py-1 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
               instantMode
                 ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-400/50'
                 : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-500/80'
@@ -2190,7 +2310,10 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
               }`}
               aria-hidden="true"
             />
-            <span className="cq-show-440">Instant</span>
+            <span className="cq-hide-420">Instant</span>
+            <span className="cq-show-below-420" aria-hidden="true">
+              Fast
+            </span>
           </button>
 
           <select
@@ -2198,7 +2321,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
             aria-label="Dictation Language"
             value={lang}
             onChange={(e) => handleLangChange(e.target.value)}
-            className="min-h-[28px] text-[11px] font-mono px-1.5 py-1 rounded-lg bg-slate-800 text-slate-200 border border-slate-500/80 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            className="sf-coarse-target min-h-[28px] text-[11px] font-mono px-1.5 py-1 rounded-lg bg-slate-800 text-slate-200 border border-slate-500/80 focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
             <option value="en-US">en-US</option>
             <option value="en-GB">en-GB</option>
@@ -2220,7 +2343,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
             aria-expanded={showEngineConfig}
             aria-label="Configure Local STT Engine & Microphone"
             title="Configure Local STT Engine & Microphone"
-            className={`min-h-[28px] min-w-[28px] px-2 py-1.5 rounded-lg text-[11px] flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+            className={`sf-coarse-target min-h-[28px] min-w-[28px] px-2 py-1.5 rounded-lg text-[11px] flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
               showEngineConfig
                 ? 'bg-indigo-600 text-white'
                 : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
@@ -2234,10 +2357,10 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
             onClick={onInsertTimestamp}
             aria-label="Insert Timestamp"
             title="Insert Timestamp at Last Added Text Position"
-            className="min-h-[28px] min-w-[28px] px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 flex items-center gap-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
+            className="sf-coarse-target min-h-[28px] min-w-[28px] px-2 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 flex items-center gap-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400"
           >
             <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-            <span className="cq-show-440">Time</span>
+            <span>Time</span>
           </button>
         </div>
       </div>
@@ -2391,7 +2514,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
             onClick={() => {
               void handleReconnectExternalSource();
             }}
-            className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-[11px] font-semibold text-amber-200 inline-flex items-center gap-1 shrink-0 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+            className="sf-coarse-target min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/50 text-[11px] font-semibold text-amber-200 inline-flex items-center gap-1 shrink-0 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           >
             <RefreshCw className="w-3 h-3" aria-hidden="true" />
             <span>Reconnect Source 2</span>
@@ -2399,51 +2522,59 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
         )}
       </div>
 
-      {/* Persistent Speech Model Download Progress Bar + Cancel (Outside interimText branch) */}
-      {modelProgress !== null && (
+      {/* Persistent Speech Model Download / Warmup Progress Bar + Cancel */}
+      {(modelProgress !== null || warmupState === 'warming') && (
         <div
           data-testid="stt-model-progressbar-container"
           className="px-2.5 py-1.5 rounded-xl bg-slate-900/90 border border-amber-500/35 space-y-1.5"
         >
           <div className="flex items-center justify-between gap-2 text-[11px]">
             <span className="text-amber-200 font-medium truncate">
-              {modelProgress.status || 'Downloading local speech model...'}
+              {modelProgress?.status || 'Warming up local speech model...'}
             </span>
             <div className="flex items-center gap-2 shrink-0">
-              <span className="font-mono text-amber-300">
-                {Math.max(0, Math.min(100, Math.round(modelProgress.progress)))}%
-              </span>
+              {modelProgress !== null && (
+                <span className="font-mono text-amber-300">
+                  {Math.max(
+                    0,
+                    Math.min(100, Math.round(modelProgress.progress))
+                  )}
+                  %
+                </span>
+              )}
               <button
                 type="button"
                 data-testid="cancel-stt-download-btn"
                 onClick={handleCancelModelDownload}
-                className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-700/80 border border-slate-500/80 text-[11px] font-semibold text-slate-200 hover:text-white transition"
+                className="sf-coarse-target min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-700/80 border border-slate-500/80 text-[11px] font-semibold text-slate-200 hover:text-white transition"
               >
                 Cancel
               </button>
             </div>
           </div>
-          <div
-            role="progressbar"
-            aria-label="Speech model download progress"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.max(
-              0,
-              Math.min(100, Math.round(modelProgress.progress))
-            )}
-            className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"
-          >
+          {modelProgress !== null && (
             <div
-              className="h-full bg-amber-400 transition-all duration-150"
-              style={{
-                width: `${Math.max(
-                  0,
-                  Math.min(100, Math.round(modelProgress.progress))
-                )}%`,
-              }}
-            />
-          </div>
+              role="progressbar"
+              aria-label="Speech model download progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.max(
+                0,
+                Math.min(100, Math.round(modelProgress.progress))
+              )}
+              className="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"
+            >
+              <div
+                className="h-full bg-amber-400 transition-all duration-150"
+                style={{
+                  width: `${Math.max(
+                    0,
+                    Math.min(100, Math.round(modelProgress.progress))
+                  )}%`,
+                }}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -2453,8 +2584,11 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
           data-testid="dialogue-loopback-hint"
           className="px-2.5 py-1 rounded-lg bg-cyan-950/35 border border-cyan-500/30 text-[11px] text-cyan-200"
         >
-          Select your call window &amp; check &apos;Share audio&apos; when
-          prompted
+          {isElectronApp
+            ? isWindowsPlatform
+              ? 'Captures Windows PC audio automatically (headset recommended).'
+              : 'PC System Audio loopback is Windows-only; select a secondary audio input device.'
+            : "Select your call window & check 'Share audio' when prompted"}
         </p>
       )}
 
@@ -2481,21 +2615,37 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {sttError.recoveryLabel && sttError.onRecover && (
+            <button
+              type="button"
+              data-testid="stt-error-retry-btn"
+              onClick={() => {
+                if (sttError.onRetry) {
+                  sttError.onRetry();
+                } else {
+                  setSttError(null);
+                  warmupKeyRef.current = '';
+                  void triggerWarmup();
+                }
+              }}
+              className="sf-coarse-target min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-white text-[11px] font-semibold transition"
+            >
+              Retry
+            </button>
+            {sttError.onRecover && (
               <button
                 type="button"
                 data-testid="stt-error-recovery-btn"
                 onClick={sttError.onRecover}
-                className="min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-semibold transition"
+                className="sf-coarse-target min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-semibold transition"
               >
-                {sttError.recoveryLabel}
+                {sttError.recoveryLabel || 'Switch Engine'}
               </button>
             )}
             <button
               type="button"
               aria-label="Dismiss speech error"
               onClick={() => setSttError(null)}
-              className="w-6 h-6 min-w-[24px] min-h-[24px] rounded-lg hover:bg-rose-900/60 text-rose-200 hover:text-white flex items-center justify-center transition"
+              className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] rounded-lg hover:bg-rose-900/60 text-rose-200 hover:text-white flex items-center justify-center transition"
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -2522,7 +2672,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                 aria-label="Explain voice dictation modes and bleed gate"
                 aria-expanded={showVoiceModesHelp}
                 onClick={() => setShowVoiceModesHelp((prev) => !prev)}
-                className={`min-w-[28px] min-h-[28px] px-1.5 rounded-lg border inline-flex items-center justify-center gap-1 shrink-0 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                className={`sf-coarse-target min-w-[28px] min-h-[28px] px-1.5 rounded-lg border inline-flex items-center justify-center gap-1 shrink-0 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                   showVoiceModesHelp
                     ? 'bg-indigo-600/30 border-indigo-400/60 text-indigo-100'
                     : 'bg-slate-800 hover:bg-slate-700 border-slate-500/80 text-slate-300'
@@ -2592,7 +2742,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                   onClick={() => {
                     void handleInstallPythonStt();
                   }}
-                  className="min-h-[28px] px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-[11px] font-semibold text-white transition shrink-0"
+                  className="sf-coarse-target min-h-[28px] px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-[11px] font-semibold text-white transition shrink-0"
                 >
                   {isInstallingPythonStt
                     ? 'Installing faster-whisper...'
@@ -2621,7 +2771,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                       onClick={() => {
                         void window.sideflow?.cancelLocalPythonStt?.();
                       }}
-                      className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-700/80 border border-slate-500/80 text-[11px] font-semibold text-slate-200 hover:text-white transition"
+                      className="sf-coarse-target min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-700/80 border border-slate-500/80 text-[11px] font-semibold text-slate-200 hover:text-white transition"
                     >
                       Cancel
                     </button>
@@ -2661,9 +2811,13 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
               <select
                 aria-label="Local STT Engine Mode"
                 value={engineMode}
-                onChange={(e) =>
-                  updateSttSetting('engineMode', e.target.value as SttEngineMode)
-                }
+                onChange={(e) => {
+                  const nextEngine = e.target.value as SttEngineMode;
+                  engineModeRef.current = nextEngine;
+                  updateSttSetting('engineMode', nextEngine);
+                  warmupKeyRef.current = '';
+                  void triggerWarmup();
+                }}
                 className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-500/80 text-slate-200 focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
                 <option value="auto">Auto (Fast Laptop WASM / GPU)</option>
@@ -2690,9 +2844,13 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                 aria-label="Whisper Model Size"
                 disabled={engineMode === 'os-speech'}
                 value={modelSize}
-                onChange={(e) =>
-                  updateSttSetting('modelSize', e.target.value as WhisperModelId)
-                }
+                onChange={(e) => {
+                  const nextModel = e.target.value as WhisperModelId;
+                  modelSizeRef.current = nextModel;
+                  updateSttSetting('modelSize', nextModel);
+                  warmupKeyRef.current = '';
+                  void triggerWarmup();
+                }}
                 className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-500/80 text-slate-200 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-indigo-500"
               >
                 <option value="moonshine-tiny">
@@ -2757,6 +2915,34 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
             </label>
           </div>
 
+          <div className="flex items-center justify-between gap-2 flex-wrap px-1">
+            <button
+              type="button"
+              data-testid="preload-stt-model-btn"
+              disabled={warmupState === 'warming'}
+              onClick={() => {
+                warmupKeyRef.current = '';
+                void triggerWarmup();
+              }}
+              className="sf-coarse-target min-h-[28px] px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-indigo-600/30 border border-slate-500/80 text-[11px] font-semibold text-indigo-200 hover:text-white disabled:opacity-50 transition"
+            >
+              {warmupState === 'warming'
+                ? 'Warming Engine...'
+                : warmupState === 'hot'
+                ? 'Model Ready (Re-Warm)'
+                : 'Preload Model'}
+            </button>
+
+            <button
+              type="button"
+              data-testid="voice-demo-transcript-btn"
+              onClick={triggerSimulatedFallback}
+              className="sf-coarse-target min-h-[28px] px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-500/80 text-[11px] font-medium text-slate-300 hover:text-white transition"
+            >
+              Insert Sample Transcript
+            </button>
+          </div>
+
           {/* Dual-Source Dialogue Transcription Configuration */}
           <div
             data-testid="dialogue-config-section"
@@ -2801,7 +2987,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                   onClick={() =>
                     updateSttSetting('bleedSuppression', !bleedSuppression)
                   }
-                  className={`min-h-[28px] px-2.5 py-1 rounded-lg text-[11px] font-medium border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                  className={`sf-coarse-target min-h-[28px] px-2.5 py-1 rounded-lg text-[11px] font-medium border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
                     bleedSuppression
                       ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border-emerald-500/40'
                       : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-500/80'
@@ -2822,7 +3008,7 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                   onClick={() =>
                     updateSttSetting('dialogueTimestamps', !dialogueTimestamps)
                   }
-                  className={`min-h-[28px] px-2.5 py-1 rounded-lg text-[11px] font-medium border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
+                  className={`sf-coarse-target min-h-[28px] px-2.5 py-1 rounded-lg text-[11px] font-medium border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                     dialogueTimestamps
                       ? 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border-indigo-400/40'
                       : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-500/80'
@@ -2862,18 +3048,33 @@ export const VoiceBar: React.FC<VoiceBarProps> = ({
                   </option>
                   {micDevices
                     .filter((d) => d.deviceId !== 'default')
-                    .map((d) => (
-                      <option
-                        key={d.deviceId}
-                        value={d.deviceId}
-                        disabled={
-                          selectedMicId !== 'default' &&
-                          d.deviceId === selectedMicId
-                        }
-                      >
-                        Secondary Input: {d.label}
-                      </option>
-                    ))}
+                    .map((d) => {
+                      const matchesExplicitPrimary =
+                        selectedMicId !== 'default' &&
+                        d.deviceId === selectedMicId;
+                      const matchesDefaultPhysical =
+                        selectedMicId === 'default' &&
+                        Boolean(
+                          (defaultMicDevice?.groupId &&
+                            d.groupId &&
+                            d.groupId === defaultMicDevice.groupId) ||
+                            (defaultMicCleanLabel.length >= 4 &&
+                              d.label
+                                .toLowerCase()
+                                .includes(defaultMicCleanLabel))
+                        );
+                      return (
+                        <option
+                          key={d.deviceId}
+                          value={d.deviceId}
+                          disabled={
+                            matchesExplicitPrimary || matchesDefaultPhysical
+                          }
+                        >
+                          Secondary Input: {d.label}
+                        </option>
+                      );
+                    })}
                 </select>
               </label>
 

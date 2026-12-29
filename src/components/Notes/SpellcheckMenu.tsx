@@ -1,4 +1,11 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, {
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useCallback,
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
   SpellCheck,
   Check,
@@ -145,25 +152,71 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
     };
   }, [onClose, restorePreviousFocus]);
 
-  // Clamp coordinates so menu stays inside viewport
+  useEffect(() => {
+    const handleDismissPortals = () => {
+      onClose();
+    };
+    window.addEventListener('sideflow:dismiss-portals', handleDismissPortals);
+    return () => {
+      window.removeEventListener(
+        'sideflow:dismiss-portals',
+        handleDismissPortals
+      );
+    };
+  }, [onClose]);
+
   const vw = typeof window !== 'undefined' ? window.innerWidth || 420 : 420;
   const vh = typeof window !== 'undefined' ? window.innerHeight || 720 : 720;
-  const clampedLeft = Math.max(8, Math.min(target.x, vw - 236));
-  const clampedTop = Math.max(8, Math.min(target.y, vh - 330));
+  const [pos, setPos] = useState<{ left: number; top: number }>(() => ({
+    left: Math.max(8, Math.min(target.x, vw - 236)),
+    top: Math.max(8, Math.min(target.y, Math.max(8, vh - 120))),
+  }));
+
+  const updateMenuPosition = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const el = menuRef.current;
+    const curVw = Math.max(160, window.innerWidth || 420);
+    const curVh = Math.max(160, window.innerHeight || 720);
+    const w = el?.offsetWidth || 224;
+    const rawH = el?.offsetHeight || 200;
+    const h = Math.min(rawH, curVh - 16);
+    const nextLeft = Math.max(8, Math.min(target.x, curVw - w - 8));
+    let nextTop = target.y;
+    if (nextTop + h > curVh - 8 && target.y - h >= 8) {
+      nextTop = target.y - h;
+    }
+    nextTop = Math.max(8, Math.min(nextTop, Math.max(8, curVh - h - 8)));
+    setPos((prev) =>
+      prev.left === nextLeft && prev.top === nextTop
+        ? prev
+        : { left: nextLeft, top: nextTop }
+    );
+  }, [target.x, target.y]);
+
+  useLayoutEffect(() => {
+    updateMenuPosition();
+  }, [updateMenuPosition, spellCheckEnabled, target.isMisspelled, target.suggestions.length]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.addEventListener('resize', updateMenuPosition);
+    return () => window.removeEventListener('resize', updateMenuPosition);
+  }, [updateMenuPosition]);
 
   const showMisspellingSection =
     spellCheckEnabled && target.isMisspelled && Boolean(target.word);
   const topSuggestion = target.suggestions[0];
 
-  return (
+  const menuNode = (
     <div
       ref={menuRef}
       role="menu"
       aria-label="Editor & Spellcheck Context Menu"
       data-testid="spellcheck-context-menu"
-      style={{ left: `${clampedLeft}px`, top: `${clampedTop}px` }}
+      data-sideflow-portal="true"
+      style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
       onMouseDown={(e) => e.stopPropagation()}
-      className="fixed z-50 w-56 rounded-xl bg-slate-900/98 backdrop-blur-md border border-slate-700/90 shadow-2xl shadow-black/80 py-1.5 text-xs text-slate-200 select-none"
+      className="fixed z-[90] w-56 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto rounded-xl bg-slate-900/98 backdrop-blur-md border border-slate-700/90 shadow-2xl shadow-black/80 py-1.5 text-xs text-slate-200 select-none"
     >
       {showMisspellingSection && target.word && (
         <>
@@ -190,7 +243,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
                   data-testid={`spellcheck-suggestion-${suggestion}`}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => onSelectSuggestion(suggestion)}
-                  className="w-full px-3 py-1.5 text-left font-bold text-white hover:bg-indigo-600/30 hover:text-indigo-200 flex items-center justify-between gap-2 transition"
+                  className="sf-coarse-target w-full px-3 py-1.5 text-left font-bold text-white hover:bg-indigo-600/30 hover:text-indigo-200 flex items-center justify-between gap-2 transition"
                 >
                   <span className="truncate">{suggestion}</span>
                   <span className="text-[11px] font-normal text-indigo-300/80 uppercase tracking-wider">
@@ -209,7 +262,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
                     restorePreviousFocus();
                     onChangeAllOccurrences(topSuggestion);
                   }}
-                  className="w-full px-3 py-1 text-left text-[11px] font-medium text-indigo-300 hover:bg-indigo-600/20 flex items-center justify-between gap-2 transition"
+                  className="sf-coarse-target w-full px-3 py-1 text-left text-[11px] font-medium text-indigo-300 hover:bg-indigo-600/20 flex items-center justify-between gap-2 transition"
                 >
                   <span className="truncate">
                     Change All to &ldquo;{topSuggestion}&rdquo;
@@ -240,7 +293,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
               restorePreviousFocus();
               onIgnoreWord(target.word!);
             }}
-            className="w-full px-3 py-1.5 text-left text-slate-300 hover:bg-slate-800 hover:text-white flex items-center gap-2 transition"
+            className="sf-coarse-target w-full px-3 py-1.5 text-left text-slate-300 hover:bg-slate-800 hover:text-white flex items-center gap-2 transition"
           >
             <EyeOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
             <span>Ignore All</span>
@@ -255,7 +308,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
               restorePreviousFocus();
               onAddToDictionary(target.word!);
             }}
-            className="w-full px-3 py-1.5 text-left text-slate-300 hover:bg-slate-800 hover:text-emerald-300 flex items-center gap-2 transition"
+            className="sf-coarse-target w-full px-3 py-1.5 text-left text-slate-300 hover:bg-slate-800 hover:text-emerald-300 flex items-center gap-2 transition"
           >
             <BookMarked className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
             <span className="truncate">Add to Dictionary</span>
@@ -276,7 +329,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
           restorePreviousFocus();
           onCut();
         }}
-        className="w-full px-3 py-1.5 text-left text-slate-200 hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none flex items-center justify-between transition"
+        className="sf-coarse-target w-full px-3 py-1.5 text-left text-slate-200 hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none flex items-center justify-between transition"
       >
         <span className="flex items-center gap-2">
           <Scissors className="w-3.5 h-3.5 text-slate-400" />
@@ -295,7 +348,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
           restorePreviousFocus();
           onCopy();
         }}
-        className="w-full px-3 py-1.5 text-left text-slate-200 hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none flex items-center justify-between transition"
+        className="sf-coarse-target w-full px-3 py-1.5 text-left text-slate-200 hover:bg-slate-800 disabled:opacity-40 disabled:pointer-events-none flex items-center justify-between transition"
       >
         <span className="flex items-center gap-2">
           <Copy className="w-3.5 h-3.5 text-slate-400" />
@@ -313,7 +366,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
           restorePreviousFocus();
           onPaste();
         }}
-        className="w-full px-3 py-1.5 text-left text-slate-200 hover:bg-slate-800 flex items-center justify-between transition"
+        className="sf-coarse-target w-full px-3 py-1.5 text-left text-slate-200 hover:bg-slate-800 flex items-center justify-between transition"
       >
         <span className="flex items-center gap-2">
           <ClipboardPaste className="w-3.5 h-3.5 text-slate-400" />
@@ -328,7 +381,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
         data-testid="context-menu-select-all"
         onMouseDown={(e) => e.preventDefault()}
         onClick={onSelectAll}
-        className="w-full px-3 py-1.5 text-left text-slate-200 hover:bg-slate-800 flex items-center justify-between transition"
+        className="sf-coarse-target w-full px-3 py-1.5 text-left text-slate-200 hover:bg-slate-800 flex items-center justify-between transition"
       >
         <span className="flex items-center gap-2">
           <CheckSquare className="w-3.5 h-3.5 text-slate-400" />
@@ -350,7 +403,7 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
             restorePreviousFocus();
             onToggleSpellCheck();
           }}
-          className="min-w-[24px] min-h-[24px] px-2 py-1 rounded-lg hover:bg-slate-800 text-[11px] text-slate-300 hover:text-white flex items-center gap-1.5 transition"
+          className="sf-coarse-target min-w-[24px] min-h-[24px] px-2 py-1 rounded-lg hover:bg-slate-800 text-[11px] text-slate-300 hover:text-white flex items-center gap-1.5 transition"
         >
           <SpellCheck
             className={`w-3.5 h-3.5 ${
@@ -366,13 +419,17 @@ export const SpellcheckContextMenu: React.FC<SpellcheckContextMenuProps> = ({
           data-testid="context-menu-open-proofing"
           onMouseDown={(e) => e.preventDefault()}
           onClick={onOpenProofingPanel}
-          className="min-w-[24px] min-h-[24px] px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-indigo-600/30 text-[11px] font-semibold text-indigo-300 hover:text-white inline-flex items-center justify-center transition"
+          className="sf-coarse-target min-w-[24px] min-h-[24px] px-2 py-1 rounded-lg bg-slate-800/90 hover:bg-indigo-600/30 text-[11px] font-semibold text-indigo-300 hover:text-white inline-flex items-center justify-center transition"
         >
           Proofing…
         </button>
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined'
+    ? createPortal(menuNode, document.body)
+    : menuNode;
 };
 
 export interface SpellcheckProofingPopoverProps {
@@ -503,7 +560,7 @@ export const SpellcheckProofingPopover: React.FC<
             aria-label="Enable live spellcheck"
             data-testid="toggle-spellcheck-switch"
             onClick={() => onToggleSpellCheck(!spellCheckEnabled)}
-            className={`min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition ${
+            className={`sf-coarse-target min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition ${
               spellCheckEnabled
                 ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
                 : 'bg-slate-900 border-slate-500/80 text-slate-400 hover:text-white'
@@ -522,7 +579,7 @@ export const SpellcheckProofingPopover: React.FC<
             aria-label="Close Spellcheck Proofing"
             data-testid="close-proofing-popover-btn"
             onClick={onClose}
-            className="w-6 h-6 min-w-[24px] min-h-[24px] rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-500/80 flex items-center justify-center text-slate-400 hover:text-white transition"
+            className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-500/80 flex items-center justify-center text-slate-400 hover:text-white transition"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -570,7 +627,7 @@ export const SpellcheckProofingPopover: React.FC<
             tabIndex={activeTab === 'issues' ? 0 : -1}
             data-testid="proofing-tab-issues"
             onClick={() => setActiveTab('issues')}
-            className={`min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-md font-medium transition ${
+            className={`sf-coarse-target min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-md font-medium transition ${
               activeTab === 'issues'
                 ? 'bg-indigo-600 text-white'
                 : 'text-slate-400 hover:text-white'
@@ -588,7 +645,7 @@ export const SpellcheckProofingPopover: React.FC<
             tabIndex={activeTab === 'dictionary' ? 0 : -1}
             data-testid="proofing-tab-dictionary"
             onClick={() => setActiveTab('dictionary')}
-            className={`min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-md font-medium flex items-center gap-1.5 transition ${
+            className={`sf-coarse-target min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-md font-medium flex items-center gap-1.5 transition ${
               activeTab === 'dictionary'
                 ? 'bg-indigo-600 text-white'
                 : 'text-slate-400 hover:text-white'
@@ -611,7 +668,7 @@ export const SpellcheckProofingPopover: React.FC<
                 }.`
               );
             }}
-            className="min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold flex items-center gap-1.5 shadow transition"
+            className="sf-coarse-target min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold flex items-center gap-1.5 shadow transition"
           >
             <Sparkles className="w-3 h-3" aria-hidden="true" />
             <span>Fix All ({fixableCount})</span>
@@ -642,7 +699,18 @@ export const SpellcheckProofingPopover: React.FC<
             </span>
           </div>
         ) : (
-          <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+          <div className="space-y-1.5">
+            {misspellings.length >= 100 && (
+              <div
+                data-testid="proofing-truncation-notice"
+                role="note"
+                className="px-2.5 py-1.5 rounded-lg bg-amber-950/50 border border-amber-500/40 text-[11px] text-amber-200"
+              >
+                Showing the first 100 spelling issues. Fix or ignore items below
+                to reveal any remaining issues.
+              </div>
+            )}
+            <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
             {misspellings.map((item, idx) => {
               const count = countsByNormalized[item.normalizedWord] || 1;
               return (
@@ -674,7 +742,7 @@ export const SpellcheckProofingPopover: React.FC<
                         data-testid={`proofing-ignore-${item.word}`}
                         onClick={() => onIgnoreWord(item.word)}
                         title="Ignore this word for the current session"
-                        className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 hover:text-white inline-flex items-center justify-center transition"
+                        className="sf-coarse-target min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300 hover:text-white inline-flex items-center justify-center transition"
                       >
                         Ignore
                       </button>
@@ -683,7 +751,7 @@ export const SpellcheckProofingPopover: React.FC<
                         data-testid={`proofing-add-dict-${item.word}`}
                         onClick={() => onAddWordToDictionary(item.word)}
                         title="Add word to persistent Custom Dictionary"
-                        className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] text-emerald-300 font-medium inline-flex items-center justify-center gap-1 transition"
+                        className="sf-coarse-target min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-[11px] text-emerald-300 font-medium inline-flex items-center justify-center gap-1 transition"
                       >
                         <Plus className="w-2.5 h-2.5" /> Dict
                       </button>
@@ -701,7 +769,7 @@ export const SpellcheckProofingPopover: React.FC<
                           type="button"
                           data-testid={`proofing-apply-${item.word}-${sug}`}
                           onClick={() => onApplyCorrection(item, sug)}
-                          className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md bg-indigo-600/25 hover:bg-indigo-600 border border-indigo-500/40 text-indigo-100 hover:text-white text-[11px] font-semibold inline-flex items-center justify-center transition"
+                          className="sf-coarse-target min-w-[24px] min-h-[24px] px-2 py-0.5 rounded-md bg-indigo-600/25 hover:bg-indigo-600 border border-indigo-500/40 text-indigo-100 hover:text-white text-[11px] font-semibold inline-flex items-center justify-center transition"
                         >
                           {sug}
                         </button>
@@ -716,7 +784,7 @@ export const SpellcheckProofingPopover: React.FC<
                               item.suggestions[0]
                             )
                           }
-                          className="min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-indigo-500/30 text-[11px] text-indigo-300 font-medium inline-flex items-center justify-center transition"
+                          className="sf-coarse-target min-w-[24px] min-h-[24px] px-2 py-0.5 rounded bg-slate-800 hover:bg-indigo-500/30 text-[11px] text-indigo-300 font-medium inline-flex items-center justify-center transition"
                         >
                           Change All ({count})
                         </button>
@@ -731,6 +799,7 @@ export const SpellcheckProofingPopover: React.FC<
                 </div>
               );
             })}
+            </div>
           </div>
         )}
         </div>
@@ -754,7 +823,7 @@ export const SpellcheckProofingPopover: React.FC<
             <button
               type="submit"
               data-testid="custom-dictionary-add-btn"
-              className="min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold flex items-center gap-1 shrink-0 transition"
+              className="sf-coarse-target min-w-[24px] min-h-[24px] px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold flex items-center gap-1 shrink-0 transition"
             >
               <Plus className="w-3 h-3" /> Add Word
             </button>
@@ -780,7 +849,7 @@ export const SpellcheckProofingPopover: React.FC<
                     aria-label={`Remove ${word} from dictionary`}
                     data-testid={`custom-dictionary-remove-${word}`}
                     onClick={() => onRemoveWordFromDictionary(word)}
-                    className="w-6 h-6 min-w-[24px] min-h-[24px] rounded hover:bg-rose-500/25 text-slate-400 hover:text-rose-300 flex items-center justify-center transition"
+                    className="sf-coarse-target w-6 h-6 min-w-[24px] min-h-[24px] rounded hover:bg-rose-500/25 text-slate-400 hover:text-rose-300 flex items-center justify-center transition"
                   >
                     <Trash2 className="w-2.5 h-2.5" />
                   </button>

@@ -67,6 +67,7 @@ export const FlowMinimap: React.FC<FlowMinimapProps> = ({
 }) => {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const dragSnapshotRef = useRef<MinimapTransformSnapshot | null>(null);
+  const activeDragPointerIdRef = useRef<number | null>(null);
   const onPanToOffsetRef = useRef(onPanToOffset);
   onPanToOffsetRef.current = onPanToOffset;
   const [liveStatus, setLiveStatus] = useState<string>('');
@@ -200,21 +201,54 @@ export const FlowMinimap: React.FC<FlowMinimapProps> = ({
   );
 
   useEffect(() => {
-    const handleWindowMouseMove = (e: MouseEvent) => {
-      if (!dragSnapshotRef.current) return;
+    const handleWindowPointerMove = (e: PointerEvent) => {
+      if (
+        activeDragPointerIdRef.current === null ||
+        e.pointerId !== activeDragPointerIdRef.current ||
+        !dragSnapshotRef.current
+      ) {
+        return;
+      }
       applyPointerPan(e.clientX, e.clientY, dragSnapshotRef.current);
     };
-    const clearDrag = () => {
+    const handleWindowMouseMove = (e: MouseEvent) => {
+      if (activeDragPointerIdRef.current !== null || !dragSnapshotRef.current) {
+        return;
+      }
+      applyPointerPan(e.clientX, e.clientY, dragSnapshotRef.current);
+    };
+    const clearPointerDrag = (e: PointerEvent) => {
+      if (
+        activeDragPointerIdRef.current === null ||
+        e.pointerId !== activeDragPointerIdRef.current
+      ) {
+        return;
+      }
+      activeDragPointerIdRef.current = null;
+      dragSnapshotRef.current = null;
+    };
+    const clearMouseDrag = () => {
+      if (activeDragPointerIdRef.current !== null) return;
+      dragSnapshotRef.current = null;
+    };
+    const clearAllDrag = () => {
+      activeDragPointerIdRef.current = null;
       dragSnapshotRef.current = null;
     };
 
+    window.addEventListener('pointermove', handleWindowPointerMove);
+    window.addEventListener('pointerup', clearPointerDrag);
+    window.addEventListener('pointercancel', clearPointerDrag);
     window.addEventListener('mousemove', handleWindowMouseMove);
-    window.addEventListener('mouseup', clearDrag);
-    window.addEventListener('blur', clearDrag);
+    window.addEventListener('mouseup', clearMouseDrag);
+    window.addEventListener('blur', clearAllDrag);
     return () => {
+      window.removeEventListener('pointermove', handleWindowPointerMove);
+      window.removeEventListener('pointerup', clearPointerDrag);
+      window.removeEventListener('pointercancel', clearPointerDrag);
       window.removeEventListener('mousemove', handleWindowMouseMove);
-      window.removeEventListener('mouseup', clearDrag);
-      window.removeEventListener('blur', clearDrag);
+      window.removeEventListener('mouseup', clearMouseDrag);
+      window.removeEventListener('blur', clearAllDrag);
     };
   }, [applyPointerPan]);
 
@@ -248,6 +282,7 @@ export const FlowMinimap: React.FC<FlowMinimapProps> = ({
       data-testid="flow-minimap"
       role="region"
       aria-label="Flowchart Minimap Navigator"
+      onPointerDown={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
@@ -273,7 +308,7 @@ export const FlowMinimap: React.FC<FlowMinimapProps> = ({
           aria-label="Hide Flowchart Minimap"
           title="Hide Minimap"
           onClick={onClose}
-          className="w-6 h-6 -mr-1 rounded-md flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition"
+          className="sf-coarse-target w-6 h-6 -mr-1 rounded-md flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800 transition"
         >
           <X className="w-3 h-3" aria-hidden="true" />
         </button>
@@ -290,7 +325,40 @@ export const FlowMinimap: React.FC<FlowMinimapProps> = ({
         role="application"
         aria-roledescription="2D flowchart radar"
         aria-label="Interactive Flowchart Radar — Arrow keys to pan, Shift+Arrow to pan faster, Home to center, Escape to hide"
+        style={{ touchAction: 'none' }}
+        onPointerDown={(e) => {
+          if (e.button !== undefined && e.button !== 0) return;
+          e.preventDefault();
+          e.stopPropagation();
+          activeDragPointerIdRef.current = e.pointerId ?? 1;
+          try {
+            (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+          } catch {
+            // ignore synthetic PointerEvent in jsdom
+          }
+          svgRef.current?.focus({ preventScroll: true });
+          const snapshot: MinimapTransformSnapshot = {
+            worldMinX,
+            worldMinY,
+            scale,
+            offsetX,
+            offsetY,
+            svgW,
+            svgH,
+            safeViewW,
+            safeViewH,
+            safeZoom,
+          };
+          dragSnapshotRef.current = snapshot;
+          applyPointerPan(e.clientX, e.clientY, snapshot);
+        }}
         onMouseDown={(e) => {
+          if (
+            activeDragPointerIdRef.current !== null ||
+            dragSnapshotRef.current !== null
+          ) {
+            return;
+          }
           if (e.button !== 0) return;
           e.preventDefault();
           e.stopPropagation();

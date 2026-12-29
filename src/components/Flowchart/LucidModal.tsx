@@ -11,7 +11,9 @@ import {
 } from 'lucide-react';
 import { FlowchartState, NotifyFn } from '../../types/sideflow';
 import {
+  computeDagLayout,
   generateMermaidCode,
+  hasSideflowLayoutMetadata,
   MermaidParseWarning,
   parseMermaidCodeWithWarnings,
   renderCachedMermaidPreview,
@@ -37,18 +39,23 @@ export const LucidModal: React.FC<LucidModalProps> = ({
   const [initialMermaidText, setInitialMermaidText] = useState('');
   const [mermaidText, setMermaidText] = useState('');
   const [lucidUrl, setLucidUrl] = useState('https://lucid.app/documents');
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const [stripLayoutMetadata, setStripLayoutMetadata] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [showDirtyWarning, setShowDirtyWarning] = useState(false);
   const keepEditingBtnRef = useRef<HTMLButtonElement | null>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && !wasOpenRef.current) {
       const generated = generateMermaidCode(flowData);
       setInitialMermaidText(generated);
       setMermaidText(generated);
       setParseError(null);
+      setUrlError(null);
       setShowDirtyWarning(false);
     }
+    wasOpenRef.current = isOpen;
   }, [isOpen, flowData]);
 
   useEffect(() => {
@@ -88,9 +95,16 @@ export const LucidModal: React.FC<LucidModalProps> = ({
     return false;
   };
 
+  const getExportMermaidText = () => {
+    if (!stripLayoutMetadata) return mermaidText;
+    return mermaidText
+      .replace(/^\s*%%\s*@sideflow-layout\s+\{.+\}\s*(?:\r?\n|$)/gm, '')
+      .trimEnd();
+  };
+
   const handleDownloadMermaid = () => {
     try {
-      const blob = new Blob([mermaidText], {
+      const blob = new Blob([getExportMermaidText()], {
         type: 'text/plain;charset=utf-8',
       });
       const url = URL.createObjectURL(blob);
@@ -117,17 +131,29 @@ export const LucidModal: React.FC<LucidModalProps> = ({
   };
 
   const handleCopyMermaid = async () => {
+    const textToCopy = getExportMermaidText();
     try {
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(mermaidText);
+        await navigator.clipboard.writeText(textToCopy);
       } else if (typeof document.execCommand === 'function') {
         const textarea = document.getElementById(
           'lucid-mermaid-output'
         ) as HTMLTextAreaElement | null;
-        textarea?.select();
-        const copied = document.execCommand('copy');
-        if (!copied) {
-          throw new Error('Clipboard access unavailable in this environment');
+        if (textarea && stripLayoutMetadata) {
+          const prevVal = textarea.value;
+          textarea.value = textToCopy;
+          textarea.select();
+          const copied = document.execCommand('copy');
+          textarea.value = prevVal;
+          if (!copied) {
+            throw new Error('Clipboard access unavailable in this environment');
+          }
+        } else {
+          textarea?.select();
+          const copied = document.execCommand('copy');
+          if (!copied) {
+            throw new Error('Clipboard access unavailable in this environment');
+          }
         }
       } else {
         throw new Error('Clipboard access unavailable in this environment');
@@ -135,7 +161,9 @@ export const LucidModal: React.FC<LucidModalProps> = ({
       onNotify(
         'Copied Mermaid Syntax for Lucidchart',
         'check',
-        'Ready to paste into Lucidchart',
+        stripLayoutMetadata
+          ? 'Clean Mermaid (layout metadata stripped) ready to paste'
+          : 'Ready to paste into Lucidchart',
         { variant: 'success' }
       );
     } catch (err) {
@@ -165,22 +193,48 @@ export const LucidModal: React.FC<LucidModalProps> = ({
       return;
     }
 
+    const nextFlow: FlowchartState = {
+      ...parsed,
+      nodes: hasSideflowLayoutMetadata(mermaidText)
+        ? parsed.nodes
+        : computeDagLayout(parsed),
+    };
+
     setParseError(null);
     setShowDirtyWarning(false);
     if (onUpdateFlowData) {
-      onUpdateFlowData(parsed);
+      onUpdateFlowData(nextFlow);
       onNotify(
         'Synced Mermaid Code to Canvas',
         'check',
-        `${parsed.nodes.length} nodes • ${parsed.edges.length} connections`,
+        `${nextFlow.nodes.length} nodes • ${nextFlow.edges.length} connections`,
         { variant: 'success' }
       );
       onClose();
     }
   };
 
+  const isValidLucidHttpUrl = (raw: string): boolean => {
+    try {
+      const parsed = new URL(raw);
+      return (
+        (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+        Boolean(parsed.hostname)
+      );
+    } catch {
+      return false;
+    }
+  };
+
   const handleOpenLucidchart = async () => {
     const url = lucidUrl.trim() || 'https://lucid.app/documents';
+    if (!isValidLucidHttpUrl(url)) {
+      const msg = 'Enter a valid https:// or http:// Lucidchart URL.';
+      setUrlError(msg);
+      onNotify('Invalid Lucidchart URL', 'zap', msg, { variant: 'error' });
+      return;
+    }
+    setUrlError(null);
     onNotify('Opening Lucidchart...', 'share-2', url);
     const res = await executeAppCommand(url);
     if (res && !res.success && res.error) {
@@ -317,8 +371,20 @@ export const LucidModal: React.FC<LucidModalProps> = ({
           }}
           className="w-full h-36 bg-slate-950 border border-slate-500/80 rounded-xl p-3 font-mono text-xs text-emerald-300 focus:outline-none focus:border-indigo-500 select-text"
         />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              data-testid="lucid-strip-metadata-checkbox"
+              checked={stripLayoutMetadata}
+              onChange={(e) => setStripLayoutMetadata(e.target.checked)}
+              className="rounded border-slate-500/80 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+            />
+            <span>Strip SideFlow layout metadata</span>
+          </label>
+        </div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-400 font-mono">
-          <span>{`Shapes: ["Box"] {"Dec"} (["Term"]) [("DB")] [["Sub"]] [/"IO"/] (("Circ")) {{"Hex"}} >"Flag"]`}</span>
+          <span>{`Shapes: ["Box"] {"Dec"} (["Term"]) [("DB")] [["Sub"]] [/"IO"/] (("Circ")) {{"Hex"}} >"Flag"] [\\"Man"/] [/"Trap"\\] @{shape:doc} @{shape:delay} @{shape:note}`}</span>
           <span>•</span>
           <span>{`Links: --> -.-> ==> <--> --- --o --x`}</span>
           <span>•</span>
@@ -430,8 +496,13 @@ export const LucidModal: React.FC<LucidModalProps> = ({
           <input
             id="lucid-url-input"
             type="text"
+            aria-invalid={Boolean(urlError)}
+            aria-describedby={urlError ? 'lucid-url-error' : undefined}
             value={lucidUrl}
-            onChange={(e) => setLucidUrl(e.target.value)}
+            onChange={(e) => {
+              setLucidUrl(e.target.value);
+              if (urlError) setUrlError(null);
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleOpenLucidchart();
             }}
@@ -446,6 +517,16 @@ export const LucidModal: React.FC<LucidModalProps> = ({
             <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>
+        {urlError && (
+          <p
+            id="lucid-url-error"
+            data-testid="lucid-url-error"
+            role="alert"
+            className="text-[11px] text-rose-300"
+          >
+            {urlError}
+          </p>
+        )}
       </div>
     </Modal>
   );

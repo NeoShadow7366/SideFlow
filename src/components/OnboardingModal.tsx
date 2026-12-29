@@ -43,6 +43,9 @@ export interface OnboardingModalProps {
   onChangeMonitorSettings: (next: MonitorSettings) => void;
 }
 
+const PILL_SWITCH_TRACK_CLASS =
+  "sf-pill-switch-track relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-slate-800 border border-slate-500/80 transition-colors peer-checked:bg-indigo-600 peer-checked:border-indigo-500 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:[outline-color:var(--sf-focus-ring)] peer-disabled:opacity-45 after:content-[''] after:h-3.5 after:w-3.5 after:translate-x-0.5 after:rounded-full after:bg-white after:transition-transform peer-checked:after:translate-x-4";
+
 const SHORTCUT_PRESETS: Array<{
   id: string;
   config: ShortcutConfig;
@@ -269,11 +272,14 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               </div>
               <input
                 type="checkbox"
+                role="switch"
+                aria-checked={!isPinned}
                 data-testid="onboarding-autohide-toggle"
                 checked={!isPinned}
                 onChange={(e) => onTogglePin(!e.target.checked)}
-                className="w-4 h-4 accent-indigo-500 rounded cursor-pointer"
+                className="sr-only peer"
               />
+              <span aria-hidden="true" className={PILL_SWITCH_TRACK_CLASS} />
             </label>
 
             <label className="flex items-center justify-between gap-3 pt-2.5 border-t border-slate-800 cursor-pointer">
@@ -287,11 +293,14 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               </div>
               <input
                 type="checkbox"
+                role="switch"
+                aria-checked={openAtLogin}
                 data-testid="onboarding-login-toggle"
                 checked={openAtLogin}
                 onChange={(e) => onToggleOpenAtLogin(e.target.checked)}
-                className="w-4 h-4 accent-indigo-500 rounded cursor-pointer"
+                className="sr-only peer"
               />
+              <span aria-hidden="true" className={PILL_SWITCH_TRACK_CLASS} />
             </label>
           </div>
         </div>
@@ -525,7 +534,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
           <button
             type="button"
             data-testid="onboarding-skip-btn"
-            onClick={onComplete}
+            onClick={onClose}
             className="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-xs text-slate-400 hover:text-slate-200 transition"
           >
             Skip Setup

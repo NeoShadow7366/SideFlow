@@ -261,6 +261,10 @@ describe('SideFlow Phase 1-4 UI/UX & WCAG 2.2 AA Accessibility Suite', () => {
       expect(initialNodeCount).toBeGreaterThan(0);
 
       fireEvent.click(screen.getByRole('button', { name: /Clear Canvas/i }));
+      const clearDialog = screen.getByTestId('confirm-clear-canvas-modal');
+      expect(clearDialog).toHaveAttribute('role', 'alertdialog');
+      fireEvent.click(screen.getByTestId('confirm-clear-canvas-btn'));
+
       expect(screen.queryAllByTestId(/^flow-node-/)).toHaveLength(0);
       expect(screen.getByText(/Flowchart Canvas is Empty/i)).toBeInTheDocument();
 

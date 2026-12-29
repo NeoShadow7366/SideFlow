@@ -34,6 +34,8 @@ interface DrawerCardProps {
   drawer: AppDrawer;
   filteredApps: AppItem[];
   isFiltering?: boolean;
+  effectiveCollapsed?: boolean;
+  otherDrawers?: { id: string; title: string }[];
   canDeleteDrawer?: boolean;
   isLocked?: boolean;
   dockEffect?: DockHoverEffect;
@@ -46,6 +48,7 @@ interface DrawerCardProps {
   onRenameDrawer: (drawerId: string, newTitle: string) => void;
   onChangeSort?: (drawerId: string, sortBy: DrawerSortMode) => void;
   onSyncFolder?: (drawerId: string) => void;
+  onRelinkFolder?: (drawerId: string) => void;
   folderError?: string;
   onClearFolderError?: (drawerId: string) => void;
   onBrowseFiles: (drawerId: string) => void;
@@ -80,6 +83,8 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
   drawer,
   filteredApps,
   isFiltering = false,
+  effectiveCollapsed,
+  otherDrawers = [],
   canDeleteDrawer = true,
   isLocked = false,
   dockEffect = 'zoom',
@@ -92,6 +97,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
   onRenameDrawer,
   onChangeSort,
   onSyncFolder,
+  onRelinkFolder,
   folderError,
   onClearFolderError,
   onBrowseFiles,
@@ -113,6 +119,10 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
   const [titleDraft, setTitleDraft] = useState(drawer.title);
   const [isActionsMenuOpen, setIsActionsMenuOpen] = useState(false);
   const actionsMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const isCollapsed =
+    typeof effectiveCollapsed === 'boolean'
+      ? effectiveCollapsed
+      : drawer.collapsed;
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -216,7 +226,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
       <div className="px-3.5 py-2 bg-slate-900/60 border-b border-slate-800/60 flex flex-wrap items-center justify-between gap-2">
         {isEditingTitle ? (
           <div className="flex items-center gap-2 min-w-0 flex-1">
-            {drawer.collapsed ? (
+            {isCollapsed ? (
               <Folder className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
             ) : (
               <FolderOpen className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
@@ -259,7 +269,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
           <button
             type="button"
             data-testid={`drawer-toggle-${drawer.id}`}
-            aria-expanded={!drawer.collapsed}
+            aria-expanded={!isCollapsed}
             aria-label={`${drawer.title} drawer (${filteredApps.length} apps)`}
             onClick={() => onToggleCollapse(drawer.id)}
             onDoubleClick={(e) => {
@@ -277,12 +287,12 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
             title="Click to expand/collapse • Double-click or F2 to rename"
             className="flex items-center gap-2 min-w-0 flex-1 text-left min-h-[28px] py-1 rounded-lg hover:text-white transition cursor-pointer"
           >
-            {drawer.collapsed ? (
+            {isCollapsed ? (
               <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
             ) : (
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
             )}
-            {drawer.collapsed ? (
+            {isCollapsed ? (
               <Folder className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
             ) : (
               <FolderOpen className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
@@ -550,7 +560,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
                 type="button"
                 data-testid={`drawer-folder-retry-${drawer.id}`}
                 onClick={() => onSyncFolder(drawer.id)}
-                className="min-h-[24px] px-2 py-0.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-xs font-medium text-white transition"
+                className="min-h-[24px] sf-coarse-target px-2 py-0.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-xs font-medium text-white transition"
               >
                 Retry
               </button>
@@ -558,8 +568,12 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
             <button
               type="button"
               data-testid={`drawer-folder-browse-${drawer.id}`}
-              onClick={() => onBrowseFiles(drawer.id)}
-              className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-xs text-slate-200 transition"
+              onClick={() =>
+                onRelinkFolder
+                  ? onRelinkFolder(drawer.id)
+                  : onBrowseFiles(drawer.id)
+              }
+              className="min-h-[24px] sf-coarse-target px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-500/80 text-xs text-slate-200 transition"
             >
               Browse
             </button>
@@ -569,7 +583,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
                 data-testid={`drawer-folder-dismiss-${drawer.id}`}
                 aria-label={`Dismiss folder error for ${drawer.title}`}
                 onClick={() => onClearFolderError(drawer.id)}
-                className="min-h-[24px] px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 hover:text-white transition"
+                className="min-h-[24px] sf-coarse-target px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 hover:text-white transition"
               >
                 Dismiss
               </button>
@@ -578,7 +592,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
         </div>
       )}
 
-      {!drawer.collapsed && (
+      {!isCollapsed && (
         <div className={`px-3 pt-4 pb-3 grid ${gridColsClass}`}>
           {filteredApps.length > 0 ? (
             filteredApps.map((app, idx) => (
@@ -597,6 +611,7 @@ export const DrawerCard: React.FC<DrawerCardProps> = React.memo(({
                 dockIconSize={dockIconSize}
                 canMoveLeft={idx > 0}
                 canMoveRight={idx < filteredApps.length - 1}
+                otherDrawers={otherDrawers}
                 onLaunch={onLaunchApp}
                 onLaunchWithFile={onLaunchWithFile}
                 onReorderApp={onReorderApp}

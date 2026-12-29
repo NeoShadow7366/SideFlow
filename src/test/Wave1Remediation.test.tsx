@@ -96,11 +96,10 @@ describe('SideFlow Wave 1 UI/UX Remediation Acceptance & Regression Suite', () =
   });
 
   describe('1. Shell, Edge-Tab, Header, Onboarding & Global Focus (P-101..P-107, P-502)', () => {
-    it('P-101: applies container-query wide-studio collapse at <=355px and left-edge clearance in Web (pr-3) vs Electron (pr-6)', () => {
+    it('P-101: applies container-query wide-studio collapse at <=380px and left-edge clearance in Web (pr-3) vs Electron (pr-6)', () => {
       const indexCss = readWorkspaceFile('src/index.css');
-      expect(indexCss).toContain('@container sf-header (max-width: 355px)');
-      expect(indexCss).toMatch(/\.cq-header-wide-studio\s*\{\s*display:\s*none;/);
       expect(indexCss).toContain('@container sf-header (max-width: 380px)');
+      expect(indexCss).toMatch(/\.cq-header-wide-studio\s*\{\s*display:\s*none;/);
 
       const { rerender } = render(
         <Header
@@ -863,7 +862,8 @@ describe('SideFlow Wave 1 UI/UX Remediation Acceptance & Regression Suite', () =
       );
       fireEvent.mouseDown(node1, { button: 0 });
       fireEvent.mouseUp(window);
-      expect(node1).toHaveAttribute('aria-selected', 'true');
+      expect(node1).toHaveAttribute('aria-current', 'true');
+      expect(node1).toHaveAttribute('data-selected', 'true');
 
       // F6 moves focus to selected-node-toolbar-n1 (role="toolbar") and Escape restores to node1
       node1.focus();
@@ -1210,7 +1210,7 @@ describe('SideFlow Wave 1 UI/UX Remediation Acceptance & Regression Suite', () =
       expect(r2c2Cell.style.backgroundColor).toBe('rgb(11, 51, 38)');
       expect(r1c1Cell.style.backgroundColor).toBe('');
 
-      // P-408 & P-409: RichInlineEditable aria-multiline, aria-haspopup="listbox", aria-expanded, aria-activedescendant
+      // P-408 & P-409: RichInlineEditable aria-multiline, aria-haspopup="listbox", data-slash-menu-open, aria-controls, aria-activedescendant
       const surface = screen.getByTestId('jira-adf-editor-surface');
       const editables = surface.querySelectorAll<HTMLElement>(
         '[contenteditable="true"]'
@@ -1218,7 +1218,8 @@ describe('SideFlow Wave 1 UI/UX Remediation Acceptance & Regression Suite', () =
       const firstEditable = editables[0];
       expect(firstEditable).toHaveAttribute('aria-multiline', 'true');
       expect(firstEditable).toHaveAttribute('aria-haspopup', 'listbox');
-      expect(firstEditable).toHaveAttribute('aria-expanded', 'false');
+      expect(firstEditable).not.toHaveAttribute('aria-expanded');
+      expect(firstEditable).toHaveAttribute('data-slash-menu-open', 'false');
 
       fireEvent.focus(firstEditable);
       firstEditable.textContent = '/';
@@ -1227,7 +1228,11 @@ describe('SideFlow Wave 1 UI/UX Remediation Acceptance & Regression Suite', () =
       await waitFor(() => {
         expect(screen.getByTestId('jira-slash-menu')).toBeInTheDocument();
       });
-      expect(firstEditable).toHaveAttribute('aria-expanded', 'true');
+      expect(firstEditable).toHaveAttribute('data-slash-menu-open', 'true');
+      expect(firstEditable).toHaveAttribute(
+        'aria-controls',
+        'jira-slash-menu-listbox'
+      );
       const initialActive = firstEditable.getAttribute('aria-activedescendant');
       expect(initialActive).toMatch(/^jira-slash-opt-/);
 

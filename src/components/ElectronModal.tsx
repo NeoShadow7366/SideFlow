@@ -66,9 +66,9 @@ export const ElectronModal: React.FC<ElectronModalProps> = ({
             <Terminal className="w-4 h-4" aria-hidden="true" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-white">
+            <h2 className="text-sm font-semibold text-white">
               Run SideFlow as a Native OS Background Tray App
-            </h3>
+            </h2>
             <p className="text-[11px] text-slate-400">
               Electron main process script for System Tray, Global Shortcut
               &amp; .exe / .app Launching

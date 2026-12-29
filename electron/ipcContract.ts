@@ -154,7 +154,11 @@ export interface AppGlobalHotkeyBinding {
 
 export interface ClipboardHistoryEntry {
   id: string;
+  type?: 'text' | 'image';
   text: string;
+  imageDataUrl?: string;
+  imageWidth?: number;
+  imageHeight?: number;
   capturedAt: number;
   pinned?: boolean;
 }
@@ -281,6 +285,7 @@ export interface SideFlowElectronBridge {
     modelSize?: WhisperModelId;
     preferEngine?: SttEngineMode;
     promptContext?: string;
+    vocabulary?: string[];
     lowLatency?: boolean;
     isPartial?: boolean;
     preTrimmed?: boolean;
@@ -290,6 +295,7 @@ export interface SideFlowElectronBridge {
   setAutoLaunch?: (enabled: boolean) => Promise<AutoLaunchState>;
   getUpdateStatus?: () => Promise<AppUpdateState>;
   checkForUpdates?: () => Promise<AppUpdateState>;
+  cancelUpdateDownload?: () => Promise<{ success: boolean; error?: string }>;
   installUpdateNow?: () => Promise<{ success: boolean; error?: string }>;
   onUpdateStatus?: (callback: (state: AppUpdateState) => void) => () => void;
   addWordToSpellCheckerDictionary?: (word: string) => Promise<boolean>;
@@ -306,9 +312,17 @@ export interface SideFlowElectronBridge {
   onClipboardTextCaptured?: (
     callback: (payload: { text: string; capturedAt: number }) => void
   ) => () => void;
+  onClipboardImageCaptured?: (
+    callback: (payload: {
+      dataUrl: string;
+      width: number;
+      height: number;
+      capturedAt: number;
+    }) => void
+  ) => () => void;
   setAppHotkeys?: (
     bindings: AppGlobalHotkeyBinding[]
-  ) => Promise<{ registeredCount: number }>;
+  ) => Promise<{ registeredCount: number; skippedConflicts?: string[] }>;
   onAppHotkeyTriggered?: (
     callback: (payload: { id: string; name: string; cmd: string }) => void
   ) => () => void;

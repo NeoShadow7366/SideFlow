@@ -626,6 +626,19 @@ padding margin shadow gradient opacity blur transition animation hover focus act
 disabled checked selected expanded collapsed pinned unpinned untitled preview split
 dictate dictating transcript transcription microphone loopback speaker channel
 latency model engine local native hybrid offline online sync synced auto
+colour colours coloured colouring colourful analyse analysed analysing analyses
+centre centres centred centring organise organised organising organisation organisations
+favourite favourites favour favoured behaviour behaviours behavioural programme programmes programmed
+humour honour honoured labour neighbour neighbourhood flavour realise realised realising
+recognise recognised recognising customise customised customising optimise optimised optimising
+prioritise prioritised prioritising summarise summarised summarising synchronise synchronised synchronising
+visualise visualised visualising catalogue dialogues cancelled cancelling labelled labelling
+travelled travelling modelled modelling defence offence licence practise practised
+grey cheque tyre aluminium artefact harbour parlour rumour splendour vigour valour
+endeavour theatre metre litre kilometre fibre calibre sombre manoeuvre marvellous
+jewellery skilful wilful fulfil enrol enrolment instalment judgement acknowledgement ageing
+apologise authorise authorisation characterise categorise specialise standardise utilised utilise utilisation
+generalise normalise serialise deserialise serialisation verification
 `;
 
 const IRREGULAR_WORDS = [
@@ -737,6 +750,11 @@ const IRREGULAR_WORDS = [
   "i've", "you've", "we've", "they've", "i'd", "you'd", "he'd", "she'd",
   "we'd", "they'd", "i'll", "you'll", "he'll", "she'll", "we'll", "they'll",
   "that's", "what's", "where's", "who's", "how's", "let's", "there's", "here's",
+  "it'll", "that'll", "who'll", "what'll", "where'll", "there'll", "here'll",
+  "would've", "could've", "should've", "might've", "must've",
+  "she'll", "he'll", "it'd", "that'd", "who'd", "there'd",
+  "when's", "why's", "everyone's", "someone's", "nobody's",
+  "needn't", "shan't", "y'all", "ain't",
 ];
 
 // Build fast lookup structures lazily on first spellcheck invocation (zero cold-boot cost)
@@ -997,6 +1015,17 @@ export function matchWordCase(sourceWord: string, suggestion: string): string {
 }
 
 /**
+ * Returns true when `lang` explicitly specifies a non-English locale (e.g. `es-ES`, `fr-FR`, `de-DE`, `ja-JP`),
+ * so English-only JS underlining can step aside for native Electron Hunspell.
+ */
+export function isNonEnglishSpellcheckLang(lang?: string): boolean {
+  if (!lang || typeof lang !== 'string') return false;
+  const trimmed = lang.trim().toLowerCase();
+  if (!trimmed) return false;
+  return !trimmed.startsWith('en');
+}
+
+/**
  * Checks whether a single word token is spelled correctly.
  * Ignores numbers, acronyms (ALL CAPS <= 5 chars), URLs, code identifiers,
  * and words in `customDictionary` or `ignoredWords`.
@@ -1004,8 +1033,10 @@ export function matchWordCase(sourceWord: string, suggestion: string): string {
 export function isWordSpelledCorrectly(
   rawWord: string,
   customDictionary?: Iterable<string>,
-  ignoredWords?: Iterable<string>
+  ignoredWords?: Iterable<string>,
+  lang?: string
 ): boolean {
+  if (isNonEnglishSpellcheckLang(lang)) return true;
   const cleaned = rawWord.replace(/^['’]+|['’]+$/g, '').trim();
   if (cleaned.length <= 1) return true;
 
@@ -1061,7 +1092,7 @@ export function isWordSpelledCorrectly(
   if (lower.includes('-')) {
     const parts = lower.split('-').filter(Boolean);
     return parts.every((p) =>
-      isWordSpelledCorrectly(p, customDictionary, ignoredWords)
+      isWordSpelledCorrectly(p, customDictionary, ignoredWords, lang)
     );
   }
 
@@ -1154,12 +1185,19 @@ export function getSpellingSuggestions(
     maxSuggestions?: number;
     customDictionary?: Iterable<string>;
     nativeSuggestions?: string[];
+    lang?: string;
   }
 ): string[] {
   ensureDictionaryInitialized();
   const maxSuggestions = options?.maxSuggestions ?? 5;
   const cleaned = rawWord.replace(/^['’]+|['’]+$/g, '').trim();
   if (!cleaned) return [];
+  if (isNonEnglishSpellcheckLang(options?.lang)) {
+    return (options?.nativeSuggestions || [])
+      .map((w) => w.trim())
+      .filter(Boolean)
+      .slice(0, maxSuggestions);
+  }
 
   const normalized = cleaned.replace(/’/g, "'");
   const lower = normalized.toLowerCase();
@@ -1171,8 +1209,9 @@ export function getSpellingSuggestions(
   const nativeList = options?.nativeSuggestions
     ? options.nativeSuggestions.map((w) => w.trim()).filter(Boolean)
     : [];
+  const langKey = (options?.lang || '').trim().toLowerCase();
 
-  const cacheKey = `${cleaned}|${maxSuggestions}|${customList.join(',')}|${nativeList.join(',')}`;
+  const cacheKey = `${cleaned}|${maxSuggestions}|${langKey}|${customList.join(',')}|${nativeList.join(',')}`;
   const cached = suggestionRankingCache.get(cacheKey);
   if (cached) {
     return [...cached];
@@ -1376,9 +1415,11 @@ export function findMisspellingsInText(
     ignoredWords?: Iterable<string>;
     maxMatches?: number;
     includeSuggestions?: boolean;
+    lang?: string;
   }
 ): MisspellingMatch[] {
   if (!text || !text.trim()) return [];
+  if (isNonEnglishSpellcheckLang(options?.lang)) return [];
   const skipRanges = options?.isMarkdown ? buildMarkdownSkipRanges(text) : [];
   const maxMatches = options?.maxMatches ?? 100;
   const includeSuggestions = options?.includeSuggestions !== false;
@@ -1399,7 +1440,8 @@ export function findMisspellingsInText(
       !isWordSpelledCorrectly(
         word,
         options?.customDictionary,
-        options?.ignoredWords
+        options?.ignoredWords,
+        options?.lang
       )
     ) {
       const ctxStart = Math.max(0, start - 18);
@@ -1418,6 +1460,7 @@ export function findMisspellingsInText(
         suggestions: includeSuggestions
           ? getSpellingSuggestions(word, {
               customDictionary: options?.customDictionary,
+              lang: options?.lang,
             })
           : [],
         contextSnippet,
@@ -1568,8 +1611,10 @@ export function findMisspellingsInAdfDoc(
     ignoredWords?: Iterable<string>;
     maxMatches?: number;
     includeSuggestions?: boolean;
+    lang?: string;
   }
 ): MisspellingMatch[] {
+  if (isNonEnglishSpellcheckLang(options?.lang)) return [];
   const matches: MisspellingMatch[] = [];
   const maxMatches = options?.maxMatches ?? 100;
   const includeSuggestions = options?.includeSuggestions !== false;
@@ -1595,7 +1640,8 @@ export function findMisspellingsInAdfDoc(
         !isWordSpelledCorrectly(
           word,
           options?.customDictionary,
-          options?.ignoredWords
+          options?.ignoredWords,
+          options?.lang
         )
       ) {
         const ctxStart = Math.max(0, start - 18);
@@ -1612,6 +1658,7 @@ export function findMisspellingsInAdfDoc(
           suggestions: includeSuggestions
             ? getSpellingSuggestions(word, {
                 customDictionary: options?.customDictionary,
+                lang: options?.lang,
               })
             : [],
           contextSnippet,

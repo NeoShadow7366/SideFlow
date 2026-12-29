@@ -8,6 +8,7 @@ const storeHydrationCache = new WeakMap<
 const authoritativeStoreMap = new WeakMap<object, Record<string, unknown>>();
 
 const LOCAL_STORAGE_SYNC_EVENT = 'sideflow:local-storage-sync';
+export const STORAGE_WRITE_FAILED_EVENT = 'sideflow:storage-write-failed';
 const MIGRATION_FLAG_KEY = '__sideflow_store_v2_migrated';
 
 interface LocalStorageSyncDetail {
@@ -220,6 +221,26 @@ export function writeSharedStorage<T>(key: string, value: T): void {
     } catch (error) {
       // Never block Electron storeSet or React state updates if browser localStorage hits 5MB quota
       console.warn(`[SideFlow] Error writing localStorage key "${key}":`, error);
+      const isQuotaError =
+        (error instanceof DOMException &&
+          (error.name === 'QuotaExceededError' ||
+            error.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+            error.code === 22 ||
+            error.code === 1014)) ||
+        (error instanceof Error &&
+          /quota/i.test(`${error.name} ${error.message}`));
+      if (
+        isQuotaError &&
+        !window.sideflow &&
+        typeof window !== 'undefined' &&
+        typeof window.dispatchEvent === 'function'
+      ) {
+        window.dispatchEvent(
+          new CustomEvent<{ key: string }>(STORAGE_WRITE_FAILED_EVENT, {
+            detail: { key },
+          })
+        );
+      }
     }
   }
 

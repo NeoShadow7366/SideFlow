@@ -57,8 +57,10 @@ import {
   readSharedStorage,
   writeSharedStorage,
   removeSharedStorage,
+  STORAGE_WRITE_FAILED_EVENT,
 } from './hooks/useLocalStorage';
 import {
+  APP_VERSION,
   defaultDrawers,
   defaultFlowData,
   defaultMonitorSettings,
@@ -91,10 +93,12 @@ import {
 import {
   DEFAULT_CLIPBOARD_HISTORY_SETTINGS,
   clearUnpinnedClipboardEntries,
+  normalizeClipboardHistoryEntries,
   pruneExpiredClipboardEntries,
   removeClipboardEntry,
   togglePinClipboardEntry,
   upsertClipboardEntry,
+  upsertClipboardImageEntry,
 } from './utils/clipboardHistory';
 import { Header } from './components/Header';
 import { DockView } from './components/DockDrawers/DockView';
@@ -237,7 +241,7 @@ export const App: React.FC = () => {
 
   const [updateState, setUpdateState] = useState<AppUpdateState>({
     status: 'idle',
-    currentVersion: '1.0.0',
+    currentVersion: APP_VERSION,
   });
   const [isPanelOpen, setIsPanelOpen] = useState<boolean>(true);
   const [isResizingPanel, setIsResizingPanel] = useState<boolean>(false);
@@ -710,6 +714,16 @@ export const App: React.FC = () => {
     return () => window.clearInterval(interval);
   }, [isElectronWindow]);
 
+  const pruneClipboardBeforePaletteOpen = useCallback(() => {
+    setClipboardHistory((prev) => {
+      const pruned = pruneExpiredClipboardEntries(
+        prev,
+        clipboardSettingsRef.current.retentionHours
+      );
+      return pruned.length === prev.length ? prev : pruned;
+    });
+  }, [setClipboardHistory]);
+
   // Electron IPC listeners
   useEffect(() => {
     const unsubVisibility = window.sideflow?.onSetPanelVisibility?.((visible) => {
@@ -769,6 +783,7 @@ export const App: React.FC = () => {
         setIsRecordingHotkey(false);
         commandPaletteOpenedFromClosedRef.current = !isPanelOpenRef.current;
         commandPaletteDidNavigateRef.current = false;
+        pruneClipboardBeforePaletteOpen();
         window.dispatchEvent(new CustomEvent('sideflow:dismiss-portals'));
         setIsPanelOpen(true);
         setIsCommandPaletteOpen(true);
@@ -785,7 +800,7 @@ export const App: React.FC = () => {
       unsubOpenOnboarding?.();
       unsubOpenCommandPalette?.();
     };
-  }, [togglePanel, setMonitorSettings, notify]);
+  }, [togglePanel, setMonitorSettings, notify, pruneClipboardBeforePaletteOpen]);
 
   // Keep OS-wide per-app global hotkeys synchronized with Electron (paused while recording a hotkey)
   useEffect(() => {
@@ -798,7 +813,8 @@ export const App: React.FC = () => {
     for (const drawer of drawers) {
       for (const app of drawer.apps) {
         const hk = app.hotkey?.trim();
-        if (hk && hk.includes('+')) {
+        const isStandaloneFKey = /^F(?:[1-9]|1[0-2])$/i.test(hk || '');
+        if (hk && (hk.includes('+') || isStandaloneFKey)) {
           bindings.push({
             id: app.id,
             name: app.name,
@@ -809,10 +825,19 @@ export const App: React.FC = () => {
         }
       }
     }
-    void Promise.resolve(window.sideflow.setAppHotkeys(bindings)).catch(
-      () => {}
-    );
-  }, [drawers, isRecordingHotkey, isRecordingAppHotkey]);
+    void Promise.resolve(window.sideflow.setAppHotkeys(bindings))
+      .then((res) => {
+        if (res?.skippedConflicts && res.skippedConflicts.length > 0) {
+          notify(
+            'App Hotkey Conflict',
+            'zap',
+            `Skipped conflicting shortcut(s): ${res.skippedConflicts.join(', ')}`,
+            { variant: 'warning' }
+          );
+        }
+      })
+      .catch(() => {});
+  }, [drawers, isRecordingHotkey, isRecordingAppHotkey, notify]);
 
   // Prune expired unpinned clipboard history on startup and subscribe to opt-in Electron capture
   useEffect(() => {
@@ -845,8 +870,52 @@ export const App: React.FC = () => {
         );
       }
     );
-    return () => unsubClipboard?.();
+    const unsubClipboardImg = window.sideflow?.onClipboardImageCaptured?.(
+      ({ dataUrl, width, height, capturedAt }) => {
+        const cfg = clipboardSettingsRef.current;
+        if (!cfg.enabled || cfg.paused) return;
+        setClipboardHistory((prev) =>
+          upsertClipboardImageEntry(
+            prev,
+            { dataUrl, width, height },
+            cfg,
+            capturedAt
+          )
+        );
+      }
+    );
+    return () => {
+      unsubClipboard?.();
+      unsubClipboardImg?.();
+    };
   }, [setClipboardHistory]);
+
+  // Warn once (debounced) in Web mode when browser localStorage hits QuotaExceededError
+  useEffect(() => {
+    let lastQuotaToastAt = 0;
+    const handleStorageWriteFailed = (e: Event) => {
+      const now = Date.now();
+      if (now - lastQuotaToastAt < 10_000) return;
+      lastQuotaToastAt = now;
+      const detail = (e as CustomEvent<{ key?: string }>).detail;
+      notify(
+        'Browser Storage Limit Reached',
+        'zap',
+        `Could not persist ${detail?.key || 'workspace data'} — Export Config JSON or switch to Desktop App`,
+        { variant: 'warning', durationMs: 7000 }
+      );
+    };
+    window.addEventListener(
+      STORAGE_WRITE_FAILED_EVENT,
+      handleStorageWriteFailed
+    );
+    return () => {
+      window.removeEventListener(
+        STORAGE_WRITE_FAILED_EVENT,
+        handleStorageWriteFailed
+      );
+    };
+  }, [notify]);
 
   // Sync active theme preset to document root (P-118)
   useEffect(() => {
@@ -1025,11 +1094,11 @@ export const App: React.FC = () => {
         }
 
         // Require at least one modifier key so single character keys don't hijack typing
-        if (!e.ctrlKey && !e.altKey && !e.shiftKey) {
+        if (!e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
           notify(
             'Modifier Key Required',
             'zap',
-            'Hold Ctrl, Alt, or Shift + Key (or Esc to cancel)'
+            'Hold Ctrl, Alt, Shift, or Meta + Key (or Esc to cancel)'
           );
           return;
         }
@@ -1038,15 +1107,49 @@ export const App: React.FC = () => {
         if (e.ctrlKey) parts.push('Ctrl');
         if (e.altKey) parts.push('Alt');
         if (e.shiftKey) parts.push('Shift');
+        if (e.metaKey) parts.push('Super');
+
+        const PUNCTUATION_KEY_MAP: Record<string, string> = {
+          '-': 'Minus',
+          _: 'Minus',
+          '+': 'Plus',
+          '=': 'Equal',
+          ',': 'Comma',
+          '<': 'Comma',
+          '.': 'Period',
+          '>': 'Period',
+          '/': 'Slash',
+          '?': 'Slash',
+          '\\': 'Backslash',
+          '|': 'Backslash',
+          '[': 'BracketLeft',
+          '{': 'BracketLeft',
+          ']': 'BracketRight',
+          '}': 'BracketRight',
+          ';': 'Semicolon',
+          ':': 'Semicolon',
+          "'": 'Quote',
+          '"': 'Quote',
+          '`': 'Backquote',
+          '~': 'Backquote',
+          ArrowLeft: 'Left',
+          ArrowRight: 'Right',
+          ArrowUp: 'Up',
+          ArrowDown: 'Down',
+        };
         const keyName =
-          e.code === 'Space' || e.key === ' ' ? 'Space' : e.key.toUpperCase();
+          e.code === 'Space' || e.key === ' '
+            ? 'Space'
+            : PUNCTUATION_KEY_MAP[e.key] ||
+              (e.key.length === 1 ? e.key.toUpperCase() : e.key);
         parts.push(keyName);
 
         const label = parts.join(' + ');
-        const newShortcut: ShortcutConfig = {
+        const newShortcut: ShortcutConfig & { meta?: boolean } = {
           alt: e.altKey,
           ctrl: e.ctrlKey,
           shift: e.shiftKey,
+          ...(e.metaKey ? { meta: true } : {}),
           code: e.code,
           key: e.key.toLowerCase(),
           label,
@@ -1096,12 +1199,14 @@ export const App: React.FC = () => {
         if (!isPanelOpen) {
           commandPaletteOpenedFromClosedRef.current = true;
           commandPaletteDidNavigateRef.current = false;
+          pruneClipboardBeforePaletteOpen();
           window.dispatchEvent(new CustomEvent('sideflow:dismiss-portals'));
           togglePanel(true);
           setIsCommandPaletteOpen(true);
         } else if (!isCommandPaletteOpen) {
           commandPaletteOpenedFromClosedRef.current = false;
           commandPaletteDidNavigateRef.current = false;
+          pruneClipboardBeforePaletteOpen();
           window.dispatchEvent(new CustomEvent('sideflow:dismiss-portals'));
           setIsCommandPaletteOpen(true);
         } else {
@@ -1147,6 +1252,9 @@ export const App: React.FC = () => {
       const matchAlt = Boolean(shortcut.alt) === e.altKey;
       const matchCtrl = Boolean(shortcut.ctrl) === e.ctrlKey;
       const matchShift = Boolean(shortcut.shift) === e.shiftKey;
+      const matchMeta =
+        Boolean((shortcut as ShortcutConfig & { meta?: boolean }).meta) ===
+        e.metaKey;
       const normalizedKey = (shortcut.key || '').toLowerCase();
       const matchKey =
         (shortcut.code && e.code === shortcut.code) ||
@@ -1154,7 +1262,7 @@ export const App: React.FC = () => {
           (e.code === 'Space' || e.key === ' ')) ||
         e.key.toLowerCase() === normalizedKey;
 
-      if (matchAlt && matchCtrl && matchShift && matchKey) {
+      if (matchAlt && matchCtrl && matchShift && matchMeta && matchKey) {
         e.preventDefault();
         handleShortcutToggle();
         return;
@@ -1230,6 +1338,7 @@ export const App: React.FC = () => {
     dismissToastById,
     togglePanel,
     notify,
+    pruneClipboardBeforePaletteOpen,
   ]);
 
   const handleResetHotkey = () => {
@@ -1447,7 +1556,7 @@ export const App: React.FC = () => {
     );
 
     const backup = {
-      version: '1.9.1',
+      version: APP_VERSION,
       exportedAt: new Date().toISOString(),
       drawers,
       flowData,
@@ -1473,6 +1582,8 @@ export const App: React.FC = () => {
       spellcheckEnabled,
       customDictionary,
       sttSettings,
+      clipboardSettings: clipboardSettingsRef.current,
+      clipboardHistory: normalizeClipboardHistoryEntries(clipboardHistory),
     };
     try {
       const blob = new Blob([JSON.stringify(backup, null, 2)], {
@@ -1549,6 +1660,8 @@ export const App: React.FC = () => {
         'sideflow_stt_settings',
         null
       );
+      const prevClipboardSettings = { ...clipboardSettingsRef.current };
+      const prevClipboardHistory = [...clipboardHistory];
 
       if (normalized.drawers !== undefined) {
         setDrawers(normalized.drawers);
@@ -1648,6 +1761,12 @@ export const App: React.FC = () => {
       if (normalized.sttSettings !== undefined) {
         writeSharedStorage('sideflow_stt_settings', normalized.sttSettings);
       }
+      if (normalized.clipboardSettings !== undefined) {
+        setClipboardSettings(normalized.clipboardSettings);
+      }
+      if (normalized.clipboardHistory !== undefined) {
+        setClipboardHistory(normalized.clipboardHistory);
+      }
 
       if (
         normalized.savedDiagrams !== undefined ||
@@ -1741,6 +1860,8 @@ export const App: React.FC = () => {
             } else {
               removeSharedStorage('sideflow_stt_settings');
             }
+            setClipboardSettings(prevClipboardSettings);
+            setClipboardHistory(prevClipboardHistory);
             setFlowDiagramSyncEpoch((prev) => prev + 1);
             setWorkspaceResetEpoch((prev) => prev + 1);
           },
@@ -1770,6 +1891,16 @@ export const App: React.FC = () => {
   };
 
   const handleCheckForUpdates = async () => {
+    if (strictOfflineMode) {
+      notify(
+        'Update checks paused (Strict Offline Mode)',
+        'zap',
+        'Disable Strict Offline Mode in Trust Center to check GitHub Releases',
+        { variant: 'warning' }
+      );
+      return;
+    }
+
     setUpdateState((prev) => ({
       ...prev,
       status: 'checking',
@@ -1796,7 +1927,7 @@ export const App: React.FC = () => {
           notify(
             'SideFlow is Up to Date',
             'check',
-            `Running latest version v${nextState.currentVersion || '1.0.0'}`
+            `Running latest version v${nextState.currentVersion || APP_VERSION}`
           );
         }
         return;
@@ -1809,7 +1940,7 @@ export const App: React.FC = () => {
     setUpdateState((prev) => ({
       ...prev,
       status: 'not-available',
-      latestVersion: prev.currentVersion || '1.0.0',
+      latestVersion: prev.currentVersion || APP_VERSION,
       lastCheckedAt: now,
     }));
     notify(
@@ -1817,6 +1948,30 @@ export const App: React.FC = () => {
       'check',
       'Checked github.com/NeoShadow7366/SideFlow/releases'
     );
+  };
+
+  const handleCancelUpdateDownload = async () => {
+    if (window.sideflow?.cancelUpdateDownload) {
+      try {
+        const res = await window.sideflow.cancelUpdateDownload();
+        if (res?.success) {
+          setUpdateState((prev) => ({
+            ...prev,
+            status: prev.latestVersion ? 'available' : 'idle',
+            downloadPercent: undefined,
+          }));
+          notify('Update Download Cancelled', 'info', 'Stopped update download');
+          return;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    setUpdateState((prev) => ({
+      ...prev,
+      status: prev.latestVersion ? 'available' : 'idle',
+      downloadPercent: undefined,
+    }));
   };
 
   const handleInstallUpdate = async () => {
@@ -1896,6 +2051,62 @@ export const App: React.FC = () => {
 
   const handleCopyClipboardEntry = useCallback(
     async (entry: ClipboardHistoryEntry) => {
+      if (entry.type === 'image' && entry.imageDataUrl) {
+        let copied = false;
+        if (window.sideflow?.writeClipboardImage) {
+          try {
+            copied = Boolean(
+              await window.sideflow.writeClipboardImage(entry.imageDataUrl)
+            );
+          } catch {
+            copied = false;
+          }
+        }
+        if (
+          !copied &&
+          typeof navigator !== 'undefined' &&
+          navigator.clipboard?.write &&
+          typeof ClipboardItem !== 'undefined'
+        ) {
+          try {
+            const res = await fetch(entry.imageDataUrl);
+            const blob = await res.blob();
+            await navigator.clipboard.write([
+              new ClipboardItem({ [blob.type || 'image/png']: blob }),
+            ]);
+            copied = true;
+          } catch {
+            copied = false;
+          }
+        }
+        setClipboardHistory((prev) =>
+          upsertClipboardImageEntry(
+            prev,
+            {
+              dataUrl: entry.imageDataUrl!,
+              width: entry.imageWidth,
+              height: entry.imageHeight,
+            },
+            clipboardSettingsRef.current
+          )
+        );
+        if (copied) {
+          notify(
+            'Copied PNG Image',
+            'check',
+            entry.text || 'Image copied to clipboard'
+          );
+        } else {
+          notify(
+            'Clipboard Image Write Blocked',
+            'zap',
+            'Unable to copy PNG image to clipboard',
+            { variant: 'warning' }
+          );
+        }
+        return;
+      }
+
       let copied = false;
       if (window.sideflow?.writeClipboardText) {
         try {
@@ -2377,6 +2588,7 @@ export const App: React.FC = () => {
                       setIsRecordingHotkey(false);
                       commandPaletteOpenedFromClosedRef.current = !isPanelOpen;
                       commandPaletteDidNavigateRef.current = false;
+                      pruneClipboardBeforePaletteOpen();
                       window.dispatchEvent(
                         new CustomEvent('sideflow:dismiss-portals')
                       );
@@ -2561,7 +2773,7 @@ export const App: React.FC = () => {
           isDictating
             ? 'bg-rose-700 hover:bg-rose-800 border-rose-300 text-white'
             : 'bg-slate-800/95 hover:bg-slate-800 border-indigo-400 text-slate-50'
-        } py-5 px-1 shadow-lg transition-all duration-300 motion-reduce:transition-none hover:px-2.5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white focus-visible:px-2.5 group flex flex-col items-center gap-2 ${
+        } py-5 px-1 shadow-lg transition-all duration-300 motion-reduce:transition-none hover:px-2.5 focus-visible:![outline-offset:-3px] focus-visible:px-2.5 group flex flex-col items-center gap-2 ${
           !isPanelOpen && (showEdgeHandle || isDictating)
             ? 'opacity-100'
             : 'opacity-0 pointer-events-none invisible'
@@ -2756,6 +2968,7 @@ export const App: React.FC = () => {
             setIsRecordingHotkey(false);
             commandPaletteOpenedFromClosedRef.current = false;
             commandPaletteDidNavigateRef.current = false;
+            pruneClipboardBeforePaletteOpen();
             window.dispatchEvent(new CustomEvent('sideflow:dismiss-portals'));
             setIsCommandPaletteOpen(true);
           }}
@@ -2787,6 +3000,8 @@ export const App: React.FC = () => {
                 ? isElectronWindow
                   ? 'pr-6'
                   : 'pr-3'
+                : isElectronWindow
+                ? 'pl-6'
                 : ''
             }`}
           >
@@ -2814,6 +3029,8 @@ export const App: React.FC = () => {
                 ? isElectronWindow
                   ? 'pr-6'
                   : 'pr-3'
+                : isElectronWindow
+                ? 'pl-6'
                 : ''
             }`}
           >
@@ -2911,6 +3128,8 @@ export const App: React.FC = () => {
                       ? isElectronWindow
                         ? 'pr-6'
                         : 'pr-3'
+                      : isElectronWindow
+                      ? 'pl-6'
                       : ''
                   }`
                 : 'hidden'
@@ -3026,6 +3245,8 @@ export const App: React.FC = () => {
                 ? isElectronWindow
                   ? 'pr-6'
                   : 'pr-3'
+                : isElectronWindow
+                ? 'pl-6'
                 : ''
             }`}
           >
@@ -3043,6 +3264,7 @@ export const App: React.FC = () => {
               onToggleOpenAtLogin={handleToggleOpenAtLogin}
               updateState={updateState}
               onCheckForUpdates={handleCheckForUpdates}
+              onCancelUpdateDownload={handleCancelUpdateDownload}
               onInstallUpdate={handleInstallUpdate}
               panelEdge={panelEdge}
               onChangePanelEdge={handleChangePanelEdge}
@@ -3114,8 +3336,56 @@ export const App: React.FC = () => {
               onExportBackup={handleExportBackup}
               onImportBackup={handleImportBackup}
               onResetAllData={handleResetAllData}
+              onApplyRestoredStoreSnapshot={(store) => {
+                if (
+                  store.sideflow_panel_edge === 'left' ||
+                  store.sideflow_panel_edge === 'right'
+                ) {
+                  window.sideflow?.setPanelEdge?.(store.sideflow_panel_edge);
+                }
+                if (typeof store.sideflow_panel_width_percent === 'number') {
+                  const clamped = clampPanelWidthPercent(
+                    store.sideflow_panel_width_percent
+                  );
+                  panelWidthPercentRef.current = clamped;
+                  window.sideflow?.setPanelWidthPercent?.(clamped);
+                }
+                if (
+                  store.sideflow_monitor_settings &&
+                  typeof store.sideflow_monitor_settings === 'object'
+                ) {
+                  void window.sideflow?.setMonitorSettings?.(
+                    sanitizeMonitorSettings(
+                      store.sideflow_monitor_settings as MonitorSettings
+                    )
+                  );
+                }
+                if (
+                  store.sideflow_shortcut &&
+                  typeof store.sideflow_shortcut === 'object' &&
+                  typeof (store.sideflow_shortcut as ShortcutConfig).label ===
+                    'string'
+                ) {
+                  void window.sideflow?.updateGlobalShortcut?.(
+                    (store.sideflow_shortcut as ShortcutConfig).label.replace(
+                      /\s+/g,
+                      ''
+                    )
+                  );
+                }
+                if (typeof store.sideflow_open_at_login === 'boolean') {
+                  void window.sideflow?.setAutoLaunch?.(
+                    store.sideflow_open_at_login
+                  );
+                }
+                setFlowDiagramSyncEpoch((prev) => prev + 1);
+                setWorkspaceResetEpoch((prev) => prev + 1);
+              }}
               clipboardSettings={clipboardSettingsRef.current}
               clipboardEntryCount={clipboardHistory.length}
+              clipboardUnpinnedCount={
+                clipboardHistory.filter((e) => !e.pinned).length
+              }
               onChangeClipboardSettings={(next) => {
                 setClipboardSettings(next);
                 setClipboardHistory((prev) =>
@@ -3135,8 +3405,6 @@ export const App: React.FC = () => {
       <div
         id="app-launch-toast"
         data-variant={toasts[toasts.length - 1]?.variant || 'info'}
-        role="status"
-        aria-live="polite"
         aria-hidden={toasts.length === 0}
         onMouseEnter={() => {
           toastHoverOrFocusRef.current = true;
@@ -3181,8 +3449,8 @@ export const App: React.FC = () => {
                 key={item.id}
                 data-testid="toast-item"
                 data-variant={item.variant || 'info'}
-                role={item.variant === 'error' ? 'alert' : undefined}
-                aria-live={item.variant === 'error' ? 'assertive' : undefined}
+                role={item.variant === 'error' ? 'alert' : 'status'}
+                aria-live={item.variant === 'error' ? 'assertive' : 'polite'}
                 className={`bg-slate-900/95 border ${
                   item.variant === 'error'
                     ? 'border-rose-500/60'
@@ -3228,6 +3496,7 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     data-testid="toast-undo-btn"
+                    title="Undo (Alt+U)"
                     onClick={() => {
                       const undoHandler = item.onUndo;
                       dismissToastById(item.id);
@@ -3237,6 +3506,9 @@ export const App: React.FC = () => {
                   >
                     <RotateCcw className="w-3 h-3" aria-hidden="true" />
                     <span>{item.undoLabel || 'Undo'}</span>
+                    <span className="text-[11px] font-mono opacity-85 hidden sm:inline">
+                      (Alt+U)
+                    </span>
                   </button>
                 )}
                 <button
@@ -3505,6 +3777,7 @@ export const App: React.FC = () => {
           }}
           onExportBackup={handleExportBackup}
           onCheckForUpdates={handleCheckForUpdates}
+          strictOfflineMode={strictOfflineMode}
           onOpenOnboardingWizard={() => {
             commandPaletteDidNavigateRef.current = true;
             setIsOnboardingModalOpen(true);

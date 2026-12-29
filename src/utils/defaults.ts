@@ -9,6 +9,13 @@ import {
   ShortcutConfig,
 } from '../types/sideflow';
 
+declare const __APP_VERSION__: string | undefined;
+
+export const APP_VERSION: string =
+  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__
+    ? __APP_VERSION__
+    : '1.12.0';
+
 export const defaultDrawers: AppDrawer[] = [
   {
     id: 'drawer-dev',
@@ -286,14 +293,16 @@ export function resolveShortcutTargetDisplay(params: {
   };
 }
 
-export const ELECTRON_WRAPPER_CODE = `// electron/main.ts — Electron Background Tray + Global Shortcut + Native App Launcher
-const { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, shell, screen, dialog } = require('electron');
-const { exec } = require('child_process');
-const path = require('path');
+export const ELECTRON_WRAPPER_CODE = `// electron/main.ts — Hardened Electron Background Tray + Global Shortcut + Native App Launcher
+import { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, shell, screen } from 'electron';
+import { spawn } from 'node:child_process';
+import * as path from 'node:path';
 
-let mainWindow;
-let tray;
+let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
 let isVisible = true;
+
+const ALLOWED_EXTERNAL_PROTOCOLS = new Set(['https:', 'http:', 'vscode:', 'slack:', 'figma:', 'notion:', 'obsidian:']);
 
 app.whenReady().then(() => {
   const { width, height } = screen.getPrimaryDisplay().workAreaSize;
@@ -301,7 +310,7 @@ app.whenReady().then(() => {
   // Create frameless transparent slide-over window docked to right edge
   mainWindow = new BrowserWindow({
     width: 560,
-    height: height,
+    height,
     x: width - 560,
     y: 0,
     frame: false,
@@ -311,14 +320,16 @@ app.whenReady().then(() => {
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
-      nodeIntegration: false
-    }
+      nodeIntegration: false,
+      sandbox: true,
+    },
   });
 
   mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
 
   // Register Global OS Hotkey (Alt + Space)
   globalShortcut.register('Alt+Space', () => {
+    if (!mainWindow) return;
     if (isVisible) {
       mainWindow.hide();
       isVisible = false;
@@ -332,21 +343,46 @@ app.whenReady().then(() => {
   // Create System Tray Icon & Context Menu
   tray = new Tray(path.join(__dirname, 'icon.png'));
   const contextMenu = Menu.buildFromTemplate([
-    { label: 'Toggle SideFlow Panel (Alt+Space)', click: () => mainWindow.isVisible() ? mainWindow.hide() : mainWindow.show() },
+    {
+      label: 'Toggle SideFlow Panel (Alt+Space)',
+      click: () => {
+        if (!mainWindow) return;
+        if (mainWindow.isVisible()) mainWindow.hide();
+        else mainWindow.show();
+      },
+    },
     { type: 'separator' },
-    { label: 'Quit SideFlow', click: () => app.quit() }
+    { label: 'Quit SideFlow', click: () => app.quit() },
   ]);
   tray.setToolTip('SideFlow Utility Panel');
   tray.setContextMenu(contextMenu);
-  tray.on('click', () => mainWindow.isVisible() ? mainWindow.hide() : mainWindow.show());
+  tray.on('click', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isVisible()) mainWindow.hide();
+    else mainWindow.show();
+  });
 
-  // Listen for Native App Launch Requests from the Dock Drawers
-  ipcMain.handle('launch-native-app', async (event, command) => {
-    if (command.startsWith('http') || command.includes('://')) {
-      await shell.openExternal(command);
-    } else {
-      const err = await shell.openPath(command);
-      if (err) exec(\`"\${command}"\`);
+  // Listen for Native App Launch Requests from the Dock Drawers (zero shell injection)
+  ipcMain.handle('launch-native-app', async (_event, rawCommand: string, rawArgs: string[] = []) => {
+    const command = String(rawCommand || '').trim();
+    if (!command || command.startsWith('\\\\\\\\') || command.startsWith('//')) {
+      return { success: false, error: 'Blocked unsafe or empty command' };
     }
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(command)) {
+      const parsed = new URL(command);
+      if (!ALLOWED_EXTERNAL_PROTOCOLS.has(parsed.protocol.toLowerCase())) {
+        return { success: false, error: \`Disallowed protocol: \${parsed.protocol}\` };
+      }
+      await shell.openExternal(parsed.toString());
+      return { success: true };
+    }
+    const safeArgs = Array.isArray(rawArgs) ? rawArgs.map((a) => String(a)) : [];
+    if (safeArgs.length === 0) {
+      const err = await shell.openPath(command);
+      if (!err) return { success: true };
+    }
+    const child = spawn(command, safeArgs, { detached: true, stdio: 'ignore', shell: false });
+    child.unref();
+    return { success: true };
   });
 });`;

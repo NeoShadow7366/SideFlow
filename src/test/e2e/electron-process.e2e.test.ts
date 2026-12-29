@@ -24,6 +24,7 @@ import {
   MAX_PANEL_WIDTH_PERCENT,
   MIN_PANEL_WIDTH_PERCENT,
 } from '../../utils/defaults';
+import { splitCliArgs as splitRendererCliArgs } from '../../utils/fileMeta';
 import { normalizeWorkspaceBackupPayload } from '../../utils/workspaceBackup';
 
 const requireFromHere = createRequire(import.meta.url);
@@ -565,6 +566,8 @@ app.whenReady().then(async () => {
       snapshotTheme: 'high-contrast',
       snapshotWidth: 45,
     });
+    expect(result.mainBridgeCheck.keys).toContain('cancelUpdateDownload');
+    expect(result.mainBridgeCheck.keys).toContain('onClipboardImageCaptured');
     expect(result.mainBridgeCheck.keys.length).toBeGreaterThan(25);
 
     // Initial dark right-edge state
@@ -636,6 +639,9 @@ app.whenReady().then(async () => {
     expect(forcedColorsBlock).toContain(
       ':root[data-theme] .edge-btn.dictating:hover'
     );
+    expect(edgeHtmlSource).toMatch(
+      /@media\s*\(pointer:\s*coarse\)\s*\{[\s\S]*?\.edge-btn\s*\{[\s\S]*?min-width:\s*44px;[\s\S]*?min-height:\s*44px;/
+    );
   }, 40_000);
 
   it('exercises compiled Electron StoreEngine (atomic write, corrupt recovery, theme/width snapshot restore), live FS FolderWatcherManager, iconCache, clipboardImage, updateVerifier & ipcContract normalization', async () => {
@@ -666,6 +672,7 @@ app.whenReady().then(async () => {
     ) as typeof import('../../../electron/clipboardImage');
     const {
       computeSha512Base64,
+      splitCliArgs: splitElectronCliArgs,
       verifyReleaseManifest,
     } = requireFromHere(
       path.join(tmpDistElectron, 'updateVerifier.js')
@@ -915,8 +922,55 @@ app.whenReady().then(async () => {
     expect(presets).toHaveLength(3);
     const contractApiShape: Pick<
       SideFlowElectronAPI,
-      'isElectron' | 'setEdgeHandleState' | 'onEdgeTabUpdate'
+      | 'isElectron'
+      | 'setEdgeHandleState'
+      | 'onEdgeTabUpdate'
+      | 'cancelUpdateDownload'
+      | 'onClipboardImageCaptured'
     > | null = null;
     expect(contractApiShape).toBeNull();
+
+    // 7. Unified splitCliArgs parity ("" / \" / '...' / \')
+    const cliSamples = [
+      '--processStart "Discord.exe" --flag',
+      '--msg "hello ""world"" and \\"quoted\\""',
+      "--single 'C:\\Program Files\\My App' --escaped 'it\\'s ok'",
+      '  --plain   value\r\n\0  ',
+    ];
+    for (const sample of cliSamples) {
+      expect(splitElectronCliArgs(sample)).toEqual(splitRendererCliArgs(sample));
+    }
+
+    // 8. Milestone 1 main.ts backend contracts (retract delay, read-directory-items error, app hotkeys, updater cancel/offline, .bat cmd.exe, vocabulary, PNG clipboard)
+    expect(mainTsSource).toContain('RETRACT_HIDE_DELAY_MS = 400');
+    expect(mainTsSource).toContain('PORTABLE_EXECUTABLE_FILE');
+    expect(mainTsSource).toContain('VALID_APP_ACCELERATOR_RE');
+    expect(mainTsSource).toContain('skippedConflicts');
+    expect(mainTsSource).toContain("ipcMain.handle('cancel-update-download'");
+    expect(mainTsSource).toContain('updateDownloadCancelled = true');
+    expect(mainTsSource).toContain('updateDownloadCancelled = false');
+    expect(mainTsSource).toContain('Update checks paused (Strict Offline Mode)');
+    expect(mainTsSource).toContain("if (updateState.status === 'checking')");
+    const installUpdateHandlerMatch = mainTsSource.match(
+      /ipcMain\.handle\('install-update-now'[\s\S]*?ipcMain\.handle\('spellcheck-add-word'/
+    );
+    expect(installUpdateHandlerMatch).not.toBeNull();
+    const installUpdateBody = installUpdateHandlerMatch![0];
+    expect(installUpdateBody).toContain('updateDownloadCancelled ||');
+    expect(installUpdateBody).toContain("err.name === 'CancellationError'");
+    expect(installUpdateBody).toContain(
+      "(updateState.status === 'error' && updateState.error)"
+    );
+    expect(installUpdateBody).not.toMatch(
+      /isCancelled\s*=[\s\S]*?updateState\.status\s*!==\s*'downloading'/
+    );
+    expect(mainTsSource).toContain("resolveWinSystem32Binary('cmd.exe')");
+    expect(mainTsSource).toContain("'/c', resolvedPath, ...safeArgs");
+    expect(mainTsSource).toContain('expandWindowsEnvVars');
+    expect(mainTsSource).toContain('vocabulary: safeVocabulary');
+    expect(mainTsSource).toContain("mainWindow.webContents.send('clipboard-image-captured'");
+    expect(mainTsSource).toMatch(
+      /ipcMain\.handle\('read-directory-items'[\s\S]*?throw new Error\('Blocked unsafe UNC network path'\)/
+    );
   });
 });

@@ -124,6 +124,99 @@ describe('Phase 3 Authoritative StoreEngine, Disk Icon Cache & Rolling Snapshot 
     expect(JSON.parse(fs.readFileSync(dstFile, 'utf-8'))).toEqual({ ok: true });
   });
 
+  it('aborts superseded persistAsync() writes when flushSync() or replaceAllSync() advances syncGeneration and cleans up temp files', async () => {
+    const storePath = path.join(tempDir, 'sideflow-config.json');
+    const backupsDir = path.join(tempDir, 'backups');
+    const engine = new StoreEngine({
+      storePath,
+      backupsDir,
+      isPackaged: false,
+      debounceMs: 5000,
+      backupIntervalMs: 0,
+    });
+
+    engine.write('sideflow_notes', [{ id: 'stale-note', title: 'Stale', body: 'Old' }]);
+
+    let releaseWriteFile!: () => void;
+    let enteredWriteFile!: () => void;
+    const writeFileEntered = new Promise<void>((resolve) => {
+      enteredWriteFile = resolve;
+    });
+    const writeFileGate = new Promise<void>((resolve) => {
+      releaseWriteFile = resolve;
+    });
+
+    const origWriteFile = fs.promises.writeFile.bind(fs.promises);
+    vi.spyOn(fs.promises, 'writeFile').mockImplementation(
+      async (filePath, data, options) => {
+        enteredWriteFile();
+        await writeFileGate;
+        return origWriteFile(filePath, data, options);
+      }
+    );
+
+    // Start async persist of stale note; it suspends inside fs.promises.writeFile
+    const asyncWritePromise = engine.persistAsync();
+    await writeFileEntered;
+
+    // Synchronously replace workspace while async persist is suspended mid-flight
+    engine.replaceAllSync({
+      sideflow_notes: [{ id: 'fresh-note', title: 'Fresh', body: 'Authoritative' }],
+    });
+
+    // Resume the older async persist; it must detect syncGeneration mismatch and NOT overwrite storePath
+    releaseWriteFile();
+    await asyncWritePromise;
+
+    const onDisk = JSON.parse(fs.readFileSync(storePath, 'utf-8')) as {
+      sideflow_notes: Array<{ id: string }>;
+    };
+    expect(onDisk.sideflow_notes[0].id).toBe('fresh-note');
+
+    // No stale .tmp files left behind
+    const leftoverTmps = fs
+      .readdirSync(tempDir)
+      .filter((name) => name.endsWith('.tmp'));
+    expect(leftoverTmps).toEqual([]);
+  });
+
+  it('recovers from truncated {} primary store when meaningful rolling backups exist', () => {
+    const storePath = path.join(tempDir, 'sideflow-config.json');
+    const backupsDir = path.join(tempDir, 'backups');
+
+    const seedEngine = new StoreEngine({
+      storePath,
+      backupsDir,
+      isPackaged: false,
+      backupIntervalMs: 0,
+    });
+    seedEngine.write('sideflow_notes', [
+      { id: 'n-backed-up', title: 'Saved', body: 'Important work' },
+    ]);
+    seedEngine.flushSync();
+
+    // Truncate primary store to empty {}
+    fs.writeFileSync(storePath, '{}', 'utf-8');
+
+    const recoveryEngine = new StoreEngine({
+      storePath,
+      backupsDir,
+      isPackaged: false,
+    });
+    const recovered = recoveryEngine.read();
+    expect(
+      (recovered.sideflow_notes as Array<{ id: string }>)[0].id
+    ).toBe('n-backed-up');
+    expect(recoveryEngine.getLastRecoveredFromBackup()).toMatch(
+      /^sideflow-backup-/
+    );
+
+    const healedDisk = JSON.parse(fs.readFileSync(storePath, 'utf-8')) as {
+      sideflow_notes: Array<{ id: string }>;
+    };
+    expect(healedDisk.sideflow_notes[0].id).toBe('n-backed-up');
+  });
+
   it('externalizes raster base64 icons to sideflow-icon://cache/<sha1>.png and blocks path traversal', () => {
     const iconDir = path.join(tempDir, 'icon-cache');
     const iconUrl = cacheRasterIconDataUrl(iconDir, SAMPLE_PNG_BASE64);

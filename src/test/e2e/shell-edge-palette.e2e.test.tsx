@@ -267,4 +267,105 @@ describe('E2E Workflow 1: Shell, Edge Tab, Tray, Resize, Multi-Monitor & Command
       screen.getByRole('region', { name: /Shortcut & Tray Settings/i })
     ).toBeInTheDocument();
   });
+
+  it('verifies nav > tablist landmark, right-edge Electron pl-6 clearance, edge handle focus offset, un-nested toast alerts with (Alt+U) hint, Meta/punctuation hotkey recording, standalone F1-F12 app hotkeys & conflict toast, and storage quota warning', async () => {
+    const setAppHotkeys = vi
+      .fn()
+      .mockResolvedValue({ registeredCount: 1, skippedConflicts: ['ConflictApp (F9)'] });
+    const updateGlobalShortcut = vi.fn().mockResolvedValue(true);
+
+    window.localStorage.setItem(
+      'sideflow_drawers',
+      JSON.stringify([
+        {
+          id: 'd-hk',
+          title: 'Hotkeys',
+          collapsed: false,
+          apps: [
+            {
+              id: 'a-f8',
+              name: 'F8 Tool',
+              cmd: 'https://example.com',
+              icon: 'globe',
+              color: 'indigo',
+              hotkey: 'F8',
+            },
+          ],
+        },
+      ])
+    );
+
+    window.sideflow = {
+      isElectron: true,
+      setAppHotkeys,
+      updateGlobalShortcut,
+      setPanelWidthPercent: vi.fn(),
+      setPanelVisibility: vi.fn(),
+      setPanelEdge: vi.fn(),
+    } as unknown as NonNullable<Window['sideflow']>;
+
+    const { unmount } = render(<App />);
+
+    // 1. Landmark: <nav> wraps <div role="tablist">
+    const navTablist = document.querySelector('nav [role="tablist"]');
+    expect(navTablist).not.toBeNull();
+    expect(navTablist!.closest('nav')).toHaveAttribute('aria-label', 'Primary');
+
+    // 2. Right-edge Electron pl-6 clearance on <header> and #tabpanel-*
+    const banner = screen.getByRole('banner');
+    expect(banner.className).toContain('pl-6');
+    expect(banner.firstElementChild?.className).toContain('pl-0');
+    expect(document.getElementById('tabpanel-drawers')?.className).toContain(
+      'pl-6'
+    );
+
+    // 3. #edge-peek-handle focus offset & no focus-visible:ring-white
+    const edgePeek = screen.getByTestId('edge-peek-handle');
+    expect(edgePeek.className).not.toContain('focus-visible:ring-white');
+    expect(edgePeek.className).toContain('focus-visible:![outline-offset:-3px]');
+
+    // 4. Standalone F8 passed to setAppHotkeys and skippedConflicts surfaced as toast
+    await waitFor(() => {
+      expect(setAppHotkeys).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({ id: 'a-f8', hotkey: 'F8' }),
+        ])
+      );
+      expect(screen.getByText('App Hotkey Conflict')).toBeInTheDocument();
+    });
+
+    // 5. Un-nested toast wrapper (no role="status" on #app-launch-toast)
+    const toastWrapper = document.getElementById('app-launch-toast')!;
+    expect(toastWrapper).not.toHaveAttribute('role');
+    expect(toastWrapper).not.toHaveAttribute('aria-live');
+
+    // 6. Meta + Minus hotkey recording
+    fireEvent.click(document.getElementById('tab-btn-settings')!);
+    const recordBtn = await waitFor(() => {
+      const btn = document.getElementById('record-hotkey-btn');
+      expect(btn).not.toBeNull();
+      return btn!;
+    });
+    fireEvent.click(recordBtn);
+    fireEvent.keyDown(window, { key: '-', code: 'Minus', metaKey: true });
+    await waitFor(() => {
+      expect(updateGlobalShortcut).toHaveBeenCalledWith('Super+Minus');
+    });
+
+    unmount();
+
+    // 7. Web-mode QuotaExceededError event shows warning toast
+    delete window.sideflow;
+    render(<App />);
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('sideflow:storage-write-failed', {
+          detail: { key: 'sideflow_notes' },
+        })
+      );
+    });
+    expect(
+      await screen.findByText(/Browser Storage Limit Reached/i)
+    ).toBeInTheDocument();
+  });
 });

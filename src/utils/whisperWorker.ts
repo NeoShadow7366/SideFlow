@@ -140,10 +140,79 @@ interface TranscribeMessage {
   lang?: string;
   lowLatency?: boolean;
   isPartial?: boolean;
+  promptContext?: string;
+  vocabulary?: string[];
   strictOffline?: boolean;
   useElectronCache?: boolean;
   cacheReqId?: string;
   hit?: CacheBridgeHit | null;
+}
+
+function escapeRegExpForVocab(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function buildWhisperInitialPrompt(
+  promptContext?: string,
+  vocabulary?: string[]
+): string {
+  const cleanVocab = Array.isArray(vocabulary)
+    ? vocabulary
+        .map((w) => (typeof w === 'string' ? w.trim() : ''))
+        .filter(Boolean)
+        .slice(0, 64)
+    : [];
+  let vocabBody = '';
+  for (const term of cleanVocab) {
+    const candidate = vocabBody ? `${vocabBody}, ${term}` : term;
+    if (candidate.length > 140) {
+      if (!vocabBody) {
+        vocabBody = term.slice(0, 140);
+      }
+      break;
+    }
+    vocabBody = candidate;
+  }
+  const vocabPart = vocabBody ? `Vocabulary: ${vocabBody}.` : '';
+  const cleanContext =
+    typeof promptContext === 'string' ? promptContext.trim() : '';
+  // Avoid duplicating Vocabulary: if promptContext already ends with it
+  const baseContext =
+    vocabPart && /Vocabulary:\s*/i.test(cleanContext)
+      ? cleanContext.replace(/Vocabulary:\s*[\s\S]*$/i, '').trim()
+      : cleanContext;
+  const tailContext = baseContext ? baseContext.slice(-120).trim() : '';
+  return [tailContext, vocabPart].filter(Boolean).join(' ').trim();
+}
+
+export function applyVocabularyBiasing(
+  text: string,
+  vocabulary?: string[]
+): string {
+  if (!text || !Array.isArray(vocabulary) || vocabulary.length === 0) {
+    return text;
+  }
+  let out = text;
+  const terms = vocabulary
+    .map((w) => (typeof w === 'string' ? w.trim() : ''))
+    .filter((w) => w.length >= 2)
+    .slice(0, 64);
+
+  for (const term of terms) {
+    // 1. Exact case-insensitive whole-word casing alignment (e.g. "sideflow" -> "SideFlow")
+    if (/^[A-Za-z0-9_.'-]+$/.test(term)) {
+      const exactRe = new RegExp(`\\b${escapeRegExpForVocab(term)}\\b`, 'gi');
+      out = out.replace(exactRe, term);
+    }
+    // 2. Rejoin split CamelCase/PascalCase custom terms (e.g. "side flow" -> "SideFlow")
+    const camelParts = term.match(/[A-Z]?[a-z]+|[A-Z]+(?=[A-Z][a-z]|\b)|\d+/g);
+    if (camelParts && camelParts.length >= 2 && camelParts.every((p) => p.length >= 2)) {
+      const splitPattern = camelParts.map(escapeRegExpForVocab).join('[\\s-]+');
+      const splitRe = new RegExp(`\\b${splitPattern}\\b`, 'gi');
+      out = out.replace(splitRe, term);
+    }
+  }
+  return out;
 }
 
 export interface CachedPipelineEntry {
@@ -568,6 +637,22 @@ async function handleWorkerMessage(
         Math.min(128, Math.ceil(audioSeconds * 6) + 12)
       );
 
+      const initialPrompt = buildWhisperInitialPrompt(
+        data.promptContext,
+        data.vocabulary
+      );
+      let whisperPromptIds: number[] | undefined;
+      if (!isMoonshine && initialPrompt) {
+        try {
+          const ids = transcriber?.processor?.get_prompt_ids?.(initialPrompt);
+          if (ids && ids.length > 0) {
+            whisperPromptIds = Array.from(ids);
+          }
+        } catch {
+          // ignore if processor does not support get_prompt_ids
+        }
+      }
+
       // Moonshine uses dynamic RoPE attention without 30-second padding, making short clips 5x-15x faster on laptop CPUs
       const output = isMoonshine
         ? await transcriber(audio, {
@@ -577,6 +662,7 @@ async function handleWorkerMessage(
         : await transcriber(audio, {
             max_new_tokens: maxNewTokens,
             ...(lowLatency ? { num_beams: 1, do_sample: false } : {}),
+            ...(whisperPromptIds ? { prompt_ids: whisperPromptIds } : {}),
             ...(audio.length > 30 * 16000
               ? { chunk_length_s: 20, stride_length_s: 3 }
               : {}),
@@ -590,10 +676,13 @@ async function handleWorkerMessage(
         : (output?.text as string) || '';
 
       // Filter out common silence hallucinations like [BLANK_AUDIO] or (music)
-      const cleaned = rawText
-        .replace(/\[BLANK_AUDIO\]/gi, '')
-        .replace(/^\s*\([^)]+\)\s*$/g, '')
-        .trim();
+      const cleaned = applyVocabularyBiasing(
+        rawText
+          .replace(/\[BLANK_AUDIO\]/gi, '')
+          .replace(/^\s*\([^)]+\)\s*$/g, '')
+          .trim(),
+        data.vocabulary
+      );
 
       self.postMessage({
         type: 'result',
